@@ -39,13 +39,13 @@ Every dirty path outside the session list gets triaged before anything is staged
 | `session`  | In the session list                                                                                        | Commit (Step 4)                                                |
 | `related`  | Not this session's, but same feature/module/branch — and no signal of a live owner                          | Report it, say why it looks related **and that its owner is unverified**, offer to include; commit only on an explicit yes |
 | `parallel` | Any live-owner signal, or the user said another session is running here                                     | Inform only. Never offer to commit, never drop                 |
-| `drop`     | Scratch, debug output, temp artifact this session produced                                                 | Ask, then remove                                               |
+| `drop`     | Untracked scratch, debug output, or temp artifact created by this session                                | Remove and list in Step 7 report                               |
 
 Ownership evidence, strongest first:
 
 | Signal | Proves | Use |
 |--------|--------|-----|
-| Your own session list (files you wrote) | Session ownership | Commit |
+| Your own session list (files you wrote) | Session ownership | Commit (or remove, for untracked scratch/temp files) |
 | `git worktree list --porcelain` | Which paths and branches are checked out elsewhere | Another worktree's dirt is never yours — report that worktree, never sweep it |
 | `test -e "$(git rev-parse --git-path index.lock)"` | A git process is mid-operation here | Stop; report contention, do not stage |
 | File mtime, `pgrep claude/codex`, git author identity | Nothing about ownership — parallel agents share your identity and touch files for many reasons | Never use as commit evidence |
@@ -58,7 +58,7 @@ Ownership evidence, strongest first:
   and their purpose against that revision. If shipped from another checkout, check the delivery commit too. Record
   which hunks are duplicates and which still fix a present problem. Apply the ownership and cleanup rules to each action.
 - Sweep debris inside the code you wrote: debug prints, commented-out code, TODO markers you introduced, disabled tests.
-- Never drop anything without explicit confirmation.
+- Remove untracked scratch, debug, or temp files this session created without asking, and list them in the Step 7 report. Never drop tracked, pre-existing, or unowned paths without explicit confirmation.
 
 ## Step 3 — Verify
 
@@ -97,7 +97,7 @@ One row per repo, every cell taken from a command:
 |------|--------|---------|------|--------|--------|-----------|
 | `api-x` | `feature/y` | 2 | `a1b2c3d` | `a1b2c3d` ✅ | tests 42 ✅ | none |
 
-Then list: leftovers left behind and why, steps skipped, actions the user must take.
+Then list: scratch files removed, leftovers left behind and why, steps skipped, actions the user must take.
 Report the coordination result: confirmed peers and push owner, or the evidence that no eligible peer was found.
 
 Never write "pushed" without the local/remote SHA match beside it. Apply `plugins/core/conduct/readiness-gate.md` before handoff.
