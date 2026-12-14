@@ -1,14 +1,18 @@
 ---
 name: devkit-docker-deploy
 description: >-
-  bootstrap or audit a project's Docker / docker-compose production deployment (Laravel and Node.js). Use when
-  setting up, hardening, or reviewing container builds, deploys, migrations, healthchecks, and rollback.
+  bootstrap, harden, or audit a project's Docker / docker-compose deployment infrastructure (Dockerfiles, compose,
+  deploy/rollback scripts, healthchecks; Laravel and Node.js). Use ONLY when creating, hardening, or auditing
+  container/deploy setup. Do NOT use for routine releases, promoting/deploying a commit or branch, or verifying a
+  rollout on an existing pipeline.
 ---
 
 # Docker Deployment — Setup & Audit
 
 > Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
 
+This skill covers Docker/Compose deployment infrastructure (`setup`, `audit`, `harden`) — not routine application
+releases, promoting/deploying a commit or branch, or verifying a rollout on an existing pipeline.
 Use `devkit-migrate` for moving live production between prepared hosts/providers: storage, DB, then traffic cutover.
 Use this skill for infrastructure setup, hardening or deployment audits needed by that move.
 
