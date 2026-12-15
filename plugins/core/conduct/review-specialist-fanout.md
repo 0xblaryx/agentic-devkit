@@ -56,6 +56,7 @@ Prompt the specialist to check:
 - applicable ownership, history, reservation, pre-acceptance, invariant, operation-permission and analytics cases from `behavioral-completeness.md` are mapped or explicitly uncovered; challenge omitted cases against original requirements before accepting the submitted coverage ledger;
 - success, failure, boundary, permission, and integration paths required by the scope are covered;
 - tests verify behaviour rather than mocks or implementation details;
+- added cases catch a distinct failure at an appropriate layer, and removed cases have equivalent surviving coverage or no active contract, per [test-implementation.md](./test-implementation.md#test-value-and-suite-maintenance);
 - assertions can fail when production behaviour is wrong; no conditional, hardcoded, skipped, or commented-out fake pass;
 - setup, teardown, shared state, time, network, and ordering do not make tests coupled or flaky.
 

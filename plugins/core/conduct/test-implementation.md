@@ -9,6 +9,13 @@ Use this document for tester workflows together with the project test policy and
 - Select the lowest level that establishes the contract: unit for isolated logic, integration for real middleware/transaction/IPC/native wiring, E2E for critical user paths. Avoid duplicate scenarios unless a different boundary risk justifies both levels.
 - Use scenario-oriented names and Arrange/Act/Assert. Keep one behavior per test; multiple assertions may describe that outcome. Use parameterized cases rather than branching, error suppression, or unrelated flow loops inside tests.
 
+## Test value and suite maintenance
+
+- Keep tests that can detect a distinct failure in a product or operational contract. Prioritize permissions and isolation, money and data integrity, compatibility, concurrency, retries, and wiring across real boundaries when applicable. Assert through the cheapest surface that can expose the failure.
+- Extend an existing case when it can exercise the failure with the same setup. Skip isolated assertions of incidental text, layout constants, framework defaults, calls recorded only by mocks, and the absence of retired code unless that assertion protects an active contract.
+- Use injected clocks and observable conditions for deterministic checks. Bound waits and reserve real processes, devices, and services for failures that need those boundaries.
+- For a pruning task, use available suite timings and failure history to choose a bounded area. Delete or merge a case only after recording the surviving assertion, or why the case protects no active contract. Verify the surviving coverage and keep project-required checks in scope. Use measured cost and failure evidence to guide decisions about each case.
+
 ## Test-case handoff
 
 - For requested test design, record each case's ID/title, requirement, test level/priority, actors/permissions, preconditions/fixtures, inputs, action, expected visible and persisted outcome, side effects, and cleanup. Keep implementation files organized by source/feature using the consuming runner's conventions.

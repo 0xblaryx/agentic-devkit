@@ -6,6 +6,8 @@ Test permission, commands, execution limits, and project-specific timing are own
 
 Use test-first development for reproducible defects and clear behavioral contracts. Resolve project permissions before creating test artifacts or running commands; test-first timing grants no additional permission.
 
+Before choosing a test, name the observable regression it would catch and identify any existing check that already catches it. When a test adds useful evidence, extend the closest existing case where practical. Apply [test-implementation.md](./test-implementation.md#test-value-and-suite-maintenance) when adding, reviewing, or pruning coverage.
+
 Choose the sequence from the change:
 
 - **Bug fix:** write or update a focused regression test and observe it fail for the reported defect before changing production behavior. Make the smallest fix, observe the test pass, then refactor while preserving that behavior.

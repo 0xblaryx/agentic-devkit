@@ -11,6 +11,8 @@ If no such section exists in either file, the toolkit applies the conservative f
 
 When the project permits authoring and execution, the toolkit defaults to test-first for reproducible bugs and clear behavioral contracts. Refactoring starts from passing behavior tests; UI exploration, prototypes, infrastructure, and impractical automated checks allow documented exceptions. Project-specific timing takes precedence. Permission and runtime limits still apply.
 
+Use the [shared test-value guidance](../plugins/core/conduct/test-implementation.md#test-value-and-suite-maintenance) to choose tests that expose a distinct failure and to check surviving coverage when pruning a suite. Define any suite time budgets in the project.
+
 ---
 
 ## The template (copy from the next line down)
