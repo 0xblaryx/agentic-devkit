@@ -135,14 +135,14 @@ def add_prompt(s, value, txt, source, event_id=None):
     info['weeks'][week] = info['weeks'].get(week, 0) + 1
 
 
-def finish(s):
-    ranks = {'claude-history': 0, 'codex-history': 0, 'agy-history': 0, 'claude': 1, 'codex-rollout': 1,
+def finish(s, match_by_text=True):
+    ranks = {'claude-history': 0, 'codex-history': 0, 'agy-history': 0, 'grok-history': 0, 'claude': 1, 'codex-rollout': 1,
              'agy': 1, 'codex-event': 2, 'codex-cache': 3}
     groups, by_text, by_id = [], collections.defaultdict(list), {}
     for when, text, source, event_id in sorted(s.pop('_inputs'), key=lambda x: (ranks.get(x[2], 1), x[0])):
         signature = ' '.join(text.split())
         group = by_id.get(event_id) if event_id else None
-        if group is None:
+        if group is None and match_by_text:
             candidates = [g for g in by_text[signature] if
                           (g['when'] == when or source not in g['sources'])
                           and abs((g['when'] - when).total_seconds()) <= 60]
@@ -368,76 +368,167 @@ def event_time(*parts):
     return None
 
 
+GROK_QUEUE_DELAY = dt.timedelta(minutes=15)
+
+
+def grok_near_window(when):
+    return when is not None and W0 - GROK_QUEUE_DELAY <= when < W1 + GROK_QUEUE_DELAY
+
+
+def grok_updates(path, cwd, info):
+    prompts, seen, pending = [], set(), None
+    in_scope = True
+    resolved_cwd = Path(cwd).resolve()
+
+    def flush():
+        nonlocal pending
+        if pending and pending['human'] and grok_near_window(pending['when']):
+            text = ''.join(pending['chunks'])
+            text = human_text(text or ('[User attached an image]' if pending['image'] else ''))
+            if text:
+                prompts.append((pending['when'], text))
+        pending = None
+
+    for d in records(path):
+        params = d.get('params')
+        update = params.get('update') if isinstance(params, dict) else None
+        if not isinstance(update, dict):
+            continue
+        event = update.get('sessionUpdate')
+        meta = params.get('_meta')
+        if d.get('method') not in ('session/update', '_x.ai/session/update'):
+            if event == 'user_message_chunk' and in_window(event_time(d, meta, update)):
+                info['unknown_update_records'] += 1
+            continue
+        recorded_cwd = d.get('cwd') or params.get('cwd') or update.get('cwd')
+        if isinstance(recorded_cwd, str):
+            in_scope = Path(recorded_cwd).resolve() == resolved_cwd
+            if not in_scope:
+                info['cwd_mismatches'] += 1
+        if not in_scope:
+            flush()
+            continue
+        if event != 'user_message_chunk':
+            if event in ('agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'turn_completed'):
+                flush()
+            continue
+        event_id = meta.get('eventId') if isinstance(meta, dict) else None
+        if isinstance(event_id, str) and event_id:
+            if event_id in seen:
+                continue
+            seen.add(event_id)
+        content = update.get('content')
+        if not isinstance(content, dict):
+            continue
+        update_meta = update.get('_meta')
+        index = update_meta.get('promptIndex') if isinstance(update_meta, dict) else None
+        when = event_time(d, meta, update)
+        if when is None:
+            info['untimed_user_records'] += 1
+        if pending is not None and pending['index'] != index:
+            flush()
+        if pending is None:
+            pending = dict(index=index, when=when, chunks=[], image=False, human=True)
+        pending['when'] = pending['when'] or when
+        pending['human'] = pending['human'] and human_origin(d, params, update, content)
+        if content.get('type') == 'text':
+            pending['chunks'].append(text_of(content.get('text')))
+        elif content.get('type') == 'image':
+            pending['image'] = True
+    flush()
+    return prompts
+
+
+def grok_reconcile(s, history, updates, info):
+    by_text = collections.defaultdict(list)
+    for index, (when, text) in enumerate(updates):
+        by_text[' '.join(text.split())].append((when, index))
+    matched = set()
+    for index, (when, text) in enumerate(sorted(history)):
+        candidates = by_text[' '.join(text.split())]
+        nearest = min(
+            ((abs(other - when), n) for other, n in candidates if n not in matched
+             and abs(other - when) <= GROK_QUEUE_DELAY),
+            default=None,
+        )
+        if nearest:
+            matched.add(nearest[1])
+        if not in_window(when):
+            continue
+        event_id = f'history:{index}'
+        add_prompt(s, when, text, 'grok-history', event_id)
+        if nearest:
+            info['matched_prompts'] += 1
+            add_prompt(s, *updates[nearest[1]], 'grok', event_id)
+        else:
+            info['history_only_prompts'] += 1
+    for index, (when, text) in enumerate(updates):
+        if index not in matched and in_window(when):
+            info['stream_only_prompts'] += 1
+            add_prompt(s, when, text, 'grok', f'update:{index}')
+
+
 def grok():
     root = GROK_HOME / 'sessions'
-    paths = list(root.glob('*/*/updates.jsonl'))
-    info = coverage['grok'] = {'store_present': root.is_dir(), 'transcript_files': len(paths),
-                               'untimed_user_records': 0, 'cwd_mismatches': 0}
+    info = coverage['grok'] = {'store_present': root.is_dir(), 'transcript_files': 0, 'history_files': 0,
+                               'untimed_user_records': 0, 'cwd_mismatches': 0, 'unmapped_history_records': 0,
+                               'unknown_update_records': 0,
+                               'matched_prompts': 0, 'history_only_prompts': 0, 'stream_only_prompts': 0,
+                               'delegated_sessions': 0}
     if not root.is_dir():
         coverage['warnings'].append('Grok session store absent; human activity coverage is unavailable')
-    for path in paths:
-        cwd = unquote(path.parent.parent.name)
-        s = session('grok', path.parent.name, cwd if cwd.startswith('/') else None)
-        seen, pending, in_scope = set(), None, bool(s['cwd'])
-
-        def flush():
-            nonlocal pending
-            if pending and pending['human'] and pending['when'] is not None:
-                add_prompt(s, pending['when'], pending['text'], 'grok', pending['id'])
-            pending = None
-
-        for d in records(path):
-            if d.get('method') != '_x.ai/session/update':
-                continue
-            params = d.get('params') or {}
-            if not isinstance(params, dict):
-                continue
-            update = params.get('update') or {}
-            if not isinstance(update, dict):
-                continue
-            recorded_cwd = d.get('cwd') or params.get('cwd') or update.get('cwd')
-            if isinstance(recorded_cwd, str):
-                in_scope = bool(s['cwd']) and Path(recorded_cwd).resolve() == Path(s['cwd']).resolve()
-                if not in_scope:
-                    info['cwd_mismatches'] += 1
-            if not in_scope:
-                flush()
-                continue
-            event = update.get('sessionUpdate')
-            if event != 'user_message_chunk':
-                if event in ('agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'turn_completed'):
-                    flush()
-                continue
-            meta = params.get('_meta') or {}
-            if not isinstance(meta, dict):
-                meta = {}
-            event_id = meta.get('eventId')
-            if event_id and event_id in seen:
-                continue
-            if event_id:
-                seen.add(event_id)
-            content = update.get('content') or {}
-            if not isinstance(content, dict) or content.get('type') != 'text':
-                continue
-            update_meta = update.get('_meta')
-            index = update_meta.get('promptIndex') if isinstance(update_meta, dict) else None
-            prompt_id = f'prompt:{index}' if index is not None else None
-            when = event_time(d, meta, update)
-            if when is None:
-                info['untimed_user_records'] += 1
-            if pending is not None and pending['id'] != prompt_id:
-                flush()
-            if pending is None:
-                pending = dict(id=prompt_id, when=when, text='', human=True)
-            pending['human'] = pending['human'] and human_origin(d, params, update, content) and when is not None
-            pending['text'] += text_of(content.get('text'))
-        flush()
-        if s['_inputs']:
-            yield finish(s)
+        return
+    for workspace in sorted(root.iterdir()):
+        if not workspace.is_dir():
+            continue
+        cwd = unquote(workspace.name)
+        streams = {path.parent.name: path for path in workspace.glob('*/updates.jsonl')}
+        info['transcript_files'] += len(streams)
+        history_path = workspace / 'prompt_history.jsonl'
+        history = collections.defaultdict(list)
+        if history_path.is_file():
+            info['history_files'] += 1
+            for row in records(history_path):
+                text = human_text(row.get('prompt'))
+                if not text or not human_origin(row):
+                    continue
+                when = event_time(row)
+                if when is None:
+                    info['untimed_user_records'] += 1
+                if not grok_near_window(when):
+                    continue
+                sid = row.get('session_id')
+                if not cwd.startswith('/') or not isinstance(sid, str) or sid in ('', '.', '..') or '/' in sid:
+                    info['unmapped_history_records'] += int(in_window(when))
+                    continue
+                history[sid].append((when, text))
+        if not cwd.startswith('/'):
+            continue
+        for sid in sorted(streams.keys() | history.keys()):
+            summary_path = workspace / sid / 'summary.json'
+            if summary_path.is_file():
+                try:
+                    summary = json.loads(summary_path.read_text())
+                except (OSError, ValueError):
+                    coverage['warnings'].append('Unable to read Grok session provenance from summary.json')
+                    summary = None
+                if isinstance(summary, dict) and (summary.get('session_kind') in ('subagent', 'subagent_resume')
+                                                  or not human_origin(summary)):
+                    info['delegated_sessions'] += 1
+                    continue
+            updates = grok_updates(streams[sid], cwd, info) if sid in streams else []
+            s = session('grok', sid, cwd)
+            grok_reconcile(s, history.get(sid, []), updates, info)
+            if s['_inputs']:
+                yield finish(s, match_by_text=False)
     if info['untimed_user_records']:
         coverage['warnings'].append('Grok user records without input timestamps were excluded from hours')
     if info['cwd_mismatches']:
         coverage['warnings'].append('Grok records with cwd outside their project store were excluded from hours')
+    if info['unmapped_history_records']:
+        coverage['warnings'].append('Grok input history records could not be mapped to a session and workspace')
+    if info['unknown_update_records']:
+        coverage['warnings'].append('Grok user chunks used an unsupported update method; inspect the raw streams')
 
 
 def cursor():

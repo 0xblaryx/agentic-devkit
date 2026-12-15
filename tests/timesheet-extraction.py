@@ -487,6 +487,59 @@ class ExtractorFixture(unittest.TestCase):
         coverage = json.loads(Path(str(self.out) + ".coverage.json").read_text())
         self.assertEqual(coverage["grok"]["untimed_user_records"], 1)
 
+    def test_grok_reconciles_current_updates_and_retained_input_history(self):
+        cwd = "/fixture/www/grow-place"
+        workspace = self.home / ".grok/sessions" / quote(cwd, safe="")
+
+        def update(text, timestamp, index, **metadata):
+            return {"timestamp": epoch_seconds(timestamp), "method": "session/update", "params": {
+                "_meta": {"eventId": f"event-{index}"},
+                "update": {"sessionUpdate": "user_message_chunk", "_meta": {"promptIndex": index, **metadata},
+                           "content": {"type": "text", "text": text}}}}
+
+        def history(sid, timestamp, text):
+            return {"session_id": sid, "timestamp": timestamp, "prompt": text, "is_bash": False}
+
+        write_jsonl(workspace / "prompt_history.jsonl", [
+            history("interactive", "2026-09-30T20:59:00Z", "before local start"),
+            history("interactive", "2026-10-14T08:00:00Z", "Continue"),
+            history("interactive", "2026-10-14T08:01:00Z", "Continue"),
+            history("interactive", "2026-10-14T08:01:01Z", "Continue"),
+            history("interactive", "2026-10-14T08:08:00Z", "Long text\nwith formatting"),
+            history("pruned", "2026-10-14T09:00:00Z", "Recovered from input history"),
+            history("delegated", "2026-10-14T10:00:00Z", "Do delegated work"),
+        ])
+        write_jsonl(workspace / "interactive/updates.jsonl", [
+            update("before local start", "2026-09-30T21:01:00Z", 0),
+            update("Continue", "2026-10-14T08:04:00Z", 1),
+            update("Continue", "2026-10-14T08:04:00Z", 2),
+            update("Long text with formatting", "2026-10-14T08:08:01Z", 3),
+            update("Only in updates", "2026-10-14T08:12:00Z", 4),
+            update("Synthetic", "2026-10-14T08:13:00Z", 5, syntheticPrompt=True),
+            {**update("Unknown method", "2026-10-14T08:14:00Z", 6), "method": "unsupported/update"},
+        ])
+        update_path = workspace / "delegated/updates.jsonl"
+        write_jsonl(update_path, [update("Do delegated work", "2026-10-14T10:00:01Z", 0)])
+        (update_path.parent / "summary.json").write_text(json.dumps({"session_kind": "subagent_resume"}))
+        sessions = self.run_extractor()
+        self.assertEqual({s["id"] for s in sessions}, {"interactive", "pruned"})
+        self.assertEqual(self.prompts_for(sessions, "interactive"), [
+            ["2026-10-14T08:00:00Z", "Continue"],
+            ["2026-10-14T08:01:00Z", "Continue"],
+            ["2026-10-14T08:01:01Z", "Continue"],
+            ["2026-10-14T08:08:00Z", "Long text\nwith formatting"],
+            ["2026-10-14T08:12:00Z", "Only in updates"],
+        ])
+        self.assertEqual(self.prompts_for(sessions, "pruned"),
+                         [["2026-10-14T09:00:00Z", "Recovered from input history"]])
+        coverage = json.loads(Path(str(self.out) + ".coverage.json").read_text())
+        self.assertEqual(coverage["grok"]["matched_prompts"], 3)
+        self.assertEqual(coverage["grok"]["history_only_prompts"], 2)
+        self.assertEqual(coverage["grok"]["stream_only_prompts"], 1)
+        self.assertEqual(coverage["grok"]["unknown_update_records"], 1)
+        self.assertTrue(any("unsupported update method" in warning for warning in coverage["warnings"]))
+        self.assertEqual(coverage["normalized_prompts"]["grok"], 6)
+
     def test_opaque_cursor_cli_and_unsupported_composer_are_coverage_gaps(self):
         cli = self.home / ".cursor/chats/workspace/opaque"
         cli.mkdir(parents=True)

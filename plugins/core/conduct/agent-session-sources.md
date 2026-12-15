@@ -14,7 +14,7 @@ filters; otherwise use the stores below. Accept explicit source roots and honour
 | Claude Code | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<encoded-root>/*.jsonl`; `history.jsonl` for surviving inputs | Transcript `cwd` or history `project`; project directories encode separators/punctuation as `-` |
 | Codex | `${CODEX_HOME:-$HOME/.codex}/sessions/YYYY/MM/DD/*.jsonl`, `archived_sessions/`, `history.jsonl`; read-only `state_*.sqlite` and `thread_history_*.sqlite` | Thread metadata and `session_meta` / `turn_context` `cwd` |
 | Cursor | `$HOME/.cursor/projects/<encoded-root>/agent-transcripts/` (flat or nested JSONL); `$HOME/.cursor/chats/<workspace-hash>/<session>/{meta.json,store.db}`; IDE `globalStorage/state.vscdb` | Recorded `cwd`, CLI `meta.json`, exact encoded project directory, or verified workspace mapping; do not decode a hyphenated name into an assumed path |
-| Grok | `${GROK_HOME:-$HOME/.grok}/sessions/<percent-encoded-absolute-cwd>/<session>/updates.jsonl` | URL-decode the project directory and corroborate recorded `cwd` when present |
+| Grok | `${GROK_HOME:-$HOME/.grok}/sessions/<percent-encoded-absolute-cwd>/<session>/updates.jsonl`; workspace `prompt_history.jsonl` | URL-decode the project directory and corroborate recorded `cwd` when present |
 | Antigravity (`agy`) | `${AGY_HOME:-$HOME/.gemini/antigravity-cli}/brain/<id>/.system_generated/logs/transcript.jsonl`; `history.jsonl`; `cache/conversation_metadata.json` | Match `summary.WorkspaceURIs` (`file://`) in `conversation_metadata.json` or `workspace` in `history.jsonl` |
 
 Use `bin/devkit-session <claude|codex|cursor|grok|agy> list --project <root>` to locate bounded project candidates and
@@ -30,15 +30,17 @@ JSONL export; finding the file does not establish that its messages were inspect
 - Read Cursor project `role` / `message.role` and `message.content`; unwrap `<user_query>` text. IDE
   `cursorDiskKV` holds `composerData:<id>` headers and `bubbleId:<id>:<bubble>` messages. Open SQLite read-only and query
   per composer; CLI `store.db` needs a supported reader or ordered JSONL export.
-- Read Grok `_x.ai/session/update` records under `params.update`: `user_message_chunk` and `agent_message_chunk`
+- Read Grok `session/update` and `_x.ai/session/update` records under `params.update`: `user_message_chunk` and `agent_message_chunk`
   carry text in `content`. Join chunks by prompt identity (`_meta.promptIndex`), retain original line references and
   deduplicate replayed `params._meta.eventId` events. Use record `timestamp` or event `agentTimestampMs` for dates.
+  Reconcile with workspace input history so timeline anchors use the submission timestamp when present.
 - Read Antigravity (`agy`) `transcript.jsonl` records: `type: "USER_INPUT"` (`source: "USER_EXPLICIT"`) carries the prompt
   wrapped in `<USER_REQUEST>...</USER_REQUEST>`, and `type: "PLANNER_RESPONSE"` (`source: "MODEL"`) carries assistant text
   in `content` (ignore `thinking`). Use `created_at` for timestamps.
 - Exclude machine provenance before treating user-role text as a human request: subagents, peers, scheduled turns,
   system/meta records and compaction summaries. Grok `_meta.syntheticPrompt` / `hideFromScrollback` mark generated
-  prompts. Use assistant messages only as context and completion claims.
+  prompts. Grok `summary.json` identifies delegated sessions as `session_kind: subagent` or `subagent_resume`.
+  Use assistant messages only as context and completion claims.
 
 ## Preserve evidence and coverage
 

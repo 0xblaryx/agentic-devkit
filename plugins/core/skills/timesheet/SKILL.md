@@ -40,7 +40,10 @@ choices that move the total to the user.
    tasks and report bullets from the tracker tasks and commit scopes. Keep it outside the repo — it names clients.
 4. **Extract.** Run `scripts/extract_sessions.py`, `scripts/browser_history.py`, dump bot databases with
    `scripts/hermes_dump.py`, export commits (`git log --all --since --until --author --name-only --format='@@%H|%aI|%s'`).
-   Check the extractor's `<out>.coverage.json`: missing rollouts, unmapped history and source coverage are not idle time.
+   Check `<out>.coverage.json` against the source inventory. If a store has inputs in the period and emits zero or
+   fewer than expected, inspect representative raw records and reconcile the discrepancy before calculating hours.
+   For Grok, check both prompt history and update streams. When revising a report, retain its evidence and reconcile
+   prior inputs with the new extraction so recovery preserves previously measured work.
 5. **Compute.** Run `scripts/timeline.py` using the calculation method below. Detailed classification and sensitivity:
    `references/method.md`.
 6. **Run the sanity gates** (`references/method.md#sanity-gates`) and fix classification before any number reaches the user.
@@ -98,7 +101,7 @@ choices that move the total to the user.
 
 | Script | Job |
 |---|---|
-| `extract_sessions.py` | Claude/Codex history and transcripts, read-only Codex caches, Cursor composers and project transcripts, Grok updates, Antigravity transcripts/history, bot dumps → sessions + coverage |
+| `extract_sessions.py` | Claude/Codex history and transcripts, read-only Codex caches, Cursor composers and project transcripts, Grok updates and input history, Antigravity transcripts/history, bot dumps → sessions + coverage |
 | `hermes_dump.py` | one user's messages from a Hermes-style bot `state.db`; run inside the bot's container |
 | `browser_history.py` | Chrome History copies → work-site visits and call rooms with durations |
 | `timeline.py` | anchors → minute timeline → hours per project/month/task/day, sanity summary |

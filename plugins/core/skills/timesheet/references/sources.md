@@ -74,13 +74,17 @@ coverage. A missing human timestamp cannot be replaced by file mtime or thread c
 
 ### Grok
 
-- Update streams: `${GROK_HOME:-$HOME/.grok}/sessions/<URL-encoded-absolute-cwd>/<id>/updates.jsonl`.
-  Decode the project root and verify any recorded `cwd`; `--grok-home` selects an explicit source root.
-- Read `_x.ai/session/update` records with `params.update.sessionUpdate: user_message_chunk`. Reassemble text chunks
-  for one prompt using its prompt identity; deduplicate replayed events. Use the actual record or event timestamp.
-  Agent chunks and tool events provide context only; they never create human time.
+- Read both `${GROK_HOME:-$HOME/.grok}/sessions/<URL-encoded-absolute-cwd>/<id>/updates.jsonl` and the workspace's
+  `prompt_history.jsonl` (`session_id`, `timestamp`, `prompt`). Decode the project root and verify any recorded
+  `cwd`. Use `--grok-home` for an explicit store or archive.
+- Read both `session/update` and `_x.ai/session/update` with `params.update.sessionUpdate: user_message_chunk`.
+  Reassemble chunks by prompt index and turn boundaries, and deduplicate replayed event IDs.
+- Within the same workspace and session, pair matching history and stream text one-to-one within 15 minutes
+  to account for queued prompts. Use the history timestamp when both survive. Keep unmatched timestamped inputs
+  from either source, preserving repeated submissions. Check the matched, history-only and stream-only counts.
 - Reject synthetic/hidden prompts, compaction/meta text, peer messages, scheduled turns and delegated/subagent
-  origins. Honour machine provenance even when the text looks human. Count only the person's timestamped inputs.
+  origins. Read session `summary.json` for `session_kind: subagent` or `subagent_resume`.
+  Untimestamped `chat_history.jsonl`, assistant chunks and tool events provide context.
 - Report missing, unreadable or untimestamped streams in coverage. A surviving session directory or its update time
   does not establish hours; obtain timestamped exports or disclose unmeasured work.
 
