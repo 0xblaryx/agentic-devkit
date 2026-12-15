@@ -77,6 +77,8 @@ See the [upstream audit](../../../howto/agterm-workflows.md#second-pass--14-nove
   Keep detailed progress in the conversation. Prefer the existing agent-status hooks for active/blocked/completed;
   a helper must not overwrite another pane's blocked state. Use a HUD only when a passive panel is useful and its
   slot is free; use notifications for an exceptional nudge, not every successful tool call.
+  For `agy`, use agterm's native status hooks and verify the pane's invocation, question, and stop transitions.
+  A detached custom command should report its final result where the user can see it, including refusals and failures.
   Assign one publisher to a shared info line: a combined Git/status recipe must merge both pane updates rather
   than race independent phase writers. Preserve an existing publisher instead of overwriting its line.
 
