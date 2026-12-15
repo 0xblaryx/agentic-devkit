@@ -2,7 +2,7 @@
 name: devkit-migrate
 description: >-
   move production between prepared hosts/providers. Use for “migrate production”, “switch S3 then DB”,
-  “перенеси прод”, or “переезд продакшена”. Executes data and traffic cutover; docker-deploy owns
+  “перенеси прод”, or “переезд продакшена”. Executes data and traffic cutover; docker-infra owns
   infrastructure setup and deployment audits.
 ---
 
@@ -24,7 +24,7 @@ Use existing commands and configuration. Do not turn the move into a tooling or 
   importer for consolidation; never restore a standalone dump over other tenants. Fix only a concrete incompatibility
   that prevents the existing application from using the target.
 - Reuse the owner's migration authorization and availability preference. Preparation alone does not authorize live
-  cutover, data loss or destructive cleanup. Route actual missing infrastructure to devkit-docker-deploy only as needed.
+  cutover, data loss or destructive cleanup. Route actual missing infrastructure to devkit-docker-infra only as needed.
 
 ## 2. Copy while production stays live
 

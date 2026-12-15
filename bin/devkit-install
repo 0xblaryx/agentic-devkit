@@ -259,6 +259,23 @@ if [ "$cursor_migrated_skill_count" -gt 0 ]; then
 fi
 
 # --- Symlink core skills globally for Antigravity (agy) ---
+for entry in "$AGY_SKILLS_DEST"/*; do
+  [ -L "$entry" ] || continue
+  entry_target="$(readlink "$entry")"
+  case "$(basename "$entry"):$entry_target" in
+    *:*/plugins/core/skills/*)
+      entry_slug="${entry_target%/}"
+      entry_slug="${entry_slug##*/}"
+      entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
+      entry_skill_name=""
+      [ -f "$entry_skill_file" ] && entry_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+      case "$(basename "$entry"):$entry_skill_name" in
+        *:"") rm -f "$entry" ;;
+        devkit-*:*) [ "$entry_skill_name" = "$(basename "$entry")" ] || rm -f "$entry" ;;
+      esac
+      ;;
+  esac
+done
 agy_skill_count=0
 agy_skill_kept=""
 for d in "$core_skills_src"/*/; do

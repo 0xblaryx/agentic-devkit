@@ -10,7 +10,7 @@ The multi-node / load-balanced / brand-multiplexed shape is a separate
 appendix at the bottom (§14). Apply those rules only when the deployment uses
 that shape; a single-node setup uses the simpler baseline.
 
-Skill `devkit-docker-deploy` enforces this document when bootstrapping a new
+Skill `devkit-docker-infra` enforces this document when bootstrapping a new
 stack or auditing an existing one.
 
 Start from the project's runtime and release contract. PHP/FPM, Artisan,

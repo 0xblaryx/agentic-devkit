@@ -98,12 +98,19 @@ grep -Fq 'occupied by a non-symlink' "$out" || fail "wrong error message for col
 # --- Global devkit-install: ~/.gemini/config/rules with trigger: always_on ---
 INSTALL_HOME="$TMP_DIR/install-home"
 unset AGY_HOME AGY_CONFIG_HOME CODEX_HOME CURSOR_HOME GROK_HOME
-mkdir -p "$INSTALL_HOME/.agents/rules" "$INSTALL_HOME/.claude" "$INSTALL_HOME/.codex" "$INSTALL_HOME/.cursor"
+mkdir -p "$INSTALL_HOME/.agents/rules" "$INSTALL_HOME/.agents/skills" "$INSTALL_HOME/.claude" "$INSTALL_HOME/.codex" "$INSTALL_HOME/.cursor"
 printf '%s\n' '---' 'description: "devkit skill selection policy"' 'alwaysApply: true' '---' '' '# devkit skill policy' > "$INSTALL_HOME/.agents/rules/devkit-skill-policy.md"
 printf '%s\n' '# user note' > "$INSTALL_HOME/.agents/rules/user-note.md"
+ln -s "$CLONE/plugins/core/skills/retired-skill" "$INSTALL_HOME/.agents/skills/devkit-retired-skill"
+ln -s "$CLONE/plugins/core/skills/coder" "$INSTALL_HOME/.agents/skills/devkit-renamed"
+ln -s "$CLONE/plugins/core/skills/coder" "$INSTALL_HOME/.agents/skills/user-skill"
 
 HOME="$INSTALL_HOME" DEVKIT_HOME_DIR="$CLONE" bash "$CLONE/bin/devkit-install" > "$out" 2>&1 \
   || fail "devkit-install failed: $(tail -5 "$out")"
+
+[ ! -L "$INSTALL_HOME/.agents/skills/devkit-retired-skill" ] || fail "retired core skill symlink in ~/.agents/skills was not reaped"
+[ ! -L "$INSTALL_HOME/.agents/skills/devkit-renamed" ] || fail "renamed core skill symlink in ~/.agents/skills was not reaped"
+[ -L "$INSTALL_HOME/.agents/skills/user-skill" ] || fail "user skill symlink in ~/.agents/skills was removed"
 
 global_policy="$INSTALL_HOME/.gemini/config/rules/devkit-skill-policy.md"
 [ -f "$global_policy" ] || fail "global agy rule missing at ~/.gemini/config/rules/devkit-skill-policy.md"
