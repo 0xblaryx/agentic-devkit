@@ -79,10 +79,8 @@ A request to **show a screenshot** stays on the selected surface and returns cap
 When the user wants to **watch QA** and the project has a headed isolated chrome-devtools launcher, use that launcher
 and close its browser after the pass. A request to **open the page in my Chrome** selects external Codex Bridge.
 
-Finish non-browser preflight before the first chrome-devtools call. For a single lane with a known target and a verified
-isolated launcher, take the §2.8 profile snapshot, then open the target with `new_page` as the first browser call.
-Use the returned page list and immediately take the §2.8 delta. If the newly created browser also contains its original
-`about:blank` tab, close that exact tab once the target tab is open. Preserve tabs in any browser with unproven ownership.
+Finish non-browser preflight before the first chrome-devtools call. For an isolated launcher, take the §2.8 profile
+snapshot, call `list_pages`, and immediately take the §2.8 delta. Once ownership is verified, open the target under §6.1.
 For parallel lanes, complete the §10.7 ownership handshake before opening the target. A browser launched during the
 handshake needs cleanup even if the lane stops before navigation. For browser-client lanes, complete §2.9 before acting.
 
@@ -386,7 +384,12 @@ through `devkit-verify`, carrying `runtime-qa-evidence.md` pins; preserve unavai
 
 ## 6. Browser session
 
-6.1. With chrome-devtools, start from the already-open isolated tab when one exists. With browser-client, apply §2.9:
+6.1. With chrome-devtools, use `list_pages` to identify the existing tab. In a verified pass-owned isolated browser,
+when the only page is the `about:blank` startup tab, call `navigate_page` with its reported `pageId` and the target URL.
+Reuse the pass-owned tab for subsequent navigation. Use `new_page` only when there is no pass-owned tab to reuse or
+the scenario needs another tab. Preserve existing tabs when ownership is unproven.
+
+With browser-client, apply §2.9:
 pre-existing external Bridge tabs are inspection-only by default, and navigation or interaction uses a new pass-owned tab
 unless the user explicitly authorises a named existing tab and exact origin. Never navigate an unrelated or production
 tab to local/stage.
