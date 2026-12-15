@@ -27,7 +27,10 @@ Name any mocked or unavailable service and leave its integration cell unproven.
 Use `plugins/core/conduct/runtime-qa-evidence.md` §§1–3 for case provenance, revision drift, evidence reuse and outcomes;
 keep a spot pass's provenance scoped without adding a ledger. Load output/device references only under §4.12.
 Use chrome-devtools for browser QA by default. Select Codex Bridge only for a concrete unmet browser-state or
-capability need under `browser-qa-rules.md` §2.1; a signed-in tab alone is not such a need.
+capability need under `browser-qa-rules.md` §2.1; a signed-in tab alone is not such a need. On `--isolated`
+chrome-devtools, snapshot `$TMPDIR/puppeteer_dev_chrome_profile-*` before the first browser call (§2.8), reuse the
+startup `about:blank` tab with `list_pages` → `navigate_page` rather than `new_page({isolatedContext: ...})`, and close
+the pass-owned Chrome browser PID under §10.3 (`close_page` leaves an empty Chrome window alive).
 
 ## Model routing
 
@@ -69,7 +72,7 @@ original exhaustive ledger and retain its declared pass mode through completion.
 5. **Adjudicate.** The invoking agent applies the evidence gate above and decides disputed cells: confirmed finding, false positive, needs one named follow-up cell, or genuinely blocked with the missing prerequisite.
    Apply `browser-qa-rules.md` §7.2–§7.4 for issue eligibility, severity and confirmation, then §7.5 for failure classification; give the reviewer
    the canonical rules and expectation sources. Visual candidates also require `browser-ui-oracles.md` §3.4.
-6. **Cleanup audit.** Close the lead's owned browser and verify every executor reported exact Chrome and dedicated MCP/watchdog cleanup per §10. Apply this after every outcome, including spot passes and lanes that ended during preflight. Reconcile the fixture ownership manifest and database/resource disposition under §10.2 after every outcome; preserve production, unknown connections and unowned/shared data. For Codex browser-client, verify that every pre-existing tab remained inspection-only unless the user explicitly authorised a named tab, and that no unrelated tab was closed, navigated, signed out, or cleared. Verify that only servers started by this QA pass were stopped. Never glob-kill Chrome or MCP; follow §11 when ownership is ambiguous.
+6. **Cleanup audit.** Close the lead's owned browser process per §10.3 (never stop at `close_page`) and verify every executor reported exact Chrome and dedicated MCP/watchdog cleanup per §10. Apply this after every outcome, including spot passes and lanes that ended during preflight. Reconcile the fixture ownership manifest and database/resource disposition under §10.2 after every outcome; preserve production, unknown connections and unowned/shared data. For Codex browser-client, verify that every pre-existing tab remained inspection-only unless the user explicitly authorised a named tab, and that no unrelated tab was closed, navigated, signed out, or cleared. Verify that only servers started by this QA pass were stopped. Never glob-kill Chrome or MCP; follow §11 when ownership is ambiguous.
 7. **Report in chat.** Reconcile component revision/configuration signals before acceptance under `runtime-qa-evidence.md` §2; partition changed-build results and leave affected unknowns unverified. Emit every confirmed finding inline per `browser-qa-rules.md` §7, followed by the completion block below and the per-case results or evidence references required by `runtime-qa-evidence.md` §3. Keep reports in chat. Store dispatched executor results only in a pass-owned temporary directory outside the repository, which you ingest and delete (`browser-qa-rules.md` §12.6).
 
 ## Output

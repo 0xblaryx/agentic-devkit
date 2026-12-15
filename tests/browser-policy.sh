@@ -79,10 +79,25 @@ print("browser policy tests passed")
 
 cleanup = runpy.run_path(str(root / "plugins/core/hooks/browser-cleanup.py"))
 process = cleanup["Process"]
-owned_browser = cleanup["owned_browser"]
+owned_browsers = cleanup["owned_browsers"]
+should_cleanup = cleanup["should_cleanup"]
 temp = Path("/tmp")
 profile = " --user-data-dir=/tmp/puppeteer_dev_chrome_profile-a1b2c3"
 chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-pipe"
+headless_shell = "/Users/dev/Library/Caches/ms-playwright/chromium_headless_shell/chrome-headless-shell --remote-debugging-pipe"
+lazy_isolated = (
+    "/usr/bin/python3 /Users/dev/Library/Application Support/Domovoy/codex-watchdog/lazy_browser-abc.py "
+    "--manifest /Users/dev/Library/Application Support/Domovoy/codex-watchdog/chrome-devtools-catalog.json -- "
+    "/Users/dev/.local/bin/node /Users/dev/.local/share/domovoy/node_modules/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js "
+    "--executablePath=/Users/dev/chrome-headless-shell --filesystemRoot=/Users/dev/www --no-usage-statistics "
+    "--headless --pageIdRouting --isolated"
+)
+lazy_bridge = (
+    "/usr/bin/python3 /Users/dev/Library/Application Support/Domovoy/codex-watchdog/lazy_browser-abc.py "
+    "--manifest /Users/dev/Library/Application Support/Domovoy/codex-watchdog/chrome-bridge-catalog.json -- "
+    "/Users/dev/.local/bin/node /Users/dev/.local/share/domovoy/node_modules/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js "
+    "--autoConnect --pageIdRouting --no-usage-statistics"
+)
 processes = {
     10: process(10, 1, "owner start", "codex --no-daemon -p work"),
     11: process(11, 10, "hook start", "python3 browser-cleanup.py"),
@@ -96,30 +111,76 @@ processes = {
     22: process(22, 21, "peer mcp start", "chrome-devtools-mcp"),
     23: process(23, 22, "peer browser start", chrome + profile.replace("a1b2c3", "d4e5f6")),
 }
-assert owned_browser(processes, 11, temp)[-1].pid == 14
+assert [item[-1].pid for item in owned_browsers(processes, 11, temp)] == [14]
 for owner in ("claude", "grok", "codex exec"):
     variant = processes | {10: processes[10]._replace(command=owner)}
-    assert owned_browser(variant, 11, temp)[-1].pid == 14
+    assert [item[-1].pid for item in owned_browsers(variant, 11, temp)] == [14]
+
+multi = processes | {
+    17: process(17, 10, "subagent launcher 1", "npm exec chrome-devtools-mcp@latest --pageIdRouting --isolated"),
+    18: process(18, 17, "subagent mcp 1", "chrome-devtools-mcp"),
+    19: process(19, 18, "subagent browser 1", chrome + profile.replace("a1b2c3", "x9y8z7") + " about:blank"),
+    24: process(24, 10, "idle subagent launcher", "npm exec chrome-devtools-mcp@latest --pageIdRouting --isolated"),
+    25: process(25, 24, "idle subagent mcp", "chrome-devtools-mcp"),
+    26: process(26, 10, "bridge launcher", lazy_bridge),
+    27: process(27, 26, "bridge mcp", "chrome-devtools-mcp"),
+    28: process(28, 27, "bridge browser", chrome + profile.replace("a1b2c3", "bridge1")),
+    29: process(29, 10, "lazy isolated launcher", lazy_isolated),
+    30: process(30, 29, "lazy isolated mcp", "chrome-devtools-mcp"),
+    31: process(31, 30, "lazy isolated browser", headless_shell + profile.replace("a1b2c3", "lazy01")),
+    32: process(32, 10, "direct node launcher", "node /opt/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js --isolated"),
+    33: process(33, 32, "direct node browser", chrome + profile.replace("a1b2c3", "node01")),
+    34: process(34, 10, "nested shell", "/bin/sh -c codex exec"),
+    35: process(35, 34, "nested worker", "codex exec"),
+    36: process(36, 35, "nested launcher", "npm exec chrome-devtools-mcp@latest --isolated"),
+    37: process(37, 36, "nested mcp", "chrome-devtools-mcp"),
+    38: process(38, 37, "nested browser", chrome + profile.replace("a1b2c3", "nest01")),
+}
+assert [item[-1].pid for item in owned_browsers(multi, 11, temp)] == [14, 19, 31, 33]
+
 for variant in (
     processes | {10: processes[10]._replace(command="codex app-server --no-daemon")},
     processes | {10: processes[10]._replace(command="codex")},
     processes | {12: processes[12]._replace(command="npm exec chrome-devtools-mcp@latest --isolated --browserUrl=custom")},
+    processes | {12: processes[12]._replace(command="npm exec chrome-devtools-mcp@latest --isolated --autoConnect")},
+    processes | {12: processes[12]._replace(command="npm exec chrome-devtools-mcp@latest --isolated --userDataDir=/tmp/p")},
+    processes | {12: processes[12]._replace(command="npm exec chrome-devtools-mcp@latest --isolated=false")},
+    processes | {12: processes[12]._replace(command="npm exec chrome-devtools-mcp@latest --headless")},
     processes | {14: processes[14]._replace(command=chrome + " --user-data-dir=/tmp/persistent-profile")},
-    processes | {17: process(17, 10, "other launch start", processes[12].command)},
     {pid: p for pid, p in processes.items() if pid != 14},
 ):
-    assert owned_browser(variant, 11, temp) is None
+    assert owned_browsers(variant, 11, temp) == []
+
+for payload, expected in (
+    ({}, True),
+    ({"hook_event_name": "Stop", "transcript_path": "/tmp/session.jsonl"}, True),
+    ({"hook_event_name": "Interrupt", "transcript_path": "/tmp/session.jsonl"}, True),
+    ({"hook_event_name": "SessionEnd", "transcript_path": "/tmp/session.jsonl"}, True),
+    ({"hook_event_name": "SubagentStop", "transcript_path": "/tmp/session.jsonl"}, False),
+    ({"hook_event_name": "Stop", "agent_id": "sub-1", "transcript_path": "/tmp/session.jsonl"}, False),
+    ({"hook_event_name": "Stop", "agent_transcript_path": "/tmp/sub.jsonl"}, False),
+    ({"hook_event_name": "Stop", "transcript_path": None}, False),
+):
+    assert should_cleanup(payload) is expected, payload
 
 action = cleanup["cleanup"]
-changed = processes | {14: processes[14]._replace(started="reused PID")}
-for snapshots, expected in (([processes, processes], 1), ([processes, changed], 0)):
-    with patch.dict(action.__globals__, {"process_table": lambda: snapshots.pop(0)}), \
+changed = multi | {19: multi[19]._replace(started="reused PID")}
+for snapshots, expected_pids in (
+    ([processes, processes], [14]),
+    ([processes, processes | {14: processes[14]._replace(started="reused PID")}], []),
+    ([multi, multi], [14, 19, 31, 33]),
+    ([multi, changed], [14, 31, 33]),
+):
+    with patch.dict(action.__globals__, {"process_table": lambda: snapshots.pop(0), "read_payload": lambda: {}}), \
         patch("os.getpid", return_value=11), patch("tempfile.gettempdir", return_value=str(temp)), \
         patch("subprocess.check_output", return_value=chrome.split(" --")[0]), patch("os.kill") as kill:
         action()
-    assert kill.call_count == expected
-    if expected:
-        kill.assert_called_once_with(14, cleanup["signal"].SIGTERM)
+    assert [call.args for call in kill.call_args_list] == [(pid, cleanup["signal"].SIGTERM) for pid in expected_pids]
+
+with patch.dict(action.__globals__, {"process_table": lambda: multi, "read_payload": lambda: {"hook_event_name": "SubagentStop"}}), \
+    patch("os.getpid", return_value=11), patch("os.kill") as kill:
+    action()
+assert kill.call_count == 0
 
 print("browser cleanup ownership tests passed")
 PY

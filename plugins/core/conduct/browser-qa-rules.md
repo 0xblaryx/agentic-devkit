@@ -386,8 +386,10 @@ through `devkit-verify`, carrying `runtime-qa-evidence.md` pins; preserve unavai
 
 6.1. With chrome-devtools, use `list_pages` to identify the existing tab. In a verified pass-owned isolated browser,
 when the only page is the `about:blank` startup tab, call `navigate_page` with its reported `pageId` and the target URL.
-Reuse the pass-owned tab for subsequent navigation. Use `new_page` only when there is no pass-owned tab to reuse or
-the scenario needs another tab. Preserve existing tabs when ownership is unproven.
+Reuse the pass-owned tab for subsequent navigation. Do not call `new_page` with `isolatedContext` for a single-tab pass
+on an `--isolated` browser — the browser profile is already isolated, and `isolatedContext` leaves the default `about:blank`
+tab open as an empty window after `close_page`. Use `new_page` only when there is no pass-owned tab to reuse or the
+scenario needs another tab or concurrent session. Preserve existing tabs when ownership is unproven.
 
 With browser-client, apply §2.9:
 pre-existing external Bridge tabs are inspection-only by default, and navigation or interaction uses a new pass-owned tab
@@ -546,9 +548,12 @@ under this skill. If a click's effects are uncertain, treat it as a mutation and
 
 10.3. Close this pass's isolated chrome-devtools Chrome as the final action for that surface. chrome-devtools MCP has no browser-close tool (`close_page` refuses the last page) and the Chrome subprocess is reaped only when its MCP server exits, so a pass that skips this leaves a Chrome instance running for the rest of the session. Signal exactly one process: the Chrome **browser** process owning this pass's profile. Its helpers exit with it, and the MCP server is untouched.
 
-The installed terminal lifecycle hook is a fallback for the standard isolated launcher in Claude Code, Grok Build, and
-single-session Codex CLI. It closes a browser only when the hook and the exact Chrome/MCP process tree have the same
-verified terminal owner. Run pass cleanup in all harnesses, including those with no hook or a shared owner.
+The installed terminal lifecycle hook is a fallback for isolated `chrome-devtools-mcp` launchers (including multi-subagent
+and wrapper launchers) in Claude Code, Grok Build, and single-session Codex CLI (`--no-daemon` / `exec`). It closes every
+verified isolated Chrome process under the same terminal owner on turn end, interrupt, or session exit while leaving
+shared, `--autoConnect`, and manually owned Chrome intact. Never stop at `close_page`: it refuses the last tab and leaves
+an empty Chrome window open until the browser process is closed or the top-level turn ends. Run pass cleanup in all
+harnesses, including in-process subagents and harnesses with no hook or a shared owner.
 
 Substitute the literal path from §2.8 for `<profile>`. Run the steps in order and stop if any check fails.
 
