@@ -1,7 +1,7 @@
 # revmux Review Delegation
 
-`revmux` is an external supervised multi-agent review engine: a Go binary plus an upstream Claude Code plugin skill
-(`revmux@revmux`) that drives it. Devkit routes to that skill and never vendors it — the workflow is versioned upstream.
+`revmux` is an external supervised multi-agent review engine with a Go binary and upstream agent skills. Devkit routes
+to the upstream skill so the workflow follows its installed version.
 
 ## Trigger — manual only
 
@@ -13,17 +13,20 @@
 - **Never self-invoke.** No devkit reviewer, orchestrator, or specialist may reach for revmux on its own judgement — not
   for a large diff, not for a risky one, not as a pre-merge gate. One run spawns four or more model subprocesses and
   takes 3–15 minutes.
-- Activate the upstream skill and follow its `SKILL.md`: `Skill(revmux:revmux)` on Claude Code, the `revmux` skill under
-  `~/.codex/skills/revmux` on Codex. Never re-implement its preflight, task-round, launch, or presentation mechanics
-  here — the upstream workflow owns all four.
+- Activate the upstream skill and follow its `SKILL.md`. Use `Skill(revmux:revmux)` on Claude Code or the `revmux` skill
+  from the installed RevMux plugin on Codex. Use upstream preflight, task-round, launch, and presentation mechanics.
 
 ## Install
 
 | piece | command |
 |---|---|
-| binary | `brew install umputun/apps/revmux` |
+| binary | `brew install --cask umputun/apps/revmux` |
 | Claude Code skill | `claude plugin marketplace add umputun/revmux` then `claude plugin install revmux@revmux` |
-| Codex skill | `cp -r <marketplace-clone>/plugins/codex/skills/revmux ~/.codex/skills/revmux` |
+| Codex skill | `codex plugin marketplace add umputun/revmux` then `codex plugin add revmux@revmux` |
+| Antigravity skill (when using RevMux from `agy`) | `agy plugin install https://github.com/umputun/revmux` |
+
+Use one skill installation per harness. On upgrade, check the installed binary and each selected harness's effective
+plugin copy. Run the installed skill's preflight with the intended profile.
 
 The profile decides which model CLIs must exist: `comprehensive`, `focused`, `final`, `grill-me`, `triage`, `expert` and
 `codex-led` need both `claude` and `codex`; `claude-only` and `codex-only` need one. The upstream skill's own preflight

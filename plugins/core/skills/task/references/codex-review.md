@@ -7,6 +7,7 @@ Adapted from the external-review phase in
 
 Invoke the selected independent peer with the read-only mechanics in `plugins/core/conduct/cross-agent-review.md` → "Peer CLI invocation".
 Point it at `TASK.md`, `process-log.md`, the base branch, the exported diff files, and every exported untracked file.
+Resolve the effective review base to a commit before the first pass, using the merge base for a branch comparison. Record it in `process-log.md` and use it for every cumulative diff in this cycle. Record the target commit for each committed pass and include fresh exports for uncommitted changes. On a rebase or scope change, record the new base and review the new range before closing the gate.
 Write the complete resolved prompt to a scratchpad file with the environment's file-write tool, set `prompt_file` to
 that path, then pass it as `"$(cat "$prompt_file")"`. Never paste the prompt inline or create it with `echo` or an
 unquoted heredoc: backticks and `$` in review instructions must reach the peer literally, not execute in the launcher shell.
