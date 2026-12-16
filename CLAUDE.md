@@ -50,7 +50,7 @@ adapters/
 schemas/                 JSON schemas for toolkit.json and plugin.json
 examples/                Example .devkit/toolkit.json files
 howto/                   Developer guides (mostly Russian; a few English)
-tests/                   Shell test suite — run tests/run-all.sh before pushing
+tests/                   Shell test suite — see "Pre-push checks" below
 ```
 
 ## Key Conventions
@@ -216,9 +216,15 @@ bin/devkit-install --grok --project=.
 bin/devkit-install --agy --project=.
 bin/devkit-install --qwen --project=.
 
-# Run the shell test suite (hooks, adapters, output style) before pushing
-tests/run-all.sh
 ```
+
+## Pre-push checks
+
+Choose checks for the entire outgoing diff.
+
+- For changes confined to a skill, its references, scripts, or tests, run the affected checks (e.g. `bash tests/babysit-skill.sh`). If no test covers the change, verify the affected behavior directly.
+- For documentation-only edits, check the changed instructions and run any relevant documentation checks.
+- Run `tests/run-all.sh` when the diff touches shared infrastructure such as hooks, adapters, installation, plugin resolution, or the shared test runner.
 
 ## Agentic-devkit deployment
 
