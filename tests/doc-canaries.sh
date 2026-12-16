@@ -83,6 +83,7 @@ assert_contains "$ROOT/plugins/core/conduct/git-commit-workflow.md" 'Hold the af
 assert_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" 'Treat incomplete discovery or a queued proposal as unresolved'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'do not invoke manual pairing or impersonate a supervisor'
 assert_contains "$ROOT/plugins/core/skills/pair/SKILL.md" 'does not activate this skill'
+assert_contains "$ROOT/plugins/core/skills/pair/SKILL.md" 'Skip courtesy acknowledgements and unsolicited completion summaries'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'A proposal left in a follow-up queue is not an agreement.'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'Do not invent `agtermctl --session`'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'never exclude a peer from agterm'\''s `status`'

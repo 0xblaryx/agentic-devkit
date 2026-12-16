@@ -35,6 +35,11 @@ the sender's dedicated `--coordination` mode; it does not activate this skill's 
 
 ## Sending
 
+Send a message only if you need peer input, owe a requested result, or have
+information that changes the peer's work or decision. Preserve required confirmations such as
+verified patch receipt. Skip courtesy acknowledgements and unsolicited completion summaries,
+even with “no reply needed”. Queued messages can also start a model turn.
+
 **Select one verified transport.** Prefer native thread steering, then a configured pane mailbox receiver, then the
 script's verified UI protocol. Apply [mailbox prerequisites](references/setup.md#optional-mailbox-transport)
 before selecting mail; an installed CLI alone is insufficient. Preserve the same manual gate and sole-writer rule
@@ -94,7 +99,7 @@ Use `--sender NAME --sender-command COMMAND` when a wrapper's name needs a human
 - **Use the default send or `--steer` for answers, review results, corrections and stop signals.** Codex receives Return;
   Cursor first queues the message, then the script promotes it once after verifying ownership and `enter steer`.
   Claude Code manages its own busy queue and accepts neither delivery flag.
-- Use `--queue` with Codex or Cursor only for an informational note that can wait until the current turn ends.
+- Use `--queue` with Codex or Cursor only for a needed update that can wait until the current turn ends.
   Codex receives Tab; Cursor receives one Return without promotion.
 - Grok accepts an idle submission only. Wait for its current turn to finish; `--steer` and `--queue` are unsupported.
 - Antigravity (`agy`) manages its own queued/submitted input and accepts neither `--steer` nor `--queue`; messages containing `/` or `@` use the ASCII JSON envelope to keep its slash menu and file mention picker closed.
