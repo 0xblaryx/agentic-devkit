@@ -32,6 +32,8 @@ assert "claudeSubagent" not in metadata, "a subagent cannot own the poll loop or
 description = " ".join(metadata["description"].lower().split())
 for phrase in ("manual trigger only", "присмотри за сессиями", "devkit-pair", "devkit-task"):
     assert phrase in description, phrase
+assert "poll them every" not in description
+assert "do not use for monitoring ci builds, deployments, or rollouts" in description
 for rule in ("CronCreate", "CronDelete", "send.sh", "references/stalls.md", "Owner keeps"):
     assert rule in body, rule
 PY

@@ -1,10 +1,10 @@
 ---
 name: devkit-babysit
 description: >-
-  supervise selected running agent sessions in agterm: spot stalls, give technical direction and
-  park owner decisions. Manual trigger ONLY: "babysit these sessions", "supervise the
-  sessions", "присмотри за сессиями", "poll them every 30 min". Not devkit-pair (talk inside one
-  split) nor devkit-task (drive one spec).
+  Manual trigger ONLY when the user explicitly asks to supervise running agent sessions in agterm
+  ("babysit these sessions", "присмотри за сессиями", "poll these agent sessions every 30 min").
+  Do not use for monitoring CI builds, deployments, or rollouts. Use devkit-pair for conversation
+  inside one split and devkit-task to drive one spec.
 ---
 
 # Babysit
@@ -17,8 +17,9 @@ supervised checkouts unchanged.
 
 ## Gate
 
-1. The user asked this turn for sessions to be supervised, or the prompt is a tick this skill scheduled
-   (`/babysit poll <state-dir>`). A tick skips Setup and runs Poll.
+1. Proceed only if the user explicitly requested supervision of running agterm agent sessions this turn
+   or this skill scheduled the tick (`/babysit poll <state-dir>`). A tick skips Setup and runs Poll.
+   Waiting for a green build or watching a production rollout alone never qualifies.
 2. Run in a top-level agterm session with `agtermctl` available. Use a recurring scheduler only when the harness
    exposes one; otherwise poll during the active turn and state that supervision ends when the turn ends.
 3. Pin each selected primary by live session UUID, pane/pane ID and foreground command, regardless of harness or
