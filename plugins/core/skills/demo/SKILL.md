@@ -23,6 +23,9 @@ Match requests such as “show screenshots of the fixes”, «покажи ис�
 ## 2. Capture stable, legible states
 
 - Use the project's serving instructions and authorized test login. Keep credentials and customer data out of captures.
+- Before the first browser call, including gallery-only verification, apply [browser ownership](../../conduct/browser-qa-rules.md)
+  §2.8 for isolated chrome-devtools or §2.9 for a browser client. Take the profile delta immediately after the
+  first DevTools call. Track demo-created tab IDs separately from pre-existing tabs.
 - Capture missing states in tabs opened for this demo. Record each tab's checkout origin and verify the role and entity
   before capture. Treat pre-existing shared browser tabs as belonging to other work unless this demo already owns them.
 - Open each relevant state with real UI actions. Record enough surrounding context to identify the selected entity
@@ -77,10 +80,15 @@ python3 <skill-directory>/scripts/render.py <work-directory>/manifest.json --out
 
 1. Open the finished file with an available browser tool. Check title, section/issue count, image completion and
    nonzero natural dimensions. Test a thumbnail, keyboard close/focus return, narrow viewport and horizontal overflow.
-2. When running in agterm, activate its skill and apply [agterm previews](../../conduct/agterm.md#show-an-artifact-beside-the-conversation).
+2. **Clean up immediately after the last browser check, before showing the agterm preview or switching tasks.**
+   Run this step on failure and early exit too. Follow [browser cleanup](../../conduct/browser-qa-rules.md) §10.3–§10.5
+   to close the verified demo-owned Chrome process and confirm it exited. The turn-end hook is a fallback.
+   For shared, pre-existing or ambiguous browsers, close only demo-created tabs (§10.10). Report any cleanup blocker.
+   Repeat ownership checks before any later browser work.
+3. When running in agterm, activate its skill and apply [agterm previews](../../conduct/agterm.md#show-an-artifact-beside-the-conversation).
    Inspect the live tree and serving app version. Resolve the
    owning conversation by pane/session identity; inherited IDs can be stale. Never target an unrelated `active` session.
-3. Open the report in a safe sibling **panel in the same session**, keeping the conversation visible. Reveal an
+4. Open the report in a safe sibling **panel in the same session**, keeping the conversation visible. Reveal an
    existing safe split even if it is hidden or its session is unselected. Inspect the sibling's process and overlays
    before using it. For an owning conversation on the left with no existing split,
    these documented commands create a right pane and show the report:
@@ -91,15 +99,15 @@ python3 <skill-directory>/scripts/render.py <work-directory>/manifest.json --out
    agtermctl tree --window "$window" --socket "$socket" --json
    ```
 
-4. Verify the live tree reports the expected owning session, sibling pane, file/title and HTML overlay `state: loaded`.
+5. Verify the live tree reports the expected owning session, sibling pane, file/title and HTML overlay `state: loaded`.
    An accepted open alone does not prove rendering. Leave the report open and the conversation visible.
-5. If the sibling is occupied, preserve it and use a dedicated named agterm preview session/tab or window according
+6. If the sibling is occupied, preserve it and use a dedicated named agterm preview session/tab or window according
    to the user's layout preference. On a serving app with page rows, `--html FILE --page --js --navigation` avoids
-   an idle shell; name the returned session. Outside agterm use the browser; a local file link is the final fallback
+   an idle shell; name the returned session. Outside agterm open the finished file in the user's browser after
+   cleanup and leave that report open. A local file link is the final fallback
    when no display tool is available. Keep the conversation accessible and never cover it with a session-wide overlay.
 
-Close only browser processes/tabs created by this workflow after verification, excluding the final report shown to
-the user. Keep its temporary directory while the report is open. On a later interaction, remove that owned directory
+Keep the temporary directory while the report is open. On a later interaction, remove that owned directory
 once the report is closed or superseded; when replacing a report, verify the replacement loaded before deleting the
 previous directory. Never delete unrelated temporary files or a report still in use. Finish with the visible location
 and the temporary HTML link; distinguish evidence shown from checks actually performed.
