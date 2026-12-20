@@ -48,7 +48,7 @@ for incoming in (
     ctx = specific["additionalContext"]
     assert "devkit-pair" in ctx, ctx
     assert f"{root}/plugins/core/skills/pair/SKILL.md" in ctx, ctx
-    assert f"{root}/plugins/core/skills/pair/scripts/peer-chat.py" in ctx, ctx
+    assert f"{root}/plugins/core/skills/pair/scripts/mailbox-chat.py" in ctx, ctx
     assert "same turn" in ctx, ctx
 
 coord_out = run({"prompt": "Delivery coordination from Agy 5b065f0d/left: pushing master"})

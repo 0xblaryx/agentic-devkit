@@ -25,13 +25,13 @@ def additional_context(prompt: str) -> str | None:
         )
     if PAIR_PROMPT.match(prompt):
         pair_skill = ROOT / "plugins/core/skills/pair/SKILL.md"
-        peer_script = ROOT / "plugins/core/skills/pair/scripts/peer-chat.py"
+        mailbox_script = ROOT / "plugins/core/skills/pair/scripts/mailbox-chat.py"
         return (
             "DEVKIT PAIR MESSAGE: This prompt arrived from a paired agterm peer. "
             f"Activate devkit-pair ({pair_skill}) BEFORE routing the task inside the message. "
             "Keep this pane read-only unless the user directly authorized writes here. "
             "Reply to the peer in this same turn through the verified peer transport "
-            f"({peer_script} or the active mailbox receiver) — writing only in your own pane never reaches the peer."
+            f"({mailbox_script} or its configured receiver hooks) — writing only in your own pane never reaches the peer."
         )
     return None
 
