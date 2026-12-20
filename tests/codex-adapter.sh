@@ -141,6 +141,8 @@ assert_contains "$codex_home/config.toml" 'matcher = "Bash|Shell|exec_command|sh
 assert_contains "$codex_home/config.toml" 'matcher = "Bash|exec_command|shell_command"'
 jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("dev-server-gate.sh"))] | length == 1' "$claude_home/settings.json" >/dev/null \
   || fail "expected one Claude canonical dev-server gate on Bash"
+assert_contains "$codex_home/config.toml" 'pair-prompt-gate.py'
+[ "$(grep -Fc 'pair-prompt-gate.py' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex pair prompt hook"
 assert_contains "$codex_home/config.toml" 'jev-feedback.py'
 [ "$(grep -Fc 'jev-feedback.py' "$codex_home/config.toml")" = "1" ] || fail "expected only the Codex feedback prompt hook"
 assert_contains "$codex_home/config.toml" 'args = ["chrome-devtools-mcp@latest", "--custom-flag", "--headless", "--pageIdRouting", "--isolated"]'
@@ -209,6 +211,7 @@ assert_contains "$claude_home/CLAUDE.md" '<!-- devkit-skill-policy:start -->'
 assert_contains "$claude_home/CLAUDE.md" 'Skill selection starts from the catalog metadata.'
 assert_contains "$claude_home/CLAUDE.md" "$ROOT/plugins/core/conduct/learning-capture-gate.md"
 assert_contains "$claude_home/CLAUDE.md" 'Skill(devkit-core--coder)'
+assert_contains "$claude_home/CLAUDE.md" 'Skill(devkit-core--pair)'
 assert_contains "$claude_home/CLAUDE.md" 'Skill(devkit-core--learn)'
 assert_not_contains "$claude_home/CLAUDE.md" 'Cursor invokes `/devkit-coder`'
 assert_not_contains "$claude_home/CLAUDE.md" '{{DEVKIT_HOME}}'
@@ -217,6 +220,7 @@ assert_contains "$codex_home/AGENTS.md" 'personal codex guidance'
 assert_contains "$codex_home/AGENTS.md" '<!-- devkit-skill-policy:start -->'
 assert_contains "$codex_home/AGENTS.md" 'Skill selection starts from the catalog metadata.'
 assert_contains "$codex_home/AGENTS.md" 'Codex loads `devkit-coder`'
+assert_contains "$codex_home/AGENTS.md" 'Codex loads `devkit-pair`'
 assert_contains "$codex_home/AGENTS.md" 'Codex loads `devkit-learn`'
 assert_not_contains "$codex_home/AGENTS.md" 'Skill(devkit-core--coder)'
 assert_not_contains "$codex_home/AGENTS.md" 'Cursor invokes `/devkit-coder`'
@@ -225,6 +229,7 @@ assert_not_contains "$codex_home/AGENTS.md" '{{ACTIVATE_'
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'alwaysApply: true'
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Skill selection starts from the catalog metadata.'
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Cursor invokes `/devkit-coder`'
+assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Cursor invokes `/devkit-pair`'
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" "$ROOT/plugins/core/conduct/learning-capture-gate.md"
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Cursor invokes `/devkit-learn`'
 assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Skill(devkit-core--coder)'
@@ -232,7 +237,10 @@ assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" '{{DEVKIT_HOME}
 assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" '{{ACTIVATE_'
 assert_contains "$cursor_home/rules/user-authored.mdc" '# keep me'
 assert_contains "$claude_home/settings.json" 'skill-eval.sh'
+assert_contains "$claude_home/settings.json" 'pair-prompt-gate.py'
 assert_contains "$claude_home/settings.json" 'jev-feedback.py'
+[ "$(jq '[.hooks.UserPromptSubmit[]?.hooks[]? | select(.command | contains("pair-prompt-gate.py"))] | length' "$claude_home/settings.json")" = "1" ] \
+  || fail "expected one Claude pair prompt hook"
 [ "$(jq '[.hooks.UserPromptSubmit[]?.hooks[]? | select(.command | contains("jev-feedback.py"))] | length' "$claude_home/settings.json")" = "1" ] \
   || fail "expected one Claude feedback prompt hook"
 [ "$(jq '[.hooks.SessionEnd[]?.hooks[]? | select(.command | contains("jev-feedback.py"))] | length' "$claude_home/settings.json")" = "0" ] \
@@ -512,7 +520,7 @@ with tempfile.TemporaryDirectory() as temporary:
         "CODEX_LEGACY_HOOKS_FILE": str(Path(temporary) / "hooks.json"),
         "CODEX_DEVKIT_HOME": str(root),
         **{f"CODEX_{name}_CMD": "test-command" for name in (
-            "CODER_GATE", "COMMENT_GATE", "PEER_CLI_GATE", "SERVER_GATE", "DELIVERY_GATE", "FEEDBACK", "BROWSER_CLEANUP",
+            "CODER_GATE", "COMMENT_GATE", "PEER_CLI_GATE", "SERVER_GATE", "DELIVERY_GATE", "PAIR_PROMPT", "FEEDBACK", "BROWSER_CLEANUP",
         )},
     }
     with patch.dict(os.environ, environment), redirect_stdout(io.StringIO()):

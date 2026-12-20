@@ -7,6 +7,7 @@ import sys
 
 
 MANAGED_PRE_MARKER = "/adapters/qwen/hook.py"
+MANAGED_PAIR_PROMPT_MARKER = "/plugins/core/hooks/pair-prompt-gate.py"
 MANAGED_PROMPT_MARKER = "/plugins/core/hooks/jev-feedback.py"
 RULE_SENTINEL = "# devkit skill policy"
 
@@ -84,10 +85,22 @@ def install_hooks(root, qwen_dir, server_command):
     })
     hooks["PreToolUse"] = pre_groups
 
+    pair_prompt_cmd = " ".join(shlex.quote(p) for p in [
+        "python3", str(root / "plugins/core/hooks/pair-prompt-gate.py")
+    ])
     prompt_cmd = " ".join(shlex.quote(p) for p in [
         "python3", str(root / "plugins/core/hooks/jev-feedback.py"), "prompt"
     ])
-    prompt_groups = strip_managed(hooks.get("UserPromptSubmit"), MANAGED_PROMPT_MARKER)
+    prompt_groups = strip_managed(hooks.get("UserPromptSubmit"), MANAGED_PAIR_PROMPT_MARKER)
+    prompt_groups = strip_managed(prompt_groups, MANAGED_PROMPT_MARKER)
+    prompt_groups.append({
+        "hooks": [{
+            "type": "command",
+            "name": "devkit-pair-prompt-gate",
+            "command": pair_prompt_cmd,
+            "timeout": 5,
+        }],
+    })
     prompt_groups.append({
         "hooks": [{
             "type": "command",

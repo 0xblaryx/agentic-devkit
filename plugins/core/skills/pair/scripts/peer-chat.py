@@ -526,6 +526,35 @@ def find_node(sid: str, window: str | None = None) -> dict[str, Any]:
     raise RuntimeError(f"ambiguous session prefix {sid!r}")
 
 
+def describe_pane_command(info: dict[str, Any], pane: str) -> str:
+    fg_key, shell_key = (
+        ("foreground", "foregroundShell")
+        if pane == "left"
+        else ("splitForeground", "splitForegroundShell")
+    )
+    fg = info.get(fg_key)
+    if isinstance(fg, list) and fg:
+        return repr(command_name(str(fg[0])))
+    shell = info.get(shell_key)
+    if isinstance(shell, str) and shell:
+        return f"shell({shell})"
+    return "none"
+
+
+def invalid_pair_split_error(
+    sid: str, info: dict[str, Any], profile: Profile
+) -> RuntimeError:
+    panes = (
+        f"left={describe_pane_command(info, 'left')}, "
+        f"right={describe_pane_command(info, 'right')}"
+    )
+    return RuntimeError(
+        f"session {sid} is not a valid pair split for {profile.agent} "
+        f"running {profile.command!r} on pane {profile.pane} ({panes}); "
+        "check --pane left|right or pass --target-command NAME for a wrapper"
+    )
+
+
 def require_target(
     sid: str, profile: Profile, window: str | None = None
 ) -> str:
@@ -535,11 +564,7 @@ def require_target(
     if not info.get("hasSplit") and (not profile.supervisor or profile.pane != "left"):
         raise RuntimeError(f"session {sid} has no split")
     if not has_target(info, profile):
-        raise RuntimeError(
-            f"session {sid} is not a valid pair split for {profile.agent} "
-            f"running {profile.command!r}; "
-            "for a wrapper, pass --target-command NAME"
-        )
+        raise invalid_pair_split_error(sid, info, profile)
     return str(info["id"])
 
 
@@ -610,11 +635,7 @@ def resolve_target(
     if not info.get("hasSplit") and (not profile.supervisor or profile.pane != "left"):
         raise RuntimeError(f"session {sid} has no split")
     if not has_target(info, profile):
-        raise RuntimeError(
-            f"session {sid} is not a valid pair split for {profile.agent} "
-            f"running {profile.command!r}; "
-            "for a wrapper, pass --target-command NAME"
-        )
+        raise invalid_pair_split_error(sid, info, profile)
     return window, sid
 
 

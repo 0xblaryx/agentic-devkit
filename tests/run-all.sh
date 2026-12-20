@@ -31,6 +31,7 @@ SCRIPTS=(
   nontech.sh
   output-style.sh
   plan-format.sh
+  pair-prompt-gate.sh
   peer-chat.sh
   peer-cli-gate.sh
   project-manager.sh

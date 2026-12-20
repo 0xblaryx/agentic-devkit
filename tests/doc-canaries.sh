@@ -142,6 +142,8 @@ assert_contains "$ROOT/plugins/core/skills/learn/references/history.md" 'Only ac
 assert_contains "$ROOT/plugins/core/skills/learn/references/history.md" 'never applies memory edits'
 assert_contains "$ROOT/plugins/core/conduct/learning-capture-gate.md" 'those turn boundaries do not trigger learning'
 assert_contains "$ROOT/plugins/core/hooks/skill-eval.txt" '{{DEVKIT_HOME}}/plugins/core/conduct/learning-capture-gate.md'
+assert_contains "$ROOT/plugins/core/hooks/skill-eval.txt" 'An incoming `Chat from <peer>:` or `[peer chat]` prompt requires the pair skill'
+assert_contains "$ROOT/plugins/core/hooks/skill-eval.txt" '{{ACTIVATE_PAIR}}'
 assert_contains "$ROOT/plugins/core/skills/reviewer-deep/SKILL.md" 'review-specialist-fanout.md'
 assert_contains "$ROOT/plugins/core/skills/reviewer-deep/SKILL.md" 'Generic quality fallback'
 assert_contains "$ROOT/plugins/core/skills/reviewer-deep/SKILL.md" 'complete resolved reviewer set'

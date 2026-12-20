@@ -195,13 +195,17 @@ if [ -f "$hooks_file" ]; then
   previous_servergate_cmds=$(jq '[.devkit.PreToolUse[]?.hooks[]?.command | select(type == "string" and contains("plugins/core/hooks/dev-server-gate.sh"))]' "$hooks_file" 2>/dev/null || echo '[]')
 fi
 servergate_cmd=$(dev_server_gate_command "$TOOLKIT_ROOT" "$previous_servergate_cmds")
+pair_prompt_cmd="python3 '$TOOLKIT_ROOT/plugins/core/hooks/pair-prompt-gate.py'"
 feedback_cmd="python3 '$TOOLKIT_ROOT/plugins/core/hooks/jev-feedback.py' prompt"
 update_cmd="$TOOLKIT_ROOT/bin/devkit-update --if-stale"
 
 agy_hooks=$(inject_agy_edit_gates "$agy_hooks" "$codergate_cmd" "$commentgate_cmd" "$servergate_cmd" "$peercli_cmd" "$deliverygate_cmd")
-agy_hooks=$(echo "$agy_hooks" | jq --arg cmd "$feedback_cmd" '
+agy_hooks=$(echo "$agy_hooks" | jq --arg pair_cmd "$pair_prompt_cmd" --arg cmd "$feedback_cmd" '
   .UserPromptSubmit = (
-    [(.UserPromptSubmit // [])[] | select((.command // "" | contains("jev-feedback.py")) | not)]
+    [(.UserPromptSubmit // [])[]
+      | select((.command // "" | contains("pair-prompt-gate.py")) | not)
+      | select((.command // "" | contains("jev-feedback.py")) | not)]
+    + [{type: "command", command: $pair_cmd, timeout: 5}]
     + [{type: "command", command: $cmd, timeout: 15}]
   )
 ')

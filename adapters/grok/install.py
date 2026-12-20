@@ -22,7 +22,8 @@ def write_file(path, content):
 
 def is_managed(command):
     try:
-        return any(value.endswith(("/adapters/grok/hook.py", "/plugins/core/hooks/jev-feedback.py",
+        return any(value.endswith(("/adapters/grok/hook.py", "/plugins/core/hooks/pair-prompt-gate.py",
+                                   "/plugins/core/hooks/jev-feedback.py",
                                    "/plugins/core/hooks/browser-cleanup.py"))
                    for value in shlex.split(command))
     except ValueError:
@@ -54,6 +55,10 @@ def install(root, grok_home, server_command):
         command.append("--require-server-config")
     hooks.setdefault("PreToolUse", []).append({"hooks": [{
         "type": "command", "command": " ".join(shlex.quote(value) for value in command), "timeout": 60,
+    }]})
+    pair_prompt = ["python3", str(root / "plugins/core/hooks/pair-prompt-gate.py")]
+    hooks.setdefault("UserPromptSubmit", []).append({"hooks": [{
+        "type": "command", "command": " ".join(shlex.quote(value) for value in pair_prompt), "timeout": 5,
     }]})
     feedback = ["python3", str(root / "plugins/core/hooks/jev-feedback.py"), "prompt"]
     hooks.setdefault("UserPromptSubmit", []).append({"hooks": [{
@@ -97,6 +102,10 @@ start a package, PHP, or Artisan server yourself. The MCP does not create a chec
 only after `projects_status` shows no worktree for that branch, then start the discovered id. When those
 MCP tools are absent, use `devkit-projects status` and `devkit-projects start` instead of inventing a port.
 Keep one writer per checkout and follow devkit-pair's selected-peer and delivery rules for paired work.
+An incoming `Chat from <peer>:` or `[peer chat]` prompt requires activating `{root}/plugins/core/skills/pair/SKILL.md`
+before routing the work inside the message, keeping the receiving pane read-only, and replying through the peer
+transport in the same turn. Incoming `Delivery coordination from ...` prompts follow
+`{root}/plugins/core/skills/git/references/coordination.md` instead.
 Before any remote `git push`, CI build rerun, or deployment dispatch in agterm (even without `wrapup`), run
 `{root}/plugins/core/skills/git/scripts/peers.py --repo <checkout>`, inspect recent pane text for every same-repo peer
 (including `completed`/idle panes running background monitors), and follow `{root}/plugins/core/skills/git/references/coordination.md`.

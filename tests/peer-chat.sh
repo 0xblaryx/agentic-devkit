@@ -1122,6 +1122,14 @@ try:
 
             os.environ["AGTERM_SESSION_ID"] = "live-session"
             assert chat.resolve_target(None, None, claude) == ("new-window", "live-session")
+            try:
+                chat.resolve_target(None, None, chat.target_profile("claude", None, pane="right"))
+            except RuntimeError as err:
+                msg = str(err)
+                assert "on pane right" in msg, msg
+                assert "left='claude'" in msg and "right='codex'" in msg, msg
+            else:
+                raise AssertionError("wrong target pane was accepted")
 
             os.environ["AGTERM_SESSION_ID"] = "old-session"
             delivered = []

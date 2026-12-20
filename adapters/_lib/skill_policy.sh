@@ -8,36 +8,41 @@ render_skill_policy() {
   local devkit_ref="$2"
   local template="$3"
 
-  local activate_skill activate_coder activate_router activate_learn
+  local activate_skill activate_coder activate_router activate_pair activate_learn
   case "$harness" in
     claude)
       activate_skill='Claude Code calls `Skill(<catalog-slug>)` (directory slugs such as `devkit-core--coder`, not frontmatter names).'
       activate_coder='Claude Code invokes `Skill(devkit-core--coder)`.'
       activate_router='`Skill(devkit-core--devkit-router)`.'
+      activate_pair='Claude Code calls `Skill(devkit-core--pair)`.'
       activate_learn='Claude Code calls `Skill(devkit-core--learn)`.'
       ;;
     codex)
       activate_skill='Codex loads the skill by frontmatter name (e.g. `devkit-coder`).'
       activate_coder='Codex loads `devkit-coder`.'
       activate_router='`devkit`.'
+      activate_pair='Codex loads `devkit-pair`.'
       activate_learn='Codex loads `devkit-learn`.'
       ;;
     cursor)
       activate_skill='Cursor invokes `/<name>` or reads `~/.cursor/skills/<name>/SKILL.md`.'
       activate_coder='Cursor invokes `/devkit-coder` or reads its skill file.'
       activate_router='`/devkit`.'
+      activate_pair='Cursor invokes `/devkit-pair` or reads its skill file.'
       activate_learn='Cursor invokes `/devkit-learn` or reads its skill file.'
       ;;
     agy)
       activate_skill='Read the selected skill'\''s `SKILL.md` from `~/.agents/skills/<name>/SKILL.md`.'
       activate_coder='Read `~/.agents/skills/devkit-coder/SKILL.md`.'
       activate_router='`~/.agents/skills/devkit/SKILL.md`.'
+      activate_pair='Read `~/.agents/skills/devkit-pair/SKILL.md`.'
       activate_learn='Read `~/.agents/skills/devkit-learn/SKILL.md`.'
       ;;
     qwen)
       activate_skill='Qwen Code invokes `skill` with the skill name (e.g. `devkit-coder`) or reads `~/.agents/skills/<name>/SKILL.md`.'
       activate_coder='Invoke `skill` with `devkit-coder` or read `~/.agents/skills/devkit-coder/SKILL.md`.'
       activate_router='`skill` with `devkit`.'
+      activate_pair='Invoke `skill` with `devkit-pair` or read `~/.agents/skills/devkit-pair/SKILL.md`.'
       activate_learn='Invoke `skill` with `devkit-learn`.'
       ;;
     *)
@@ -52,6 +57,7 @@ render_skill_policy() {
   rendered=${rendered//\{\{ACTIVATE_SKILL\}\}/$activate_skill}
   rendered=${rendered//\{\{ACTIVATE_CODER\}\}/$activate_coder}
   rendered=${rendered//\{\{ACTIVATE_ROUTER\}\}/$activate_router}
+  rendered=${rendered//\{\{ACTIVATE_PAIR\}\}/$activate_pair}
   rendered=${rendered//\{\{ACTIVATE_LEARN\}\}/$activate_learn}
   printf '%s' "$rendered"
 }

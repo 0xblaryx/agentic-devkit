@@ -450,6 +450,7 @@ hook_command() {
 }
 
 feedback_cmd="python3 '$DEVKIT_HOME/plugins/core/hooks/jev-feedback.py' prompt"
+pair_prompt_cmd="python3 '$DEVKIT_HOME/plugins/core/hooks/pair-prompt-gate.py'"
 browser_cleanup_cmd="python3 '$DEVKIT_HOME/plugins/core/hooks/browser-cleanup.py'"
 
 # Reassert the compact activation gate on each prompt. The full policy remains in
@@ -468,6 +469,20 @@ updated=$(jq --arg cmd "$skilleval_cmd" --arg script "skill-eval.sh" '
 ' "$SETTINGS")
 write_json "$SETTINGS" "$updated" || exit 1
 echo "    Hook:    ~/.claude/settings.json (UserPromptSubmit skill activation gate)"
+
+updated=$(jq --arg cmd "$pair_prompt_cmd" --arg script "pair-prompt-gate.py" '
+  .hooks //= {} |
+  .hooks.UserPromptSubmit = (
+    ((.hooks.UserPromptSubmit // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [ { hooks: [ { type: "command", command: $cmd, timeout: 5 } ] } ]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (UserPromptSubmit pair message gate)"
 
 updated=$(jq --arg cmd "$feedback_cmd" --arg script "jev-feedback.py" '
   .hooks //= {} |
@@ -638,6 +653,7 @@ CODEX_COMMENT_GATE_CMD="$commentgate_cmd" \
 CODEX_PEER_CLI_GATE_CMD="$peercli_cmd" \
 CODEX_SERVER_GATE_CMD="$servergate_cmd" \
 CODEX_DELIVERY_GATE_CMD="$deliverygate_cmd" \
+CODEX_PAIR_PROMPT_CMD="$pair_prompt_cmd" \
 CODEX_FEEDBACK_CMD="$feedback_cmd" \
 CODEX_BROWSER_CLEANUP_CMD="$browser_cleanup_cmd" \
 CODEX_DEVKIT_HOME="$DEVKIT_HOME" \
@@ -655,7 +671,7 @@ legacy_path = Path(os.environ["CODEX_LEGACY_HOOKS_FILE"])
 managed_start = "# devkit-hooks:start"
 managed_end = "# devkit-hooks:end"
 managed_scripts = ("coder-gate.sh", "comment-gate.sh", "dev-server-gate.sh", "peer-cli-gate.sh", "delivery-coord-gate.sh",
-                   "jev-feedback.py", "browser-cleanup.py")
+                   "pair-prompt-gate.py", "jev-feedback.py", "browser-cleanup.py")
 
 
 def toml_value(value):
@@ -781,6 +797,13 @@ if legacy_exists:
                 migrated.append(render_group(event, {**group, "hooks": kept_hooks}))
 
 hooks_body = f'''[[hooks.UserPromptSubmit]]
+
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = {toml_value(os.environ["CODEX_PAIR_PROMPT_CMD"])}
+timeout = 5
+
+[[hooks.UserPromptSubmit]]
 
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"

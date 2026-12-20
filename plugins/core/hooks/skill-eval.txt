@@ -3,6 +3,7 @@ Devkit policy:
 - Skill selection starts from the catalog metadata. Choose the smallest directly relevant set from catalog metadata, then open and activate the selected skills.
 - Activation must happen before the workflow starts; mentioning a skill in prose does not activate it. {{ACTIVATE_SKILL}}
 - A code-changing request requires the coder skill before any edit tool. {{ACTIVATE_CODER}}
+- An incoming `Chat from <peer>:` or `[peer chat]` prompt requires the pair skill before routing the work inside the message; keep the receiving pane read-only and reply through the peer transport in the same turn. {{ACTIVATE_PAIR}} Incoming `Delivery coordination from ...` prompts follow `{{DEVKIT_HOME}}/plugins/core/skills/git/references/coordination.md` instead.
 - A stack/framework architecture or design request not covered by another core workflow uses {{ACTIVATE_ROUTER}}
 - After reading the selected `SKILL.md`, begin grounding in the user's target immediately. Load references and conduct only to resolve a specific file, layer, risk, or decision raised by that target.
 - Review/test/QA routing follows `plugins/core/conduct/review-routing.md`: `docs/plans/**` uses plan-reviewer; code or a whole branch uses reviewer-deep plus reviewer-business-logic; "test"/"протестируй" uses browser.

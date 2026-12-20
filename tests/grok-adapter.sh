@@ -25,8 +25,10 @@ run_install > "$TMP_DIR/install.out" 2>&1 || fail "Grok install failed"
 hooks="$HOME_DIR/.grok/hooks/devkit-toolkit.json"
 [ -f "$hooks" ] || fail "Grok native hook was not installed"
 jq -e '.hooks.PreToolUse | length == 1' "$hooks" >/dev/null || fail "native gate registration missing"
-jq -e '.hooks.UserPromptSubmit | length == 1' "$hooks" >/dev/null || fail "native feedback registration missing"
-feedback_command=$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' "$hooks")
+jq -e '.hooks.UserPromptSubmit | length == 2' "$hooks" >/dev/null || fail "native prompt hook registrations missing"
+pair_command=$(jq -r '[.hooks.UserPromptSubmit[].hooks[].command | select(contains("pair-prompt-gate.py"))][0]' "$hooks")
+[[ "$pair_command" == *"$CLONE/plugins/core/hooks/pair-prompt-gate.py"* ]] || fail "pair prompt hook lost relocated clone path"
+feedback_command=$(jq -r '[.hooks.UserPromptSubmit[].hooks[].command | select(contains("jev-feedback.py"))][0]' "$hooks")
 [[ "$feedback_command" == *"$CLONE/plugins/core/hooks/jev-feedback.py"* ]] || fail "feedback lost relocated clone path"
 command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$hooks")
 [[ "$command" == *"$CLONE/adapters/grok/hook.py"* ]] || fail "hook lost relocated clone path"
@@ -46,6 +48,8 @@ jq -e '[.hooks.PreToolUse[].hooks[].command | select(. == "user-hook")] | length
   || fail "user native hook was lost"
 jq -e '[.hooks.PreToolUse[].hooks[].command | select(contains("adapters/grok/hook.py"))] | length == 1' "$hooks" >/dev/null \
   || fail "managed gate was duplicated"
+jq -e '[.hooks.UserPromptSubmit[].hooks[].command | select(contains("pair-prompt-gate.py"))] | length == 1' "$hooks" >/dev/null \
+  || fail "managed pair prompt hook was duplicated"
 jq -e '[.hooks.UserPromptSubmit[].hooks[].command | select(contains("jev-feedback.py"))] | length == 1' "$hooks" >/dev/null \
   || fail "managed feedback was duplicated"
 for event in Stop SessionEnd; do

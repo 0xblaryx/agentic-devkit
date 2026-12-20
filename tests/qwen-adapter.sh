@@ -37,6 +37,7 @@ RULE="$QWEN_DIR/rules/devkit-skill-policy.md"
 [ -f "$RULE" ] || fail "missing global Qwen skill policy rule"
 grep -Fq '# devkit skill policy' "$RULE" || fail "missing sentinel in Qwen rule"
 grep -Fq 'Invoke `skill` with `devkit-coder`' "$RULE" || fail "missing Qwen coder activation rule"
+grep -Fq 'Invoke `skill` with `devkit-pair`' "$RULE" || fail "missing Qwen pair activation rule"
 grep -Fq 'Invoke `skill` with `devkit-learn`' "$RULE" || fail "missing Qwen learn activation rule"
 grep -Fq 'Skill(devkit-core--coder)' "$RULE" && fail "Claude syntax leaked into Qwen rule"
 grep -Fq '{{ACTIVATE_' "$RULE" && fail "unexpanded placeholder in Qwen rule"
@@ -51,6 +52,8 @@ jq -e '[.hooks.PreToolUse[].hooks[].command | select(. == "echo keep-me")] | len
   || fail "user PreToolUse hook lost"
 jq -e '[.hooks.PreToolUse[].hooks[].command | select(contains("/adapters/qwen/hook.py"))] | length == 1' "$QWEN_DIR/settings.json" >/dev/null \
   || fail "devkit Qwen PreToolUse hook not installed"
+jq -e '[.hooks.UserPromptSubmit[].hooks[].command | select(contains("/plugins/core/hooks/pair-prompt-gate.py"))] | length == 1' "$QWEN_DIR/settings.json" >/dev/null \
+  || fail "devkit Qwen pair UserPromptSubmit hook not installed"
 jq -e '[.hooks.UserPromptSubmit[].hooks[].command | select(contains("/plugins/core/hooks/jev-feedback.py"))] | length == 1' "$QWEN_DIR/settings.json" >/dev/null \
   || fail "devkit Qwen UserPromptSubmit hook not installed"
 

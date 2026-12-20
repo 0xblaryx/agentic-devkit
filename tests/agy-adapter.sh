@@ -72,7 +72,10 @@ jq -e '[.devkit.PreToolUse[].matcher | select(. == "run_command")] | length >= 2
 jq -e '[.devkit.PreToolUse[].matcher | select(. == "edit_file|write_file")] | length >= 2' "$hooks_file" >/dev/null \
   || fail "edit_file|write_file matcher missing for coder/comment gates"
 jq -e '.devkit.SessionStart | length >= 1' "$hooks_file" >/dev/null || fail "SessionStart hook missing"
-jq -e '.devkit.UserPromptSubmit | length >= 1' "$hooks_file" >/dev/null || fail "UserPromptSubmit hook missing"
+jq -e '[.devkit.UserPromptSubmit[].command | select(contains("pair-prompt-gate.py"))] | length == 1' "$hooks_file" >/dev/null \
+  || fail "pair-prompt-gate.py hook missing in .agents/hooks.json"
+jq -e '[.devkit.UserPromptSubmit[].command | select(contains("jev-feedback.py"))] | length == 1' "$hooks_file" >/dev/null \
+  || fail "jev-feedback.py hook missing in .agents/hooks.json"
 
 # --- .gitignore entry ---
 grep -Fq '.agents/' "$PROJECT/.gitignore" || fail ".agents/ missing from .gitignore"
