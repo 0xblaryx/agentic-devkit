@@ -340,7 +340,10 @@ import tomllib
 hooks = tomllib.loads(Path(sys.argv[1]).read_text())["hooks"]
 for event in ("Stop", "Interrupt", "SessionEnd"):
     commands = [hook["command"] for group in hooks[event] for hook in group["hooks"]]
-    assert sum("browser-cleanup.py" in command for command in commands) == 1, event
+    cleanup_hooks = [hook for group in hooks[event] for hook in group["hooks"] if "browser-cleanup.py" in hook["command"]]
+    assert len(cleanup_hooks) == 1, event
+    expected_timeout = 5 if event == "Stop" else 3
+    assert cleanup_hooks[0]["timeout"] == expected_timeout, (event, cleanup_hooks[0])
 PY
 
 project="$TMP_DIR/project"

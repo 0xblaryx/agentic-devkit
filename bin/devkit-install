@@ -849,9 +849,12 @@ matcher = "Bash|Shell|exec_command|shell_command"
 type = "command"
 command = {toml_value(os.environ["CODEX_DELIVERY_GATE_CMD"])}
 statusMessage = "Checking delivery peer coordination"'''
-cleanup_hook = {"type": "command", "command": os.environ["CODEX_BROWSER_CLEANUP_CMD"], "timeout": 5}
+cleanup_command = os.environ["CODEX_BROWSER_CLEANUP_CMD"]
 for event in ("Stop", "Interrupt", "SessionEnd"):
-    hooks_body += "\n\n" + render_group(event, {"hooks": [cleanup_hook]})
+    timeout = 5 if event == "Stop" else 3
+    hooks_body += "\n\n" + render_group(event, {
+        "hooks": [{"type": "command", "command": cleanup_command, "timeout": timeout}]
+    })
 env_body = f'''
 
 [shell_environment_policy.set]
