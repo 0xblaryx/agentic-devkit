@@ -152,10 +152,20 @@ assert_not_contains "$codex_home/config.toml" '--headless=false'
 [ "$(grep -Fc 'comment-gate.sh' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex comment gate"
 [ "$(grep -Fc 'dev-server-gate.sh' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex dev-server gate"
 python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$codex_home/config.toml"
-[ "$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["shell_environment_policy"]["set"]["DEVKIT_HOME"])' "$codex_home/config.toml")" = "$ROOT" ] \
-  || fail "Codex shell environment does not export DEVKIT_HOME"
-[ "$(jq -r '.env.DEVKIT_HOME' "$claude_home/settings.json")" = "$ROOT" ] \
-  || fail "Claude settings do not export DEVKIT_HOME"
+codex_devkit_home=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["shell_environment_policy"]["set"]["DEVKIT_HOME"])' "$codex_home/config.toml")
+claude_devkit_home=$(jq -r '.env.DEVKIT_HOME' "$claude_home/settings.json")
+[ "$codex_devkit_home" = "$ROOT" ] || fail "Codex shell environment does not export DEVKIT_HOME"
+[ "$claude_devkit_home" = "$ROOT" ] || fail "Claude settings do not export DEVKIT_HOME"
+
+# Follow both installed skill links from outside the clone and resolve the recipe's actual helper.
+check_installed_recipe() {
+  local output
+  output=$(cd "$TMP_DIR" && python3 "$ROOT/tests/devkit-paths.py" "$2" \
+    "$1/skills/devkit-core--lunaqa/references/codex-cli.md") || fail "broken bundled path under $1"
+  [[ "$output" =~ ^checked\ [1-9][0-9]*\ literal ]] || fail "no bundled path checked under $1"
+}
+check_installed_recipe "$claude_home" "$claude_devkit_home"
+check_installed_recipe "$codex_home" "$codex_devkit_home"
 [[ "$install_output" == *"Cursor stack skills are now project-scoped"* ]] \
   || fail "Cursor project-skill migration notice was not emitted"
 assert_contains "$claude_home/CLAUDE.md" 'personal global guidance'
