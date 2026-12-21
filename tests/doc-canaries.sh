@@ -91,6 +91,7 @@ assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'Neve
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'does not expand scope or require another user prompt'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'Never block a peer'\''s push or build on another peer'\''s post-deploy remote QA or tracker comments.'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'Never ask a peer to hold a non-deploying `git push` or CI build'
+assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'push directly without asking permission or waiting for that peer'\''s rollout'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'send a one-line clear signal immediately when that reload completes'
 assert_contains "$ROOT/plugins/core/conduct/git-commit-workflow.md" 'combining their ready commits onto that target branch into one superset push, build, and rollout'
 assert_contains "$ROOT/plugins/core/conduct/git-commit-workflow.md" 'Scope any hold to the conflicting deploy or reload window only'

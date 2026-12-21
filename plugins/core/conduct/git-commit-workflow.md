@@ -68,7 +68,9 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
   received reply before treating transport delivery as an ownership agreement.
 - Include only peers that explicitly confirm readiness; agree one push owner and verify the combined candidate within
   the authorized branch flow, preserving each session's commit ownership (combining independently authorized commits
-  onto the same target branch does not require another user prompt). Proceed independently when no eligible peer
+  onto the same target branch does not require another user prompt). When a peer has already pushed and is only
+  monitoring a non-cancelling CI build or manual deploy, a clean fast-forward push that neither auto-deploys nor
+  cancels that build proceeds directly without asking that peer for a hold. Proceed independently when no eligible peer
   is evident or promptly confirms; do not poll or remind excluded peers. The current session's required checks and
   verification of any combined candidate remain mandatory. Participants confirm inclusion instead of pushing duplicates,
   and stop without replying to pure acknowledgments or final receipts.

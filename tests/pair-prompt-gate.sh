@@ -59,6 +59,7 @@ assert f"{root}/plugins/core/skills/git/references/coordination.md" in coord_ctx
 assert "devkit-pair" in coord_ctx and "do not activate" in coord_ctx.lower(), coord_ctx
 assert "never reply to" in coord_ctx.lower() and "acknowledg" in coord_ctx.lower(), coord_ctx
 assert "only if" in coord_ctx.lower() or "only when" in coord_ctx.lower(), coord_ctx
+assert "non-deploying" in coord_ctx.lower() and "hold" in coord_ctx.lower(), coord_ctx
 
 cursor_out = run({"hook_event_name": "beforeSubmitPrompt", "prompt": "Chat from Agy: hi"})
 assert json.loads(cursor_out) == {"continue": True}, cursor_out

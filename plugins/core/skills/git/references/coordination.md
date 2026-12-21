@@ -63,10 +63,14 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
   push — fold (cherry-pick/fast-forward) those commits onto the target branch under one agreed owner, verify the
   combined revision once, and ship one push, one build, and one rollout instead of separate sequential rollouts.
 - **Pipeline instead of waiting through an entire rollout.**
+  - When a peer has already pushed and is only waiting on a non-cancelling CI build or manual deploy, a clean
+    fast-forward commit on top of `origin/<branch>` whose push does not auto-deploy or cancel the peer's active build
+    (such as a push-only commit or one queuing its own CI build) may push directly without asking permission or waiting for that peer's rollout —
+    coordinate only when dispatching a shared deploy.
   - When a peer's CI build is already running (deploy not yet dispatched) and a compatible authorized commit becomes
-    ready for the same target branch, do not sit idle through the entire build + deploy cycle: coordinate to push the
-    superset commit now so CI builds it right away, and ship one rollout of that superset revision instead of
-    back-to-back deploys.
+    ready for the same target branch and also needs deployment, do not sit idle through the entire build + deploy cycle:
+    push the superset commit now so CI builds it right away, and coordinate to ship one rollout of that superset
+    revision instead of back-to-back deploys.
   - When a deploy workflow or server config/env reload is already executing on the shared destination, wait only on the
     conflicting deploy dispatch. Reconcile your authorized commit onto a clean `origin/<branch>` worktree (cherry-picking
     only your session's commit when the local branch carries unrelated divergence) and start a non-deploying push/build
