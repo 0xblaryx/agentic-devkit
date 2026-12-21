@@ -105,7 +105,8 @@ Never write "pushed" without the local/remote SHA match beside it. Apply `plugin
 ## Hard rules
 
 - Do not run reviewer skills, browser QA, or refactors here. Wrapup ships what exists.
-- Do not fix unrelated defects found mid-sweep. Report them.
+- Do not fix unrelated defects found mid-sweep. Report them. Exception: when a required CI/build gate blocks an
+  authorized push or deployment on an unrelated failure, check local branches/peers for an existing fix and propose fixing or cherry-picking the CI blocker instead of abandoning the rollout silently.
 - Do not commit secrets (`.env`, credentials, tokens) or machine-local artifacts.
 - Do not run `reset --hard`, `clean -fd`, or `push --force` without an explicit request in this turn.
 - Stop and ask when the branch target or a leftover's owner is ambiguous.

@@ -113,6 +113,7 @@ assert_not_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" '## Step 6 — D
 assert_not_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" 'Never drop anything without explicit confirmation.'
 assert_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" 'Remove untracked scratch, debug, or temp files this session created without asking'
 assert_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" 'Never drop tracked, pre-existing, or unowned paths without explicit confirmation.'
+assert_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" 'check local branches/peers for an existing fix and propose fixing or cherry-picking the CI blocker'
 assert_not_contains "$ROOT/plugins/core/commands/wrapup.md" 'deploy'
 assert_contains "$ROOT/plugins/core/conduct/learning-capture-gate.md" 'finish silently'
 assert_contains "$ROOT/plugins/core/conduct/learning-capture-gate.md" 'strongest three at most'
