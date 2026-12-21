@@ -143,5 +143,7 @@ unrelated or unauthorized source branches merely to coordinate, and never cancel
 destination.
 
 Record the successful discovery, peer decision and receipt/reply evidence with the task's existing delivery notes.
-When no eligible peer exists, record that bounded evidence. If an eligible owner is unreachable or candidates remain
-incompatible, continue independent work and request only the actual missing owner/revision decision.
+When no eligible peer exists, record that bounded evidence. A stalled, errored, or interrupted peer with no executing
+deploy is not an active holder: a fast-forward superset on the same target branch includes its already-pushed commits
+and may push and ship directly. If an active conflicting owner is unreachable or candidates remain incompatible,
+continue independent work and request only the actual missing owner/revision decision.

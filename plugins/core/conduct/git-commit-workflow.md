@@ -130,7 +130,9 @@ EOF
   Keep coordination exchanges minimal (1 proposal + 1 decision reply, plus at most 1 final receipt to included peers or
   1 unhold signal); never reply to pure acknowledgments, confirmations, clear signals, or completion receipts.
 - Hold the affected destination when an active delivery conflicts and its owner, authorization, or intended order is
-  unresolved. Continue independent work; ask the user to settle incompatible target revisions when peers cannot.
+  unresolved. A stalled, errored, or interrupted peer with no executing deploy is not an active holder — a fast-forward
+  superset on the same target branch includes its already-pushed commits and may push and roll out directly. Continue
+  independent work; ask the user to settle incompatible target revisions when peers cannot.
   Never cancel, replace, or repeatedly redispatch another session's run to make your candidate win. A cancellation or
   replacement requires authorization covering that action and agreement with the verified active owner, or an explicit
   user decision resolving the conflict.
