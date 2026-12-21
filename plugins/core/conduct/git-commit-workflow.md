@@ -119,11 +119,14 @@ EOF
   destination, combining their ready commits onto that target branch into one superset push, build, and rollout is
   preferred over separate sequential rollouts and does not require a new user prompt (including when a failed build
   requires a re-push, or when a newer commit can supersede a still-building revision before deploy).
-  Never merge source branches merely to coordinate deployment. When a deploy is already executing, wait only on the conflicting deploy
-  dispatch — do not block a peer's push or build on another peer's post-deploy remote QA or tracker comments, and
-  serialize only incompatible candidates through the project's deployment mechanism after rechecking destination state.
-  Keep coordination exchanges minimal (1 proposal + 1 decision reply, plus at most 1 final receipt to included peers);
-  never reply to pure acknowledgments, confirmations, or completion receipts.
+  Never merge source branches merely to coordinate deployment. Scope any hold to the conflicting deploy or reload window only:
+  never ask a peer to hold a non-deploying push or CI build, never extend a hold through post-change verification,
+  remote QA, or tracker comments, and send an immediate clear signal when a non-CI reload finishes (before starting
+  verification) so no peer is left stranded. When a deploy or reload is executing, wait only on the conflicting deploy
+  dispatch — push/build on a clean `origin/<branch>` worktree right away when non-deploying, and serialize only
+  incompatible candidates through the project's deployment mechanism after rechecking destination state.
+  Keep coordination exchanges minimal (1 proposal + 1 decision reply, plus at most 1 final receipt to included peers or
+  1 unhold signal); never reply to pure acknowledgments, confirmations, clear signals, or completion receipts.
 - Hold the affected destination when an active delivery conflicts and its owner, authorization, or intended order is
   unresolved. Continue independent work; ask the user to settle incompatible target revisions when peers cannot.
   Never cancel, replace, or repeatedly redispatch another session's run to make your candidate win. A cancellation or
