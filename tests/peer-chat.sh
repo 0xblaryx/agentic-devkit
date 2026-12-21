@@ -1143,6 +1143,30 @@ try:
             assert delivered == [("live-session", "claude", "review findings", "new-window")]
             assert not path.exists()
 
+            # --message-file accepts the exact private spool path printed by --prepare-message,
+            # normalizing to the spool basename while still rejecting foreign paths and --prepare-message paths.
+            spool_name = "peer-chat-codex-spoolpath.txt"
+            spool_path = chat.prepare_message(spool_name)
+            spool_path.write_text("prepared via full path", encoding="utf-8")
+            parsed_spool = chat.parse_args(["--to", "claude", "--message-file", str(spool_path)])
+            assert parsed_spool.message_file == spool_name, parsed_spool.message_file
+            assert chat.read_message(False, parsed_spool.message_file) == "prepared via full path"
+            assert not spool_path.exists()
+
+            for bad_argv in (
+                ["--to", "claude", "--message-file", f"/tmp/{spool_name}"],
+                ["--to", "claude", "--message-file", f"../{spool_name}"],
+                ["--to", "claude", "--message-file", str(chat.MESSAGE_SPOOL / ".." / spool_name)],
+                ["--prepare-message", str(chat.MESSAGE_SPOOL / spool_name)],
+            ):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        chat.parse_args(bad_argv)
+                    except SystemExit as err:
+                        assert err.code == 2
+                    else:
+                        raise AssertionError(f"unexpected path accepted: {bad_argv}")
+
         wrong_peer = {
             "hasSplit": True, "foreground": ["claude"],
             "splitForeground": ["cursor-agent"],

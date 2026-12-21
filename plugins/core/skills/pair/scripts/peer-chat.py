@@ -1920,6 +1920,19 @@ def message_name(value: str) -> str:
     return value
 
 
+def message_file_argument(value: str) -> str:
+    if MESSAGE_NAME_RE.fullmatch(value):
+        return value
+    spool_prefix = str(MESSAGE_SPOOL) + os.sep
+    if value.startswith(spool_prefix):
+        name = value[len(spool_prefix):]
+        if os.sep not in name and (os.altsep is None or os.altsep not in name) and MESSAGE_NAME_RE.fullmatch(name):
+            return name
+    raise argparse.ArgumentTypeError(
+        "message name must match peer-chat-<sender>-<suffix>.txt"
+    )
+
+
 def selector_argument(value: str) -> str:
     selector = value.strip()
     if not selector:
@@ -2082,9 +2095,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     source.add_argument("--stdin", action="store_true")
     source.add_argument(
         "--message-file",
-        type=message_name,
+        type=message_file_argument,
         metavar="NAME",
-        help="consume a prepared UTF-8 message from the private spool",
+        help="consume a prepared UTF-8 message from the private spool (name or returned spool path)",
     )
     source.add_argument(
         "--prepare-message",

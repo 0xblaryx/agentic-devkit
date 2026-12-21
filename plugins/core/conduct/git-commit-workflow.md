@@ -67,9 +67,11 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
   sender and target endpoints pinned. Preserve drafts and queue ownership; do not improvise terminal typing. Verify a
   received reply before treating transport delivery as an ownership agreement.
 - Include only peers that explicitly confirm readiness; agree one push owner and verify the combined candidate within
-  the authorized branch flow, preserving each session's commit ownership. Proceed independently when no eligible peer
+  the authorized branch flow, preserving each session's commit ownership (combining independently authorized commits
+  onto the same target branch does not require another user prompt). Proceed independently when no eligible peer
   is evident or promptly confirms; do not poll or remind excluded peers. The current session's required checks and
-  verification of any combined candidate remain mandatory. Participants confirm inclusion instead of pushing duplicates.
+  verification of any combined candidate remain mandatory. Participants confirm inclusion instead of pushing duplicates,
+  and stop without replying to pure acknowledgments or final receipts.
 - Apply §6 separately when deployment is authorized; shared deployment destinations can collide across Git targets.
 - Pass every commit message via a HEREDOC to preserve formatting:
 
@@ -113,10 +115,15 @@ EOF
   exclude idle/completed sessions, sessions awaiting input, read-only work, and peers still implementing or checking.
   Apply §4's pinned sender, empty-composer, separate Return, submission verification, and recheck rules to every message.
 - Agree one deploy owner, exact revision or compatible artifact set, and rollout order with each confirmed participant.
-  Reuse a matching active run; when a newer revision on the same target branch supersedes an earlier pending rollout,
-  coordinate to ship one compatible superset rollout when both owners agree; serialize different candidates through the
-  project's deployment mechanism and recheck destination state before each dispatch.
-  Never merge source branches merely to coordinate deployment.
+  Reuse a matching active run. When multiple peers each hold verified user authorization for the same target branch and
+  destination, combining their ready commits onto that target branch into one superset push, build, and rollout is
+  preferred over separate sequential rollouts and does not require a new user prompt (including when a failed build
+  requires a re-push, or when a newer commit can supersede a still-building revision before deploy).
+  Never merge source branches merely to coordinate deployment. When a deploy is already executing, wait only on the conflicting deploy
+  dispatch — do not block a peer's push or build on another peer's post-deploy remote QA or tracker comments, and
+  serialize only incompatible candidates through the project's deployment mechanism after rechecking destination state.
+  Keep coordination exchanges minimal (1 proposal + 1 decision reply, plus at most 1 final receipt to included peers);
+  never reply to pure acknowledgments, confirmations, or completion receipts.
 - Hold the affected destination when an active delivery conflicts and its owner, authorization, or intended order is
   unresolved. Continue independent work; ask the user to settle incompatible target revisions when peers cannot.
   Never cancel, replace, or repeatedly redispatch another session's run to make your candidate win. A cancellation or

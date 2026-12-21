@@ -20,8 +20,10 @@ def additional_context(prompt: str) -> str | None:
         peer_script = ROOT / "plugins/core/skills/pair/scripts/peer-chat.py"
         return (
             "DEVKIT DELIVERY COORDINATION: This prompt is incoming delivery coordination. "
-            f"Follow {coord_doc}. Do not activate devkit-pair's manual split gate or sole-writer rule; "
-            f"reply via {peer_script} --coordination when coordination needs a response."
+            f"Follow {coord_doc}. Do not activate devkit-pair's manual split gate or sole-writer rule. "
+            f"Reply via {peer_script} --coordination ONLY if the message asks an unanswered question or needs "
+            "an ownership/revision decision. Never reply to pure acknowledgments, confirmations, or final "
+            "receipts (e.g. Acknowledged/Confirmed/Принял/no action needed) — record the state locally and stop."
         )
     if PAIR_PROMPT.match(prompt):
         pair_skill = ROOT / "plugins/core/skills/pair/SKILL.md"
