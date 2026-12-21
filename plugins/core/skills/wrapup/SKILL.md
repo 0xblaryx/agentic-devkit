@@ -13,7 +13,7 @@ description: >-
 
 Ship the finished task and prove it shipped. Every claim in the final report comes from a command you ran.
 
-Invoking wrapup **is** the authorization to commit and push — that is what satisfies `git-commit-workflow.md` §4's "do not push unless asked" default. It does not authorize deployment. A status question is not an invocation: when the user only asks whether something was pushed, answer from `git rev-parse` and `git status`, and change nothing.
+Invoking wrapup authorizes commit and push (`git-commit-workflow.md` §4). It does not authorize deployment. If the same prompt also asks to deploy, continue into the project's deployment flow (§6) after pushing. A status question is not an invocation: when the user only asks whether something was pushed, answer from `git rev-parse` and `git status`, and change nothing.
 
 ## Step 1 — Scope: this session's task, not the repository
 

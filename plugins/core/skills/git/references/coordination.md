@@ -58,32 +58,18 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
 - Inspect authoritative queued/running delivery records and their intended revisions before a dispatch, retry, rerun, or
   cancellation. A manual workflow's `head_sha` can describe its workflow source; verify the separately requested deploy
   revision or artifact set. Identify the run's owner rather than treating every run under a shared account as yours.
-- **Batch ready authorized commits by default.** When multiple peers have ready, locally-checked, user-authorized
-  commits for the same target branch/destination — before a push/build starts, or when a failed build requires a new
-  push — fold (cherry-pick/fast-forward) those commits onto the target branch under one agreed owner, verify the
-  combined revision once, and ship one push, one build, and one rollout instead of separate sequential rollouts.
-- **Pipeline instead of waiting through an entire rollout.**
-  - When a peer has already pushed and is only waiting on a non-cancelling CI build or manual deploy, a clean
-    fast-forward commit on top of `origin/<branch>` whose push does not auto-deploy or cancel the peer's active build
-    (such as a push-only commit or one queuing its own CI build) may push directly without asking permission or waiting for that peer's rollout —
-    coordinate only when dispatching a shared deploy.
-  - When a peer's CI build is already running (deploy not yet dispatched) and a compatible authorized commit becomes
-    ready for the same target branch and also needs deployment, do not sit idle through the entire build + deploy cycle:
-    push the superset commit now so CI builds it right away, and coordinate to ship one rollout of that superset
-    revision instead of back-to-back deploys.
-  - When a deploy workflow or server config/env reload is already executing on the shared destination, wait only on the
-    conflicting deploy dispatch. Reconcile your authorized commit onto a clean `origin/<branch>` worktree (cherry-picking
-    only your session's commit when the local branch carries unrelated divergence) and start a non-deploying push/build
-    immediately when the repo's workflow allows it so the image is ready as soon as the in-flight deploy/reload clears.
-  - **Holder-side hold limits:** Scope any hold to the conflicting deploy or reload window only.
-    Never ask a peer to hold a non-deploying `git push` or CI build (unless pushing to that ref auto-triggers a
-    conflicting deploy), and never extend a hold through post-change verification, browser QA, or tracker updates.
-    Name the concrete observable boundary (such as a deploy run ID or container reload) so the peer can proceed once it
-    clears; if you hold a peer for a non-CI operation (such as an SSH env/config reload), send a one-line clear signal immediately when that reload completes — before starting verification or other work (the peer does not reply to that clear signal).
-  - Never block a peer's push or build on another peer's post-deploy remote QA or tracker comments.
-- **Keep solo rollouts with their authorized owner.** Execute your own authorized push/build/deploy directly when no
-  active peer rollout is combining with yours; do not delegate a solo rollout to a finished peer who has no user
-  authorization for your task.
+- **Batch ready authorized commits.** Before pushing/building (or on a failed-build re-push), fold ready,
+  locally-checked, user-authorized peer commits for the same target branch/destination onto `origin/<branch>` under one
+  owner and ship one superset push, build, and rollout. Execute solo authorized rollouts directly — do not delegate
+  them to a finished peer lacking authorization for your task.
+- **Pipeline pushes/builds; hold only executing deploys/reloads.**
+  - If a peer already pushed and is waiting on a non-cancelling CI build or manual deploy, a clean fast-forward commit
+    on `origin/<branch>` whose push neither auto-deploys nor cancels that build may push directly without asking permission or waiting for that peer's rollout —
+    reconcile onto a clean `origin/<branch>` worktree if local history diverged, and coordinate only on shared deploy
+    dispatches (preferring one superset rollout when a build can supersede before deploy).
+  - **Holder limits:** Scope any hold to an executing deploy or server reload only. Never ask a peer to hold a non-deploying `git push` or CI build
+    (unless pushing auto-deploys or cancels your build). Never block a peer's push or build on another peer's post-deploy remote QA or tracker comments.
+    Name the observable boundary (deploy run ID or reload); for non-CI reloads, send a one-line clear signal immediately when that reload completes before starting verification.
 - Record each relevant candidate's eligibility or exclusion and the source of that decision. Report no eligible peer
   only after successful discovery and examination; unreadable state or an unanswered owner is not an exclusion.
 
