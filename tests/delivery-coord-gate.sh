@@ -109,4 +109,30 @@ run_hook 0 "peer-chat --coordination refreshes fresh marker" on 300 \
 run_hook 0 "push allowed under tighter TTL after refresh" on 30 \
   "$(make_payload s6 Bash command 'git push origin master')"
 
+# 8. gh run watch requires an explicit --interval / -i >= 20s (even outside agterm and under wrappers).
+run_hook 2 "blocks default 3s gh run watch inside agterm" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --exit-status')"
+run_hook 2 "blocks default 3s gh run watch outside agterm" off 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --exit-status')"
+run_hook 2 "blocks gh run watch with interval < 20" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval 10 --exit-status')"
+run_hook 2 "blocks gh run watch with -i < 20" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 -i 5')"
+run_hook 2 "blocks codex-notify-on-exit wrapped default gh run watch" on 300 \
+  "$(make_payload s7 exec_command cmd "codex-notify-on-exit --label 'build' --log /tmp/b.log -- gh run watch 51079793231 --exit-status")"
+run_hook 2 "blocks codex-notify-on-exit wrapped git push without discovery" on 300 \
+  "$(make_payload s7 exec_command cmd "codex-notify-on-exit --label 'push' -- git push origin master")"
+run_hook 0 "allows gh run watch with --interval 30" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval 30 --exit-status')"
+run_hook 0 "allows gh run watch with -i 20" off 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 -i 20')"
+run_hook 0 "allows gh run watch with --interval=30" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval=30 --exit-status')"
+run_hook 0 "allows codex-notify-on-exit wrapped gh run watch with --interval 30" on 300 \
+  "$(make_payload s7 exec_command cmd "codex-notify-on-exit --label 'build' --log /tmp/b.log -- gh run watch 51079793231 --interval 30 --exit-status")"
+run_hook 0 "allows gh run watch --help" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch --help')"
+run_hook 0 "allows codex-notify-on-exit --watch-pid without --" on 300 \
+  "$(make_payload s7 exec_command cmd "codex-notify-on-exit --watch-pid 12345 --label 'wait'")"
+
 echo "delivery-coord-gate: all checks passed"

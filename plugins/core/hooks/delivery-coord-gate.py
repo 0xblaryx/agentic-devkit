@@ -23,6 +23,7 @@ GIT_PUSH_VALUE_OPTS = {
 }
 GH_VALUE_OPTS = {"-R", "--repo"}
 DEFAULT_TTL = 300
+MIN_GH_WATCH_INTERVAL = 20
 
 
 def shell_text(command):
@@ -85,6 +86,12 @@ def unwrap_segment(tokens):
         tokens = tokens[1:]
     while tokens:
         name = Path(tokens[0]).name
+        if name == "codex-notify-on-exit":
+            if "--" in tokens[1:]:
+                sep = tokens.index("--", 1)
+                tokens = tokens[sep + 1:]
+                continue
+            break
         if name not in {"env", "nohup", "time", "command", "exec", "sudo"}:
             break
         rest = tokens[1:]
@@ -161,6 +168,47 @@ def is_gh_delivery(args):
     return pos[:2] in (["workflow", "run"], ["run", "rerun"])
 
 
+def is_fast_gh_run_watch(args):
+    if any(tok in {"-h", "--help", "--version"} for tok in args):
+        return False
+    pos = []
+    interval = None
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        if tok in GH_VALUE_OPTS:
+            idx += 2
+            continue
+        if tok in {"-i", "--interval"}:
+            if idx + 1 < len(args):
+                interval = args[idx + 1]
+                idx += 2
+                continue
+            idx += 1
+            continue
+        if tok.startswith("--interval="):
+            interval = tok.split("=", 1)[1]
+            idx += 1
+            continue
+        if tok.startswith("-i") and len(tok) > 2:
+            interval = tok[2:].lstrip("=")
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        pos.append(tok)
+        idx += 1
+    if pos[:2] != ["run", "watch"]:
+        return False
+    if interval is None:
+        return True
+    try:
+        return float(interval) < MIN_GH_WATCH_INTERVAL
+    except ValueError:
+        return True
+
+
 def is_peers_discovery(tokens):
     if any(tok in {"-h", "--help"} for tok in tokens):
         return False
@@ -196,7 +244,7 @@ def is_coord_followup(tokens):
 
 
 def inspect_command(command, depth=0):
-    flags = {"delivery": False, "discovery": False, "followup": False}
+    flags = {"delivery": False, "discovery": False, "followup": False, "fast_watch": False}
     if depth > 8:
         return flags
     try:
@@ -226,6 +274,8 @@ def inspect_command(command, depth=0):
             flags["delivery"] = True
         elif name == "gh" and is_gh_delivery(args):
             flags["delivery"] = True
+        elif name == "gh" and is_fast_gh_run_watch(args):
+            flags["fast_watch"] = True
         elif is_peers_discovery(cleaned):
             flags["discovery"] = True
         elif is_coord_followup(cleaned):
@@ -265,18 +315,20 @@ def denial_message():
     )
 
 
+def watch_denial_message():
+    return (
+        "devkit: `gh run watch` defaults to polling every 3s, which exhausts the shared GitHub API rate limit across parallel sessions.\n"
+        f"Pass `--interval 30` (minimum {MIN_GH_WATCH_INTERVAL}s), e.g.: `gh run watch <run-id> --interval 30 --exit-status`"
+    )
+
+
 def check_payload(payload, now=None):
     if not isinstance(payload, dict):
-        return None
-    if os.environ.get("AGTERM_ENABLED") != "1" and not os.environ.get("AGTERM_SOCKET"):
         return None
     tool = payload.get("tool_name", payload.get("toolName", ""))
     if not isinstance(tool, str):
         return None
     if tool and tool.rsplit(".", 1)[-1] not in SHELL_TOOLS:
-        return None
-    sid = payload.get("session_id", payload.get("sessionId", payload.get("conversation_id", "")))
-    if not isinstance(sid, str) or not sid:
         return None
     inputs = payload.get("tool_input", payload.get("toolInput", payload.get("input", payload)))
     if not isinstance(inputs, dict):
@@ -285,6 +337,13 @@ def check_payload(payload, now=None):
     if not isinstance(command, str) or not command.strip():
         return None
     flags = inspect_command(command)
+    if flags["fast_watch"]:
+        return watch_denial_message()
+    if os.environ.get("AGTERM_ENABLED") != "1" and not os.environ.get("AGTERM_SOCKET"):
+        return None
+    sid = payload.get("session_id", payload.get("sessionId", payload.get("conversation_id", "")))
+    if not isinstance(sid, str) or not sid:
+        return None
     current = time.time() if now is None else now
     try:
         ttl = int(os.environ.get("DEVKIT_DELIVERY_GATE_TTL", str(DEFAULT_TTL)))

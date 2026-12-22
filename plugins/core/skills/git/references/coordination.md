@@ -63,6 +63,11 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
   owner and ship one superset push, build, and rollout. Execute solo authorized rollouts directly — do not delegate
   them to a finished peer lacking authorization for your task.
 - **Pipeline pushes/builds; hold only executing deploys/reloads.**
+  - Do not initiate delivery coordination or attach CI/deploy watchers while your own task's implementation or local
+    checks are still unfinished; complete your own implementation and local checks first rather than waiting on another
+    peer's unrelated build.
+  - When watching a GitHub Actions run (`gh run watch`), always pass `--interval 30` (minimum 20s) so parallel sessions
+    do not exhaust the shared GitHub API rate limit.
   - If a peer already pushed and is waiting on a non-cancelling CI build or manual deploy, a clean fast-forward commit
     on `origin/<branch>` whose push neither auto-deploys nor cancels that build may push directly without asking permission or waiting for that peer's rollout —
     reconcile onto a clean `origin/<branch>` worktree if local history diverged, and coordinate only on shared deploy

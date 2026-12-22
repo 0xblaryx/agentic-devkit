@@ -10,7 +10,8 @@ description: >-
 Complete the requested follow-up on each named tracker task and verify its saved tracker updates.
 For estimation requests, gather the task context and publish the resulting estimate using **Estimation follow-up** below.
 For implementation reports, resolve remaining implementation gaps and post verified work answering the QA remarks;
-when none exist, use the task description as the report source.
+when none exist, use the task description as the report source. Adding "deploy", "deploy to production", or
+"deploy to staging" sets step 6's destination — it never skips implementation (step 4) or local verification (step 5).
 For user-visible fixes, complete step 5's local browser/runtime retest before calling the work locally verified or
 pushing it. Track that check and its evidence in the persistent finding checklist so it survives context pruning.
 Finish the selected path with its required tracker writes and read-back: estimates publish through **Estimation follow-up**;
@@ -89,14 +90,20 @@ For an explanatory question, answer the question first; do not infer a requested
    do not require a PR solely for deployment. Preserve an active checkout with a clean worktree for the authorized
    integration or release; retain any separate designer PR requirements.
    If ownership remains ambiguous, continue independent findings and ask about only the blocked one.
-4. **Reconcile existing fixes, then close gaps.** Compare the full text of each selected QA remark or description requirement
-   with the associated implementation, relevant development-session evidence, and resulting behavior. Support invocation after fixes were
+4. **Reconcile existing fixes, then close gaps.** Compare the full text of each selected QA remark, anchored comment,
+   or description requirement with the associated implementation, relevant development-session evidence, and resulting
+   behavior. When a selected remark or requirement has no existing implementation yet (no commit, branch, or local fix),
+   implement it in this step with `devkit-coder` and complete step 5 local checks before entering step 6 — missing
+   implementation is unfinished work, never a blocker to stop on or report back, even when the prompt also says
+   "deploy to production" or "deploy and followup". Never deploy an unrelated commit that lacks the task's fix, and
+   never coordinate on or attach watchers to another peer's unrelated CI/deploy run before your own fix is implemented
+   and locally verified. Support invocation after fixes were
    completed: establish which remarks are fully addressed, partially addressed, or still open. Reuse supported
    verification results; when all findings are already resolved, proceed to the deployment gate and reply without
    making redundant edits or repeating adequate checks. Treat verified, unreported existing fixes as eligible for the
    reply even when this invocation makes no code changes. Apply the same reconciliation to completed description requirements.
    Pass the selected report source and development-session scope to `devkit-comment`.
-   Use `devkit-coder` only for remaining implementation gaps. Make the smallest complete change that addresses the
+   Use `devkit-coder` for every open implementation gap. Make the smallest complete change that addresses the
    reproduced cause; preserve the project's conventions and existing tests. Do not broaden the task to unrelated cleanup.
    Keep staging configuration, credentials, deploy failures, and application defects as distinct findings: diagnose and
    report environment/deployment problems without disguising them as code fixes or implying that a local fix deployed.
@@ -149,8 +156,11 @@ For an explanatory question, answer the question first; do not infer a requested
    scenarios, and results in the user conversation.
    Local verification, green test jobs, a push, or an older successful deployment do not satisfy this gate. Apply it to
    existing fixes too; reuse remote results only when they cover the claimed fixes on the confirmed deployed revision.
-   Monitor a queued, pending, or in-progress deployment through available CI/deployment tools; keep progress in the user
-   conversation and run remote checks or post only after it succeeds.
+   Monitor only a queued, pending, or in-progress deployment that actually contains your task's fix (never attach
+   watchers to another peer's unrelated run while your task is unimplemented); always pass `--interval 30` (minimum 20s)
+   to `gh run watch` so parallel sessions do not exhaust the shared GitHub API rate limit, keep progress in the user
+   conversation, and run remote checks or post only after it succeeds. If polling hits HTTP 403 rate limiting, stop
+   repeated `gh` calls and check reset time or alternative status sources instead of treating the exit as a workflow failure.
    If a scenario cannot be exercised because the feature is hidden, disabled, or requires unavailable access or
    setup, explain what was confirmed and what remains untested, then ask the user for a test path or permission
    to report the confirmed deployment without that functional check. Keep the reply pending until they answer;
