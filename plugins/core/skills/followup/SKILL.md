@@ -114,8 +114,10 @@ For an explanatory question, answer the question first; do not infer a requested
    does not prove the right implementation is running. Match package/API contract artifacts to the tested source
    revision before using them for build checks. Follow each project's authorized local
    login and fixture path. Record the actual checks and results; never claim a pass for an unexecuted or blocked check.
-   Do not run a suite expected to take over two minutes without user confirmation. A focused check may establish a narrow
-   fix, but must not be presented as full task acceptance.
+   Honor the requested verification scope. Run focused checks first, then expand to a full suite only when the user
+   requests it or project policy or risk requires it. An explicit request for the suite in the current turn is the
+   required confirmation for that run. A focused check may establish a narrow fix, but must not be presented as full
+   task acceptance.
 6. **Deploy if needed, confirm deployment, and fast-test the target.** Apply `plugins/core/conduct/git-commit-workflow.md` §6
    and §4 before every push or deployment action. Use `plugins/core/skills/git/references/coordination.md`
    to discover and contact eligible owners across sessions, including other source refs and already active deliveries.
