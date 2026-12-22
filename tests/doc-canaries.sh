@@ -125,6 +125,9 @@ assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'so t
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'never watch superseded earlier runs'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'and triages a failed gate'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'never looks silently finished'
+assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'Passenger recovery if no receipt arrives:'
+assert_contains "$ROOT/plugins/core/conduct/git-commit-workflow.md" 'exclude truly idle/completed sessions (verified from pane text)'
+assert_contains "$ROOT/plugins/core/conduct/git-commit-workflow.md" 'authorized delivery workflow such as `wrapup` or `devkit-followup`'
 assert_contains "$ROOT/plugins/core/skills/git/references/coordination.md" 'Immediately after pushing a descendant'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'let that owner monitor the run and wake you with the completion receipt'
 [ ! -e "$ROOT/plugins/core/skills/docker-deploy" ] || fail "retired docker-deploy skill directory returned"

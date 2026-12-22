@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import shlex
@@ -22,6 +23,10 @@ GIT_PUSH_VALUE_OPTS = {
     "-o", "--push-option", "--repo", "--receive-pack", "--exec",
 }
 GH_VALUE_OPTS = {"-R", "--repo"}
+NOTIFY_VALUE_OPTS = {
+    "--thread", "--label", "--log", "--watch-pid",
+    "--poll-seconds", "--message", "--codex-bin", "--cancel",
+}
 DEFAULT_TTL = 300
 MIN_GH_WATCH_INTERVAL = 20
 
@@ -66,11 +71,11 @@ def shell_tokens(command):
             quote = char
         elif char == "#" and not word:
             comment = True
-        elif char.isspace() or char in ";&|()":
+        elif char.isspace() or char in ";&|()`":
             if word:
                 yield shlex.split("".join(word))[0], False
                 word = []
-            if char == "\n" or char in ";&|()":
+            if char == "\n" or char in ";&|()`":
                 yield char, True
         else:
             word.append(char)
@@ -87,9 +92,24 @@ def unwrap_segment(tokens):
     while tokens:
         name = Path(tokens[0]).name
         if name == "codex-notify-on-exit":
-            if "--" in tokens[1:]:
-                sep = tokens.index("--", 1)
-                tokens = tokens[sep + 1:]
+            rest = tokens[1:]
+            idx = 0
+            unwrapped = []
+            while idx < len(rest):
+                tok = rest[idx]
+                if tok == "--":
+                    unwrapped = rest[idx + 1:]
+                    break
+                if tok in NOTIFY_VALUE_OPTS:
+                    idx += 2
+                    continue
+                if tok.startswith("-"):
+                    idx += 1
+                    continue
+                unwrapped = rest[idx:]
+                break
+            if unwrapped:
+                tokens = unwrapped
                 continue
             break
         if name not in {"env", "nohup", "time", "command", "exec", "sudo"}:
@@ -204,7 +224,8 @@ def is_fast_gh_run_watch(args):
     if interval is None:
         return True
     try:
-        return float(interval) < MIN_GH_WATCH_INTERVAL
+        val = float(interval)
+        return not math.isfinite(val) or val < MIN_GH_WATCH_INTERVAL
     except ValueError:
         return True
 
@@ -262,6 +283,13 @@ def inspect_command(command, depth=0):
             continue
         name = Path(cleaned[0]).name
         args = cleaned[1:]
+        if name == "eval" and args:
+            eval_args = args[1:] if args[0] == "--" else args
+            if eval_args:
+                sub = inspect_command(" ".join(eval_args), depth + 1)
+                for key in flags:
+                    flags[key] = flags[key] or sub[key]
+            continue
         if name in {"sh", "bash", "zsh", "fish"}:
             for idx, tok in enumerate(args):
                 if tok.startswith("-") and "c" in tok and idx + 1 < len(args):

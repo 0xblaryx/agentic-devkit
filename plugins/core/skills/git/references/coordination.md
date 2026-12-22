@@ -84,8 +84,15 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
     run (never watch superseded earlier runs) and triages a failed gate (handing back to a passenger only when that
     passenger's commit caused the failure).
     Once a passenger's commit is batched and the owner confirms rollout ownership, the passenger ends its turn idle and
-    waits for the owner's single completion receipt (plus at most one coarse fallback timer) — do not attach duplicate
-    `gh run watch` watchers or run foreground sleep/pane-polling loops against the owner's build. In harnesses without
+    waits for the owner's single completion receipt (plus at most one coarse fallback timer, e.g. 15–20 min) — do not
+    attach duplicate `gh run watch` watchers or run foreground sleep/pane-polling loops against the owner's build.
+    **Passenger recovery if no receipt arrives:** when a fallback timer fires without a receipt, inspect `gh run list`,
+    the target server's deployed revision, and the owner's recent pane text. If the target revision is already deployed,
+    proceed directly to remote verification and follow-up; if the owner compacted, errored, or died before dispatching a
+    green build, run fresh `peers.py` discovery and take over rollout ownership instead of staying stranded. When a
+    completion receipt arrives before a fallback timer or superseded watcher exits, cancel only that specific watcher
+    (for example `codex-notify-on-exit --cancel <pid|label>`, using `--list` if needed) so unrelated active watchers in
+    the same session are never terminated. In harnesses without
     a built-in idle timer strip (such as Codex), set a visible agterm sidebar waiting indicator (`agtermctl session info`
     and/or `codex-notify-on-exit`'s live sidebar info + progress bar) before going idle and clear it on wakeup so the
     session never looks silently finished. When using an

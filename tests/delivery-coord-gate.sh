@@ -57,6 +57,14 @@ run_hook 2 "blocks gh run rerun" on 300 \
   "$(make_payload s2 exec_command cmd 'gh run rerun 48068127728 --failed')"
 run_hook 2 "blocks nested bash -c git push" on 300 \
   "$(make_payload s2 Bash command 'bash -c "git push origin master"')"
+run_hook 2 "blocks eval git push" on 300 \
+  "$(make_payload s2 Bash command "eval 'git push origin master'")"
+run_hook 2 "blocks eval default gh run watch" on 300 \
+  "$(make_payload s2 Bash command "eval 'gh run watch 51079793231 --exit-status'")"
+run_hook 2 "blocks backtick git push" on 300 \
+  "$(make_payload s2 Bash command 'echo `git push origin master`')"
+run_hook 2 "blocks backtick default gh run watch" on 300 \
+  "$(make_payload s2 Bash command 'echo `gh run watch 51079793231 --exit-status`')"
 run_hook 2 "blocks chained peers.py && git push in same call" on 300 \
   "$(make_payload s2 Bash command 'python3 /x/peers.py --repo /repo && git push origin master')"
 
@@ -118,8 +126,18 @@ run_hook 2 "blocks gh run watch with interval < 20" on 300 \
   "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval 10 --exit-status')"
 run_hook 2 "blocks gh run watch with -i < 20" on 300 \
   "$(make_payload s7 Bash command 'gh run watch 51079793231 -i 5')"
+run_hook 2 "blocks gh run watch with --interval nan" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval nan')"
+run_hook 2 "blocks gh run watch with --interval inf" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval inf')"
+run_hook 2 "blocks gh run watch with negative --interval" on 300 \
+  "$(make_payload s7 Bash command 'gh run watch 51079793231 --interval -30')"
 run_hook 2 "blocks codex-notify-on-exit wrapped default gh run watch" on 300 \
   "$(make_payload s7 exec_command cmd "codex-notify-on-exit --label 'build' --log /tmp/b.log -- gh run watch 51079793231 --exit-status")"
+run_hook 2 "blocks codex-notify-on-exit without -- separator on gh run watch" on 300 \
+  "$(make_payload s7 exec_command cmd "codex-notify-on-exit --label 'build' gh run watch 51079793231 --exit-status")"
+run_hook 2 "blocks codex-notify-on-exit without -- separator on git push" on 300 \
+  "$(make_payload s7 exec_command cmd "codex-notify-on-exit git push origin master")"
 run_hook 2 "blocks codex-notify-on-exit wrapped git push without discovery" on 300 \
   "$(make_payload s7 exec_command cmd "codex-notify-on-exit --label 'push' -- git push origin master")"
 run_hook 0 "allows gh run watch with --interval 30" on 300 \

@@ -1,6 +1,6 @@
 # Git Commit Workflow
 
-Only create commits when the user explicitly asks. If the request is ambiguous, ask first — never commit proactively. The user must request a commit in the current query or in a standing user rule; otherwise do not commit.
+Only create commits when the user explicitly asks (including by invoking an authorized delivery workflow such as `wrapup` or `devkit-followup` with a resolved destination). If the request is ambiguous, ask first — never commit proactively. The user must request a commit in the current query or in a standing user rule; otherwise do not commit.
 
 ## 1. Safety protocol
 
@@ -42,7 +42,7 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
 - Pass file names as literal pathspecs (`:(literal)path`) when constructing commands. Reject empty path arguments; an empty pathspec can match the whole current directory.
 - After any hook runs, inspect `git show --name-status --format= HEAD` and `git status --short`. Hooks can modify or stage files; never discard, unstage, or absorb unexpected paths without inspecting them.
 - Limit commit-phase commands to git commands and use their output for inspection; conduct code exploration before the commit phase.
-- Do not push to the remote unless the user explicitly asks.
+- Do not push to the remote unless the user explicitly asks (including via an authorized delivery workflow such as `wrapup` or `devkit-followup` with a resolved destination).
 - Before preparing a staging-only delivery, identify the project's staging integration ref and the refs that trigger
   production builds or releases. Use the documented staging path and limit remote writes to the refs it requires.
   A source branch based on the release branch can preserve the required ancestry without updating the remote release
@@ -118,7 +118,7 @@ EOF
   publishing account, with implementation complete and required local checks passed. Include owners already monitoring a queued or running delivery
   (read recent pane text for every same-repo peer even when agterm `status` is `completed` or idle, because background
   watchers leave the pane idle between wakes);
-  exclude idle/completed sessions, sessions awaiting input, read-only work, and peers still implementing or checking.
+  exclude truly idle/completed sessions (verified from pane text), sessions awaiting input, read-only work, and peers still implementing or checking.
   Apply §4's pinned sender, empty-composer, separate Return, submission verification, and recheck rules to every message.
 - Agree one deploy owner, exact revision or compatible artifact set, and rollout order with each confirmed participant.
   Reuse a matching active run. When multiple peers each hold verified user authorization for the same target branch and
