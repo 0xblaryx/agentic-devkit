@@ -113,10 +113,17 @@ For an explanatory question, answer the question first; do not infer a requested
    any separately authorized deployment action. Use `plugins/core/skills/git/references/coordination.md`
    to discover and contact eligible owners across sessions, including other source refs and already active deliveries.
    That bounded contact belongs to the authorized deployment stage; do not invoke manual pairing or impersonate a supervisor.
-   Before drafting or posting any implementation or bugfix report,
-   identify the remote environment where the reporters can check the result and verify that its deployment containing every fix claimed
-   in the reply has succeeded. Use the requested environment: a staging request needs verified staging deployment and
-   checks, not an additional production release. Match the deployed revision to the fixes through deployment records
+   Invoking an implementation or bugfix follow-up authorizes verifying the target deployment and running remote functional
+   checks — do not skip verification or close out as blocked merely because no separate deployment or check was requested.
+   Before drafting or posting any implementation or bugfix report, resolve the destination environment (`production` or
+   `staging`) where reporters can check the result:
+   - When the destination is clear from the request, task discussion, active release context, or a single remote project
+     target, verify that its deployment containing every fix claimed in the reply has succeeded. Use that destination:
+     a staging request needs verified staging deployment and checks, not an additional production release.
+   - When the destination (`production` vs `staging`) is not clear, ask the user which environment to verify (using the
+     environment's structured question tool when available) and keep the report pending until they answer — do not guess
+     between environments or stop as blocked without asking.
+   Match the deployed revision to the fixes through deployment records
    and the running process/container using the project's documented access path, including SSH when required.
    Treat core versions, active themes, artifact readiness, and health/readiness endpoints as rollout evidence only;
    they do not establish that the feature is available or works for its users.
@@ -138,7 +145,8 @@ For an explanatory question, answer the question first; do not infer a requested
    do not enable features or change production settings without authorization. An approved exception permits
    reporting the supported deployment scope, but does not establish user availability or a functional pass.
    If deployment fails, is unavailable, or cannot be verified, or a remote check fails, withhold implementation/bugfix
-   drafts and tracker replies and report the blocker to the user. Deployment itself still requires separate authorization.
+   drafts and tracker replies and report the blocker to the user. Triggering a deployment itself still requires separate
+   authorization; verifying an existing deployment does not.
    Waive deployment confirmation or remote checks only when the user explicitly requests or approves that exception;
    a request for comments alone is not a waiver. Honor an explicit exception without adding "Deploy is pending",
    equivalent caveats, or unsupported deployment or verification claims.
@@ -188,6 +196,8 @@ For an explanatory question, answer the question first; do not infer a requested
 - Use the task description as the report source only after confirming that the complete discussion contains no QA remarks.
 - Draft or post implementation and bugfix reports only after deployment is green and focused checks of the claimed fixes
   pass on the deployed remote target, unless the user explicitly waives the missing gate. Local checks alone are insufficient.
+  Verify deployment automatically when the destination (`production` or `staging`) is clear; ask the user when the
+  destination is unclear instead of stopping as blocked.
   For hidden or disabled features and unavailable test prerequisites, use step 6's user fallback before stopping.
   Keep deployment blockers and pending-deployment wording out of tracker comments. When this gate blocks a comment,
   report in chat and withhold the tracker write; do not redirect it to another task or reclassify it as a diagnostic handoff.
