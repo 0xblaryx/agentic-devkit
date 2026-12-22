@@ -58,7 +58,8 @@ new tickets or mentions; require a separate tracker request naming the destinati
 6. **Compose the continuation.** Apply [Comment style](#comment-style) and the project's task-comment policy.
    Use the same format for replies to QA remarks and reports on description requirements: a bold descriptive name and
    the concrete completed behavior for each item. Describe the concrete fixes or other completed task work from this session.
-   Keep a limitation only when needed to describe the scope of that completed work accurately.
+   Keep a product-scope limitation only when needed to describe the completed behavior accurately; never post a
+   verification-gap disclaimer ("list was empty / check not performed") in place of missing live verification.
    Omit task-wide status reports, outstanding QA acknowledgments, open-issue lists, recommendations,
    and instructions about testing, releasing, or closing the task. Include a question only when the user explicitly
    asks for one. If no concrete new work can be established, explain the evidence gap to the user and do not post a
@@ -103,7 +104,10 @@ new tickets or mentions; require a separate tracker request naming the destinati
   When project instructions require deployment or verification details, include the required fields in their requested
   format using existing deployment/runtime evidence, including checked scenarios, observed results and actual roles
   when requested. Distinguish source fixes from deployed artifacts; report missing evidence to the user without
-  inventing identifiers, deployment times or checks.
+  inventing identifiers, deployment times or checks. If required live verification of a fix was not actually executed
+  (for example, an empty page or list prevented rendering the changed UI), report the gap to the user and withhold
+  posting rather than writing a "not checked" disclaimer into the comment, unless the user explicitly approved posting
+  without that check.
   Include a checked scenario only when it clarifies the resulting behavior; describe it without naming the tools.
 - End after reporting the completed work. Omit "Перед закрытием задачи нужно…", retest/release requests, closing
   checklists, advice, and reminders of the team's responsibilities. Do not add a missing QA confirmation as a caveat

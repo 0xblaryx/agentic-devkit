@@ -156,11 +156,20 @@ For an explanatory question, answer the question first; do not infer a requested
    before running remote checks or drafting a comment.
    Treat core versions, active themes, artifact readiness, and health/readiness endpoints as rollout evidence only;
    they do not establish that the feature is available or works for its users.
-   By default, map every proposed completion claim to a task-specific scenario on that deployed target: record the tenant or
-   application variant, actual role, prerequisites, action, expected outcome, and observed result. Check required
-   module availability, feature settings and permissions, then exercise the affected UI flow or API/runtime behavior
-   and inspect its functional result; an HTTP 200 or a page loading does not establish that result. For authenticated features,
-   sign in through the project's authorized test login path; guest probes do not cover authenticated behavior.
+   By default, map every proposed completion claim to a task-specific scenario on that deployed target: resolve the
+   tenant, brand, application variant, and role from where the issue was reported (task description, QA remarks, URLs,
+   screenshots, or attachments), log in or switch into that reported tenant through the project's authorized auth path,
+   and record the tenant or application variant, actual role, prerequisites, action, expected outcome, and observed
+   result. Never substitute a convenient default or empty tenant to avoid logging into the reported tenant; guest probes
+   do not cover authenticated behavior. Check required module availability, feature settings and permissions, then
+   exercise the affected UI flow or API/runtime behavior and inspect its functional result. An HTTP 200, a page shell
+   loading, or an empty state where the changed component or items never render does not establish that result — the
+   live probe must actually render and exercise the fixed behavior or element (e.g. populated cards/rows/badges,
+   submitted state, or executed API path) on the deployed target. Only when no specific tenant was reported (or the
+   reported tenant on a non-production/staging target genuinely lacks the needed records), check another permitted
+   tenant/section with existing data or create minimal, clearly-marked, reversible test data (such as uploading
+   temporary test files via the UI/API) to verify the fix live and remove it afterward when safe; on production, stay
+   read-only and never mutate data.
    For a feature rollout, cover its main user journey across the applicable deployed components, including the
    backend and active frontend/theme. Claim only the scope supported by these checks; a narrow smoke check cannot
    support a statement that the full task functionality is available. Record the target, deployed revisions,
@@ -176,10 +185,12 @@ For an explanatory question, answer the question first; do not infer a requested
    watcher or timer, end the turn rather than polling in a foreground sleep loop. If polling hits HTTP 403 rate
    limiting, stop repeated `gh` calls and check reset time or alternative status sources instead of treating the exit
    as a workflow failure.
-   If a scenario cannot be exercised because the feature is hidden, disabled, or requires unavailable access or
-   setup, explain what was confirmed and what remains untested, then ask the user for a test path or permission
-   to report the confirmed deployment without that functional check. Keep the reply pending until they answer;
-   do not enable features or change production settings without authorization. An approved exception permits
+   If a scenario still cannot be exercised because the feature is hidden, disabled, shows an empty state with no data
+   that can be safely prepared, or requires unavailable access or setup, treat the remote check as unmet: withhold the
+   tracker reply (never post a comment with an "empty list / not reproduced / not checked on staging" disclaimer to
+   bypass the gate), explain in chat what was confirmed and what remains untested, and ask the user for a test path or
+   explicit permission to report the confirmed deployment without that functional check. Keep the reply pending until
+   they answer; do not enable features or change production settings without authorization. An approved exception permits
    reporting the supported deployment scope, but does not establish user availability or a functional pass.
    If deployment fails, is blocked by a missing prerequisite/access/conflict, cannot be verified, or a remote check
    fails, withhold implementation/bugfix drafts and tracker replies and report the blocker to the user.
@@ -188,8 +199,10 @@ For an explanatory question, answer the question first; do not infer a requested
    substitutes for observed tool evidence. Honor an explicit exception without adding "Deploy is pending",
    equivalent caveats, or unsupported deployment or verification claims.
 7. **Update the tracker.** Before calling `devkit-comment` or posting, confirm you hold observed tool/command evidence
-   for every claimed deployed revision, target environment, role, and remote scenario result (unless an explicit waiver
-   applies, in which case omit all deployment and remote-check claims). After the deployment and remote-check gate or
+   for every claimed deployed revision, target environment, reported tenant/variant, role, and passing remote scenario
+   result that actually rendered and exercised each claimed fix (unless an explicit waiver applies, in which case omit
+   all deployment and remote-check claims). If any claimed fix was observed only against an empty state, a substituted
+   default tenant, a page shell, or an unexercised path without an explicit user waiver, stop here and do not post. After the deployment and remote-check gate or
    its explicit exception, use `devkit-comment`
    to post one concise continuation per requested task, describing only verified, unreported fixes or completed requirements
    that directly address that task's selected report. A request to run this workflow authorizes those comments only;
@@ -242,7 +255,9 @@ For an explanatory question, answer the question first; do not infer a requested
   ask the user only after checking that context when the destination remains unclear instead of stopping as blocked, and
   immediately deploy and verify every target they choose — never treat a destination reply as verification evidence or
   a waiver, and never dead-end on "not deployed yet".
-  For hidden or disabled features and unavailable test prerequisites, use step 6's user fallback before stopping.
+  For hidden or disabled features, empty states that cannot be safely populated, and unavailable test prerequisites,
+  use step 6's user fallback and keep the tracker comment withheld — never post a comment noting that remote verification
+  was skipped or not performed.
   Keep deployment blockers and pending-deployment wording out of tracker comments. When this gate blocks a comment,
   report in chat and withhold the tracker write; do not redirect it to another task or reclassify it as a diagnostic handoff.
 - Do not post a comment when the user asked only for a draft. For implementation reports, require unreported verified
