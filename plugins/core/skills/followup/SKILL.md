@@ -125,15 +125,24 @@ For an explanatory question, answer the question first; do not infer a requested
    Invoking an implementation or bugfix follow-up authorizes committing the task's changes (preserving unrelated dirty
    changes), pushing, deploying to the resolved target(s), verifying the deployment, and running remote functional
    checks — unless the user restricts it (e.g. draft-only or do-not-deploy).
-   Before drafting or posting any implementation or bugfix report, resolve the destination environment (`production`,
+   Before drafting or posting any implementation or bugfix report — and before asking the user for a destination —
+   inspect the task discussion and active session evidence to resolve the destination environment (`production`,
    `staging`, or both) where reporters can check the result:
-   - When the destination is clear from the request, task discussion, active release context, or a single remote project
-     target, proceed directly: if the claimed fixes are uncommitted, unpushed, or not yet deployed to that destination,
-     commit only the task's files (preserving unrelated dirty changes), push, and deploy to that destination per
-     `plugins/core/conduct/git-commit-workflow.md` §4 and §6 without asking for a second deploy confirmation; then
-     verify that the deployment succeeded and run remote checks. Use that destination: a staging request needs verified
-     staging deployment and checks, not an additional production release.
-   - When the destination (`production` vs `staging`) is not clear, ask the user which environment to deploy/verify
+   - **Resolve the destination from where the active problem emerged.** Check where the active reported issue or QA
+     remark emerged or was reproduced (prioritizing the current remark over older resolved deployment comments):
+     explicit environment wording (e.g. test stand / staging vs production / live), URLs or hostnames in the task
+     description, anchored comment, QA remarks, attachments, or active release context, plus whether the project has
+     only one remote target. When that evidence identifies `staging` or `production`, the destination is clear — bare
+     `"deploy"` (including combined `wrapup deploy` + `devkit-followup`) means deploy to that resolved destination,
+     never "destination missing, stop and ask". Proceed directly: if the claimed fixes are uncommitted, unpushed, or
+     not yet deployed to that destination, commit only the task's files (preserving unrelated dirty changes), push,
+     and deploy to that destination per `plugins/core/conduct/git-commit-workflow.md` §4 and §6 without asking for a
+     second deploy confirmation; then verify that the deployment succeeded and run remote checks. Use that
+     destination: a staging bug or request needs verified staging deployment and checks, not an additional production
+     release.
+   - When the destination (`production` vs `staging`) is not clear even after inspecting the task discussion, active
+     problem environment, and session context (for example, a new feature with no environment mentions or URLs in a
+     project with both staging and production), ask the user which environment to deploy/verify
      (using the environment's structured question tool when available, offering `Staging`, `Production`, `Staging and
      Production`, plus a separate explicit gate-waiver option) and keep the report pending until they answer — do not
      guess between environments or stop as blocked without asking. Phrase destination options strictly as targets to
@@ -229,7 +238,8 @@ For an explanatory question, answer the question first; do not infer a requested
 - Draft or post implementation and bugfix reports only after deployment is green and focused checks of the claimed fixes
   pass on the deployed remote target, unless the user explicitly waives the missing gate. Local checks alone are insufficient.
   Deploy (when fixes are uncommitted or undeployed) and verify automatically when the destination (`production`,
-  `staging`, or both) is clear; ask the user when the destination is unclear instead of stopping as blocked, and
+  `staging`, or both) is clear from the prompt, the environment where the active issue emerged, or release context;
+  ask the user only after checking that context when the destination remains unclear instead of stopping as blocked, and
   immediately deploy and verify every target they choose — never treat a destination reply as verification evidence or
   a waiver, and never dead-end on "not deployed yet".
   For hidden or disabled features and unavailable test prerequisites, use step 6's user fallback before stopping.

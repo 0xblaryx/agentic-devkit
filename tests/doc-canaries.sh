@@ -103,7 +103,11 @@ assert_not_contains "$ROOT/plugins/core/skills/followup/SKILL.md" '../git/refere
 assert_not_contains "$ROOT/plugins/core/skills/pair/SKILL.md" '../git/references/coordination.md'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" '`plugins/core/conduct/git-commit-workflow.md` §6'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" "Invoking an implementation or bugfix follow-up authorizes committing the task's changes"
-assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'When the destination (`production` vs `staging`) is not clear, ask the user'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Resolve the destination from where the active problem emerged.'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'prioritizing the current remark over older resolved deployment comments'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'never "destination missing, stop and ask"'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'When the destination (`production` vs `staging`) is not clear even after inspecting'
+assert_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" 'environment where the active reported issue emerged'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Phrase destination options strictly as targets to'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'never stop with "not deployed yet" after they choose a destination'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'verification evidence nor a waiver of step 6'
