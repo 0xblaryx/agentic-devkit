@@ -48,6 +48,10 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
   A source branch based on the release branch can preserve the required ancestry without updating the remote release
   branch. If staging requires a push that also triggers production work, state the side effect and get authorization
   for that push before proceeding.
+- Before merging or pushing into a shared integration branch (such as `dev` or `staging`), check that branch's latest
+  CI run status and same-repo peers working on that branch. If the latest run already failed on an unrelated gate and a
+  peer is actively fixing it, coordinate and batch onto that fix instead of pushing straight into the broken gate and
+  queueing a duplicate doomed build.
 - After the session's own required local checks pass and its delivery is authorized, discover possible same-host peers
   through read-only session inventory and recent task output. Before sending any message, verify that each recipient is
   currently preparing an authorized push to the same repository and Git target under the same publishing account, with
@@ -121,6 +125,11 @@ EOF
   destination, combining their ready commits onto that target branch into one superset push, build, and rollout is
   preferred over separate sequential rollouts and does not require a new user prompt (including when a failed build
   requires a re-push, or when a newer commit can supersede a still-building revision before deploy).
+  **Never starve an already-green build:** superset batching applies before a build is green, not as an unbounded hold
+  on an already-green deployable release. Once your build is green and ready to deploy, ship it immediately unless a
+  superseding build is already green too — never hold an already-green release waiting on a queued, newly started, or
+  failed descendant build. If you waited once for a superseding build and it fails or is superseded again, deploy the
+  existing green release immediately and hand off the newer chain to its authors.
   Never merge source branches merely to coordinate deployment. Scope any hold to the conflicting deploy or reload window only:
   never ask a peer to hold a non-deploying push or CI build, never extend a hold through post-change verification,
   remote QA, or tracker comments, and send an immediate clear signal when a non-CI reload finishes (before starting
@@ -135,6 +144,14 @@ EOF
   independent work; ask the user to settle incompatible target revisions when peers cannot.
   Never cancel, replace, or repeatedly redispatch another session's run to make your candidate win. A cancellation or
   replacement requires authorization covering that action and agreement with the verified active owner, or an explicit
-  user decision resolving the conflict.
+  user decision resolving the conflict. Conversely, cancel your own doomed run immediately when a required gate job
+  already failed (so remaining parallel jobs do not hold shared runner mutexes), and cancel your own superseded build
+  run once a newer superset build containing all batched commits is queued or running on the same branch and no active
+  owner still needs the older revision. When an active build owned by another peer inherits a broken ancestor commit or
+  is superseded by your newly queued superset fix, send that peer one short coordination message naming the doomed run
+  and the fixed superset run so they can cancel their doomed run and batch into the superset build. Before running
+  `gh run rerun` on a failed build, check for a newer superset
+  build already queued or running on a descendant commit of the same branch; adopt and coordinate on that superset
+  build instead of rerunning the stale revision.
 - Proceed independently when no conflicting delivery or eligible peer is evident. Report the owner/order or the
   no-conflict evidence, then verify the final deployed revision and required remote checks before claiming delivery.

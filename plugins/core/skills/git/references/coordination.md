@@ -58,20 +58,47 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
 - Inspect authoritative queued/running delivery records and their intended revisions before a dispatch, retry, rerun, or
   cancellation. A manual workflow's `head_sha` can describe its workflow source; verify the separately requested deploy
   revision or artifact set. Identify the run's owner rather than treating every run under a shared account as yours.
-- **Batch ready authorized commits.** Before pushing/building (or on a failed-build re-push), fold ready,
-  locally-checked, user-authorized peer commits for the same target branch/destination onto `origin/<branch>` under one
-  owner and ship one superset push, build, and rollout. Execute solo authorized rollouts directly — do not delegate
-  them to a finished peer lacking authorization for your task.
+- **Batch ready authorized commits — never starve an already-green build.** Before pushing/building (or on a
+  failed-build re-push), fold ready, locally-checked, user-authorized peer commits for the same target
+  branch/destination onto `origin/<branch>` under one owner and ship one superset push, build, and rollout. Once a
+  build containing your commit is **already green and ready to deploy**, deploy it immediately unless a superseding
+  build is already green too — never hold an already-green release hostage behind queued, newly started, or failed
+  descendant pushes. If a superseding build you waited for fails or gets superseded again, ship the existing green
+  release immediately and hand off the newer chain to its authors. Execute solo authorized rollouts directly — do not
+  delegate them to a finished peer lacking authorization for your task.
 - **Pipeline pushes/builds; hold only executing deploys/reloads.**
   - Do not initiate delivery coordination or attach CI/deploy watchers while your own task's implementation or local
     checks are still unfinished; complete your own implementation and local checks first rather than waiting on another
     peer's unrelated build.
+  - Before merging into a shared integration branch (such as `dev`), inspect that branch's latest CI run and same-repo
+    peers fixing that branch — do not push straight into a known-failing gate while a peer is actively landing the fix.
+  - **Free shared runners early.** Never cancel another session's run without agreement, but cancel your own doomed run
+    as soon as a required gate job fails (before remaining parallel jobs hold shared runner mutexes) and cancel your own
+    superseded build once the superset build containing all batched commits is queued or running. When another peer owns
+    an active build that inherits a broken ancestor commit or is superseded by a newly pushed superset fix, send that
+    peer one short coordination message naming the doomed run and the fixed superset run so they can cancel their doomed
+    run and join the superset rollout. Before running `gh run rerun` on a failed build, check `gh run list --branch <branch>`
+    (not only same-host peers, to catch pushes from other hosts/developers) for a newer descendant superset build
+    already queued or running on the same branch — adopt and coordinate on the superset build instead of rerunning the stale SHA.
+  - **One monitor per build; never double-watch.** Only the agreed rollout owner monitors the target superset CI/deploy
+    run (never watch superseded earlier runs) and triages a failed gate (handing back to a passenger only when that
+    passenger's commit caused the failure).
+    Once a passenger's commit is batched and the owner confirms rollout ownership, the passenger ends its turn idle and
+    waits for the owner's single completion receipt (plus at most one coarse fallback timer) — do not attach duplicate
+    `gh run watch` watchers or run foreground sleep/pane-polling loops against the owner's build. In harnesses without
+    a built-in idle timer strip (such as Codex), set a visible agterm sidebar waiting indicator (`agtermctl session info`
+    and/or `codex-notify-on-exit`'s live sidebar info + progress bar) before going idle and clear it on wakeup so the
+    session never looks silently finished. When using an
+    auto-waking detached watcher (such as `codex-notify-on-exit`) or timer, end the turn and wait for that wakeup
+    instead of also polling in a foreground sleep loop.
   - When watching a GitHub Actions run (`gh run watch`), always pass `--interval 30` (minimum 20s) so parallel sessions
     do not exhaust the shared GitHub API rate limit.
   - If a peer already pushed and is waiting on a non-cancelling CI build or manual deploy, a clean fast-forward commit
     on `origin/<branch>` whose push neither auto-deploys nor cancels that build may push directly without asking permission or waiting for that peer's rollout —
-    reconcile onto a clean `origin/<branch>` worktree if local history diverged, and coordinate only on shared deploy
-    dispatches (preferring one superset rollout when a build can supersede before deploy).
+    reconcile onto a clean `origin/<branch>` worktree if local history diverged. Immediately after pushing a descendant
+    commit while an earlier deployable build is still running or awaiting deploy, send one short coordination proposal
+    to the active deploy owner so one superset rollout supersedes the earlier build instead of scheduling a second
+    separate deploy.
   - **Holder limits:** Scope any hold to an executing deploy or server reload only. Never ask a peer to hold a non-deploying `git push` or CI build
     (unless pushing auto-deploys or cancels your build). Never block a peer's push or build on another peer's post-deploy remote QA or tracker comments.
     Name the observable boundary (deploy run ID or reload); for non-CI reloads, send a one-line clear signal immediately when that reload completes before starting verification.

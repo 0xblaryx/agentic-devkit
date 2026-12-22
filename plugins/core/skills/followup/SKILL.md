@@ -159,8 +159,12 @@ For an explanatory question, answer the question first; do not infer a requested
    Monitor only a queued, pending, or in-progress deployment that actually contains your task's fix (never attach
    watchers to another peer's unrelated run while your task is unimplemented); always pass `--interval 30` (minimum 20s)
    to `gh run watch` so parallel sessions do not exhaust the shared GitHub API rate limit, keep progress in the user
-   conversation, and run remote checks or post only after it succeeds. If polling hits HTTP 403 rate limiting, stop
-   repeated `gh` calls and check reset time or alternative status sources instead of treating the exit as a workflow failure.
+   conversation, and run remote checks or post only after it succeeds. When an agreed peer owns the combined rollout
+   for your batched commit, let that owner monitor the run and wake you with the completion receipt instead of
+   attaching duplicate watchers or foreground sleep loops; when monitoring your own run with an auto-waking detached
+   watcher or timer, end the turn rather than polling in a foreground sleep loop. If polling hits HTTP 403 rate
+   limiting, stop repeated `gh` calls and check reset time or alternative status sources instead of treating the exit
+   as a workflow failure.
    If a scenario cannot be exercised because the feature is hidden, disabled, or requires unavailable access or
    setup, explain what was confirmed and what remains untested, then ask the user for a test path or permission
    to report the confirmed deployment without that functional check. Keep the reply pending until they answer;
