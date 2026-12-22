@@ -99,11 +99,11 @@ assert_not_contains "$ROOT/plugins/core/skills/wrapup/SKILL.md" '../git/referenc
 assert_not_contains "$ROOT/plugins/core/skills/followup/SKILL.md" '../git/references/coordination.md'
 assert_not_contains "$ROOT/plugins/core/skills/pair/SKILL.md" '../git/references/coordination.md'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" '`plugins/core/conduct/git-commit-workflow.md` §6'
-assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Invoking an implementation or bugfix follow-up authorizes verifying the target deployment'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" "Invoking an implementation or bugfix follow-up authorizes committing the task's changes"
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'When the destination (`production` vs `staging`) is not clear, ask the user'
-assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'verifying an existing deployment does not'
-assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Phrase destination options strictly as targets to verify'
-assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'neither verification evidence'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Phrase destination options strictly as targets to'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'never stop with "not deployed yet" after they choose a destination'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'verification evidence nor a waiver of step 6'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'confirm that the deployment has already succeeded (not queued, pending, or in progress)'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'confirm you hold observed tool/command evidence'
 [ ! -e "$ROOT/plugins/core/skills/docker-deploy" ] || fail "retired docker-deploy skill directory returned"

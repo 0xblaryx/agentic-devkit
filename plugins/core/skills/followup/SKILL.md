@@ -109,25 +109,32 @@ For an explanatory question, answer the question first; do not infer a requested
    login and fixture path. Record the actual checks and results; never claim a pass for an unexecuted or blocked check.
    Do not run a suite expected to take over two minutes without user confirmation. A focused check may establish a narrow
    fix, but must not be presented as full task acceptance.
-6. **Confirm deployment and fast-test the target.** Apply `plugins/core/conduct/git-commit-workflow.md` §6 before
-   any separately authorized deployment action. Use `plugins/core/skills/git/references/coordination.md`
+6. **Deploy if needed, confirm deployment, and fast-test the target.** Apply `plugins/core/conduct/git-commit-workflow.md` §6
+   and §4 before every push or deployment action. Use `plugins/core/skills/git/references/coordination.md`
    to discover and contact eligible owners across sessions, including other source refs and already active deliveries.
    That bounded contact belongs to the authorized deployment stage; do not invoke manual pairing or impersonate a supervisor.
-   Invoking an implementation or bugfix follow-up authorizes verifying the target deployment and running remote functional
-   checks — do not skip verification or close out as blocked merely because no separate deployment or check was requested.
-   Before drafting or posting any implementation or bugfix report, resolve the destination environment (`production` or
-   `staging`) where reporters can check the result:
+   Invoking an implementation or bugfix follow-up authorizes committing the task's changes (preserving unrelated dirty
+   changes), pushing, deploying to the resolved target(s), verifying the deployment, and running remote functional
+   checks — unless the user restricts it (e.g. draft-only or do-not-deploy).
+   Before drafting or posting any implementation or bugfix report, resolve the destination environment (`production`,
+   `staging`, or both) where reporters can check the result:
    - When the destination is clear from the request, task discussion, active release context, or a single remote project
-     target, verify that its deployment containing every fix claimed in the reply has succeeded. Use that destination:
-     a staging request needs verified staging deployment and checks, not an additional production release.
-   - When the destination (`production` vs `staging`) is not clear, ask the user which environment to verify (using the
-     environment's structured question tool when available) and keep the report pending until they answer — do not guess
-     between environments or stop as blocked without asking. Phrase destination options strictly as targets to verify
-     (never as already deployed or verified); keep any explicit gate-waiver option separate.
-   A user selecting a destination or naming scenarios specifies what to verify — it is neither verification evidence
-   nor a waiver of step 6. Independently verify the chosen destination: match the deployed revision to the fixes
-   through deployment records and the running process/container using the project's documented access path, including
-   SSH when required, and confirm that the deployment has already succeeded (not queued, pending, or in progress)
+     target, proceed directly: if the claimed fixes are uncommitted, unpushed, or not yet deployed to that destination,
+     commit only the task's files (preserving unrelated dirty changes), push, and deploy to that destination per
+     `plugins/core/conduct/git-commit-workflow.md` §4 and §6 without asking for a second deploy confirmation; then
+     verify that the deployment succeeded and run remote checks. Use that destination: a staging request needs verified
+     staging deployment and checks, not an additional production release.
+   - When the destination (`production` vs `staging`) is not clear, ask the user which environment to deploy/verify
+     (using the environment's structured question tool when available, offering `Staging`, `Production`, `Staging and
+     Production`, plus a separate explicit gate-waiver option) and keep the report pending until they answer — do not
+     guess between environments or stop as blocked without asking. Phrase destination options strictly as targets to
+     deploy/verify (never as already deployed or verified). Once the user selects target(s), immediately commit (task
+     files only), push, and deploy any uncommitted/undeployed fixes to every chosen target per `git-commit-workflow.md`
+     §4 and §6 — never stop with "not deployed yet" after they choose a destination.
+   A user selecting a destination or naming scenarios specifies where and what to ship/verify — it is neither
+   verification evidence nor a waiver of step 6. Independently verify every chosen destination: match the deployed
+   revision to the fixes through deployment records and the running process/container using the project's documented
+   access path, including SSH when required, and confirm that the deployment has already succeeded (not queued, pending, or in progress)
    before running remote checks or drafting a comment.
    Treat core versions, active themes, artifact readiness, and health/readiness endpoints as rollout evidence only;
    they do not establish that the feature is available or works for its users.
@@ -149,9 +156,8 @@ For an explanatory question, answer the question first; do not infer a requested
    to report the confirmed deployment without that functional check. Keep the reply pending until they answer;
    do not enable features or change production settings without authorization. An approved exception permits
    reporting the supported deployment scope, but does not establish user availability or a functional pass.
-   If deployment fails, is unavailable, or cannot be verified, or a remote check fails, withhold implementation/bugfix
-   drafts and tracker replies and report the blocker to the user. Triggering a deployment itself still requires separate
-   authorization; verifying an existing deployment does not.
+   If deployment fails, is blocked by a missing prerequisite/access/conflict, cannot be verified, or a remote check
+   fails, withhold implementation/bugfix drafts and tracker replies and report the blocker to the user.
    Waive deployment confirmation or remote checks only when the user explicitly asks to skip them; a request for
    comments, choosing a destination environment, or stating scenarios/status in a reply is not a waiver and never
    substitutes for observed tool evidence. Honor an explicit exception without adding "Deploy is pending",
@@ -184,8 +190,9 @@ For an explanatory question, answer the question first; do not infer a requested
    independent implementation or local checks. Report a blocked follow-up as pending, not complete.
    Summarize each finding as deployed and remotely verified, fixed and locally verified only, fixed with
    a verification gap, still blocked, or not addressed, with concise evidence and relevant file references.
-   Separate implementation, QA, task comment/status, and deployment evidence. Do not commit, push, deploy, or mutate
-   production unless separately requested. Report each task's publication outcome: posted and read back, equivalent update
+   Separate implementation, QA, task comment/status, and deployment evidence. Do not mutate production data or perform
+   unauthorized actions outside the resolved follow-up destination. Report each task's publication outcome: posted and
+   read back, equivalent update
    already saved and verified, draft-only, or the explicit deployment/check/write/read-back blocker. A blocked or
    unverified publication is not a completed follow-up.
 
@@ -205,15 +212,17 @@ For an explanatory question, answer the question first; do not infer a requested
 - Use the task description as the report source only after confirming that the complete discussion contains no QA remarks.
 - Draft or post implementation and bugfix reports only after deployment is green and focused checks of the claimed fixes
   pass on the deployed remote target, unless the user explicitly waives the missing gate. Local checks alone are insufficient.
-  Verify deployment automatically when the destination (`production` or `staging`) is clear; ask the user when the
-  destination is unclear instead of stopping as blocked, and still execute deployment and remote-check verification
-  after they pick a destination — never treat a destination reply as verification evidence or a waiver.
+  Deploy (when fixes are uncommitted or undeployed) and verify automatically when the destination (`production`,
+  `staging`, or both) is clear; ask the user when the destination is unclear instead of stopping as blocked, and
+  immediately deploy and verify every target they choose — never treat a destination reply as verification evidence or
+  a waiver, and never dead-end on "not deployed yet".
   For hidden or disabled features and unavailable test prerequisites, use step 6's user fallback before stopping.
   Keep deployment blockers and pending-deployment wording out of tracker comments. When this gate blocks a comment,
   report in chat and withhold the tracker write; do not redirect it to another task or reclassify it as a diagnostic handoff.
 - Do not post a comment when the user asked only for a draft. For implementation reports, require unreported verified
   completed work.
 - Do not move tasks to “Testing” merely because code or tests are complete; require explicit user authorization.
-- Do not deploy or change production data as part of this workflow. Establish server availability through deployment
-  and environment evidence before claiming it.
+- Do not deploy to an unconfirmed destination when `staging` vs `production` is unclear, and never change production
+  data as part of this workflow. Establish server availability through deployment and environment evidence before
+  claiming it.
 
