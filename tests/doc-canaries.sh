@@ -102,6 +102,10 @@ assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" '`plugins/core/con
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Invoking an implementation or bugfix follow-up authorizes verifying the target deployment'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'When the destination (`production` vs `staging`) is not clear, ask the user'
 assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'verifying an existing deployment does not'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'Phrase destination options strictly as targets to verify'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'neither verification evidence'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'confirm that the deployment has already succeeded (not queued, pending, or in progress)'
+assert_contains "$ROOT/plugins/core/skills/followup/SKILL.md" 'confirm you hold observed tool/command evidence'
 [ ! -e "$ROOT/plugins/core/skills/docker-deploy" ] || fail "retired docker-deploy skill directory returned"
 assert_contains "$ROOT/plugins/core/skills/docker-infra/SKILL.md" 'name: devkit-docker-infra'
 assert_contains "$ROOT/plugins/core/skills/docker-infra/SKILL.md" '`plugins/core/conduct/git-commit-workflow.md` §6'

@@ -122,9 +122,13 @@ For an explanatory question, answer the question first; do not infer a requested
      a staging request needs verified staging deployment and checks, not an additional production release.
    - When the destination (`production` vs `staging`) is not clear, ask the user which environment to verify (using the
      environment's structured question tool when available) and keep the report pending until they answer — do not guess
-     between environments or stop as blocked without asking.
-   Match the deployed revision to the fixes through deployment records
-   and the running process/container using the project's documented access path, including SSH when required.
+     between environments or stop as blocked without asking. Phrase destination options strictly as targets to verify
+     (never as already deployed or verified); keep any explicit gate-waiver option separate.
+   A user selecting a destination or naming scenarios specifies what to verify — it is neither verification evidence
+   nor a waiver of step 6. Independently verify the chosen destination: match the deployed revision to the fixes
+   through deployment records and the running process/container using the project's documented access path, including
+   SSH when required, and confirm that the deployment has already succeeded (not queued, pending, or in progress)
+   before running remote checks or drafting a comment.
    Treat core versions, active themes, artifact readiness, and health/readiness endpoints as rollout evidence only;
    they do not establish that the feature is available or works for its users.
    By default, map every proposed completion claim to a task-specific scenario on that deployed target: record the tenant or
@@ -138,7 +142,8 @@ For an explanatory question, answer the question first; do not infer a requested
    scenarios, and results in the user conversation.
    Local verification, green test jobs, a push, or an older successful deployment do not satisfy this gate. Apply it to
    existing fixes too; reuse remote results only when they cover the claimed fixes on the confirmed deployed revision.
-   Monitor an in-progress deployment through available CI/deployment tools; keep progress in the user conversation.
+   Monitor a queued, pending, or in-progress deployment through available CI/deployment tools; keep progress in the user
+   conversation and run remote checks or post only after it succeeds.
    If a scenario cannot be exercised because the feature is hidden, disabled, or requires unavailable access or
    setup, explain what was confirmed and what remains untested, then ask the user for a test path or permission
    to report the confirmed deployment without that functional check. Keep the reply pending until they answer;
@@ -147,10 +152,14 @@ For an explanatory question, answer the question first; do not infer a requested
    If deployment fails, is unavailable, or cannot be verified, or a remote check fails, withhold implementation/bugfix
    drafts and tracker replies and report the blocker to the user. Triggering a deployment itself still requires separate
    authorization; verifying an existing deployment does not.
-   Waive deployment confirmation or remote checks only when the user explicitly requests or approves that exception;
-   a request for comments alone is not a waiver. Honor an explicit exception without adding "Deploy is pending",
+   Waive deployment confirmation or remote checks only when the user explicitly asks to skip them; a request for
+   comments, choosing a destination environment, or stating scenarios/status in a reply is not a waiver and never
+   substitutes for observed tool evidence. Honor an explicit exception without adding "Deploy is pending",
    equivalent caveats, or unsupported deployment or verification claims.
-7. **Update the tracker.** After the deployment and remote-check gate or its explicit exception, use `devkit-comment`
+7. **Update the tracker.** Before calling `devkit-comment` or posting, confirm you hold observed tool/command evidence
+   for every claimed deployed revision, target environment, role, and remote scenario result (unless an explicit waiver
+   applies, in which case omit all deployment and remote-check claims). After the deployment and remote-check gate or
+   its explicit exception, use `devkit-comment`
    to post one concise continuation per requested task, describing only verified, unreported fixes or completed requirements
    that directly address that task's selected report. A request to run this workflow authorizes those comments only;
    honor an explicit draft-only request instead.
@@ -197,7 +206,8 @@ For an explanatory question, answer the question first; do not infer a requested
 - Draft or post implementation and bugfix reports only after deployment is green and focused checks of the claimed fixes
   pass on the deployed remote target, unless the user explicitly waives the missing gate. Local checks alone are insufficient.
   Verify deployment automatically when the destination (`production` or `staging`) is clear; ask the user when the
-  destination is unclear instead of stopping as blocked.
+  destination is unclear instead of stopping as blocked, and still execute deployment and remote-check verification
+  after they pick a destination — never treat a destination reply as verification evidence or a waiver.
   For hidden or disabled features and unavailable test prerequisites, use step 6's user fallback before stopping.
   Keep deployment blockers and pending-deployment wording out of tracker comments. When this gate blocks a comment,
   report in chat and withhold the tracker write; do not redirect it to another task or reclassify it as a diagnostic handoff.
