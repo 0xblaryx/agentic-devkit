@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from project_manager import checkpoint, core, handoff, move, transfer, watchers
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode:
+        if args[1] == "ask" and result.returncode in (2, 3):
+            sys.exit(0)
+        raise RuntimeError(result.stderr.strip() or f"{args[0]} failed")
+    return result.stdout.strip()
+
+
+def agterm(*args):
+    ctl = shutil.which("agtermctl") or "/Applications/agterm.app/Contents/MacOS/agtermctl"
+    return run(ctl, *args, "--socket", os.environ["AGT_SOCKET"], "--window", os.environ["AGT_WINDOW_ID"])
+
+
+def hud(target, message):
+    agterm("session", "hud", "open", "--target", target, "--hide-after", "10", message)
+
+
+def confirm(source, path, plan):
+    message = [
+        f"{path} → dev-blaryx / {plan['project']}",
+        f"{plan['branch']} at {plan['head'][:12]} from {plan['base_branch']}",
+        f"{plan['commits']} commits beyond the base. Review changes for embedded credentials.",
+    ]
+    if plan.get("template_history"):
+        message.append("Includes committed .env.example history. Confirm only after reviewing it for secrets.")
+    if plan["checkout_only"]:
+        message.append("Code only. This project has no Firebat service template.")
+    if "case_count" in plan:
+        message.append(f"Copy {plan['case_count']} completed benchmark cases. Review remote setup before resuming.")
+    if plan["runs"]:
+        message.append("Reattach GitHub runs " + ", ".join(plan["runs"]) +
+                       ". Retire these Mac watchers only after remote confirmation.")
+    for key in ("included", "excluded"):
+        files = plan[key]
+        names = json.dumps(files[:8], ensure_ascii=False)
+        message.append(f"{len(files)} {key} {names[:320]}" + (" …" if len(files) > 8 or len(names) > 320 else ""))
+    message.extend(["Pause local edits first. This leaves the local agent running.",
+                    "Start a new Codex conversation with the summary below. Omit secrets."])
+    approve = "Include .env.example history and launch" if plan.get("template_history") else "Copy and launch"
+    reply = json.loads(agterm("ask", "open", "Move task to Firebat", "--target", source,
+                              "--pane-id", os.environ["AGT_PANE_ID"], "--message", "\n".join(message),
+                              "--input", "multiline", "--placeholder", "Goal, progress, remaining steps and checks",
+                              "--button", "move=" + approve, "--button", "cancel=Cancel", "--cancel", "cancel"))
+    if reply.get("result") != "answered" or reply.get("id") != "move":
+        sys.exit(0)
+    summary = reply["text"].strip()
+    if not summary:
+        raise RuntimeError("Enter a task summary to continue.")
+    return summary
+
+
+def ssh(command):
+    return run("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "dev-blaryx", command)
+
+
+def attached(session):
+    tree = json.loads(agterm("tree", "--json"))["result"]["tree"]
+    return any(row["id"] == session and row.get("presentation", {}).get("state") == "connected"
+               for workspace in tree["workspaces"] for row in workspace["sessions"])
+
+
+def helper(state, operation):
+    filename = Path(state["result"]["document"]).with_name("follow.py")
+    return shlex.join(["python3", "-I", str(filename), operation, state["token"]])
+
+
+def verify_remote(state):
+    if not attached(state["session"]):
+        raise RuntimeError("Firebat terminal disconnected. Reattach the existing session.")
+    probe = """
+for pid in $(pgrep -u "$(id -u)" -x codex); do
+    if [ "$(readlink /proc/$pid/cwd)" = "$1" ] && grep -aFq -- "$2" /proc/$pid/cmdline; then exit 0; fi
+done
+echo 'Could not verify the launched Codex process in its worktree.' >&2
+exit 1
+"""
+    check = shlex.join(["sh", "-c", probe, "check-agent", state["result"]["root"], state["token"]])
+    ssh(check + " && " + helper(state, "verify"))
+
+
+def launch(state, save):
+    result = state["result"]
+    if state.get("launching") and not state.get("session"):
+        raise RuntimeError("Previous launch is uncertain. Inspect Firebat sessions before forgetting this handoff.")
+    if not state.get("session"):
+        prompt = (f"Read {result['document']} from this checkout. Before starting work run "
+                  f"{helper(state, 'bind')} in this Codex thread. If registration fails, stop and "
+                  "report it. Once registered, continue the handoff task in this checkout.")
+        command = ("cd " + shlex.quote(result["root"]) + " && codex login status && exec codex " +
+                   shlex.quote(prompt))
+        state["launching"] = True
+        save(state)
+        session = agterm("session", "new", "--remote", "dev-blaryx", "--cwd", result["root"], "--command", command)
+        if not session:
+            raise RuntimeError("No session ID received. Inspect Firebat sessions.")
+        state["session"] = session
+        save(state)
+    session = state["session"]
+    for _ in range(12):
+        if attached(session):
+            hud(session, "Waiting for Codex acknowledgement. Check for trust prompts. Keep the Mac awake.")
+            ssh(helper(state, "takeover"))
+            return
+        time.sleep(0.5)
+    raise RuntimeError(f"Could not confirm attachment to session {session}.")
+
+
+def unchanged(source, pane, jobs):
+    if watchers.inventory(source, pane) != jobs:
+        raise RuntimeError("Background work changed. Inspect both sessions before retrying.")
+
+
+def prepare_checkpoint(source, pane, path, jobs):
+    blocked = [job for job in jobs if job["kind"] != "github"]
+    if not blocked:
+        return None
+    pids = {watchers.benchmark_pid(job) for job in blocked}
+    if len(pids) != 1 or None in pids:
+        labels = ", ".join(str(job.get("target", job["pid"])) for job in blocked)
+        raise RuntimeError(f"Local runner or unidentified watcher {labels} needs a checkpoint or completion first.")
+    pid = pids.pop()
+    root = Path(handoff._git(path, "rev-parse", "--show-toplevel")).resolve()
+    head = handoff._git(root, "rev-parse", "HEAD")
+    folder, nonce = checkpoint.active(root, head, pid)
+    preview = transfer.run(path)
+    if preview["project"] != "lineika" or preview["head"] != head or preview["included"]:
+        raise RuntimeError("Drain requires the original clean Lineika checkout.")
+    reply = json.loads(agterm("ask", "open", "Pause Lineika benchmark?", "--target", source,
+                              "--pane-id", pane, "--message",
+                              f"Runner {pid} will finish active cases, clean up and stop. It stays paused if you "
+                              "cancel the transfer later. Remote execution requires separate approval.",
+                              "--button", "drain=Finish active cases and stop", "--button", "cancel=Cancel",
+                              "--default", "cancel", "--cancel", "cancel"))
+    if reply.get("result") != "answered" or reply.get("id") != "drain":
+        sys.exit(0)
+    unchanged(source, pane, jobs)
+    for job in blocked:
+        if watchers.benchmark_pid(job) != pid:
+            raise RuntimeError("Benchmark identity changed.")
+        watchers.expect_drain(job, folder, nonce)
+    checkpoint.request(folder, pid, nonce)
+    hud(source, "Waiting for active cases and cleanup. Keep the Mac awake.")
+    deadline = time.monotonic() + 1200
+    while not checkpoint.drained(folder, pid, nonce):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Drain still pending. Check the local benchmark before retrying.")
+        time.sleep(2)
+    jobs[:] = [job for job in jobs if job not in blocked]
+    for _ in range(20):
+        if watchers.inventory(source, pane) == jobs:
+            return folder.name
+        time.sleep(0.5)
+    raise RuntimeError("Benchmark stopped. Inspect remaining local processes before transferring.")
+
+
+def prepare(source, pane, path):
+    jobs = watchers.inventory(source, pane)
+    if any(job.get("log") for job in jobs):
+        root = Path(handoff._git(path, "rev-parse", "--show-toplevel")).resolve()
+        for job in jobs:
+            if job.get("log") and Path(job["log"]).resolve().is_relative_to(root):
+                raise RuntimeError("Watcher log inside checkout. Keep logs outside the repository.")
+    benchmark = prepare_checkpoint(source, pane, path, jobs)
+    runs = [f"{job['repo']}/{job['run']}" for job in jobs]
+    hud(source, "Checking the project and transfer set on Firebat…")
+    plan = transfer.run(path, watches=runs, benchmark=benchmark)
+    if plan.get("checkpoints"):
+        choices = ["--choice", "skip=Code only"]
+        for name in plan["checkpoints"][:12]:
+            choices.extend(["--choice", name + "=" + name])
+        reply = json.loads(agterm("ask", "open", "Include a stopped Lineika benchmark?", "--target", source,
+                                  "--pane-id", pane, "--message", "Only select a stopped run. Its private manifest "
+                                  "and completed case JSON may contain test data. No automatic execution.",
+                                  *choices, "--checked", "skip"))
+        if reply.get("result") != "answered" or reply.get("id") != "ok":
+            sys.exit(0)
+        selected = reply["selected"][0]
+        if selected != "skip":
+            benchmark = selected
+            plan = transfer.run(path, watches=runs, benchmark=benchmark)
+    plan["runs"] = runs
+    summary = confirm(source, path, plan)
+    unchanged(source, pane, jobs)
+    return dict(path=path, jobs=jobs, summary=summary, id=plan["handoff_id"], token=uuid.uuid4().hex,
+                benchmark=benchmark, runs=runs, templates=plan.get("template_history", False))
+
+
+def execute(source, pane, state, save):
+    key, path, jobs = state["id"], state["path"], state["jobs"]
+    if "result" not in state:
+        unchanged(source, pane, jobs)
+        hud(source, f"Copying and verifying handoff {key}…")
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "summary"
+            note.write_text(state["summary"], encoding="utf-8")
+            result = transfer.run(path, key, note, watches=state["runs"], benchmark=state["benchmark"],
+                                  allow_template_history=state["templates"],
+                                  before_upload=lambda: unchanged(source, pane, jobs))
+        state["result"] = {k: result[k] for k in ("root", "document")}
+        del state["summary"]
+        save(state)
+    transfer.verify_source(path, key)
+    unchanged(source, pane, jobs)
+    launch(state, save)
+    while True:
+        transfer.verify_source(path, key)
+        verify_remote(state)
+        unchanged(source, pane, jobs)
+        if not jobs:
+            break
+        if not watchers.cancel_github(source, pane, jobs[0]):
+            raise RuntimeError("Could not confirm watcher exit. Inspect both sessions.")
+        jobs.pop(0)
+        save(state)
+    state["complete"] = True
+    save(state)
+    message = "Firebat Codex acknowledged the task. Local agent unchanged."
+    if state["benchmark"]:
+        message += " Benchmark checkpoint copied. Execution remains paused."
+    hud(state["session"], message)
+
+
+def main():
+    source, pane, path = (os.environ["AGT_" + key] for key in ("SESSION_ID", "PANE_ID", "SESSION_PWD"))
+    if os.environ.get("AGT_SESSION_HOST") or not Path(path).is_absolute():
+        raise RuntimeError("Run this action in a local project pane.")
+    with move.journal(source, pane) as (state, save):
+        if state:
+            location = state.get("result", {}).get("root", "Upload unconfirmed")
+            session = state.get("session", "unconfirmed")
+            buttons = ["--button", "resume=Resume verification"] if not state.get("complete") else []
+            reply = json.loads(agterm("ask", "open", "Existing Firebat handoff", "--target", source,
+                                      "--pane-id", pane, "--message",
+                                      f"{state['id']} · {location} · session {session}. Inspect the remote session "
+                                      "before clearing this record. Clearing leaves all jobs and files untouched.",
+                                      *buttons, "--button", "forget=I checked, clear record", "--button", "cancel=Cancel",
+                                      "--cancel", "cancel", "--default", "cancel"))
+            if reply.get("result") != "answered":
+                return
+            if reply.get("id") == "forget":
+                save(None)
+                return
+            if reply.get("id") != "resume" or state.get("complete"):
+                return
+            if state["path"] != path:
+                raise RuntimeError("Return to the original directory to resume this handoff.")
+        else:
+            state = prepare(source, pane, path)
+            save(state)
+        try:
+            execute(source, pane, state, save)
+        except (core.ProjectError, RuntimeError, OSError, KeyError, ValueError) as error:
+            raise RuntimeError(f"Handoff {state['id']}. Keep the Mac awake. {error}") from error
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (core.ProjectError, RuntimeError, OSError, KeyError, ValueError) as error:
+        details = " ".join(str(error).splitlines())[:800]
+        sys.exit(f"Firebat handoff failed. {details}")

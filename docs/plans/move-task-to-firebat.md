@@ -2,7 +2,36 @@
 
 ## Status
 
-Proposed implementation plan.
+The [Mac action](../firebat-action.md) implements preview, verified Git
+transfer and single-session Codex launch with a user-written handoff.
+The local agent stays under user control. Native conversation resumption,
+automatic pause, service preparation, and automatic local cleanup remain open.
+
+### Background work
+
+Inventory the selected pane before preview and revalidate before upload, launch
+and retiring any local watcher. An unexpected change invalidates takeover. Legacy records without proof of
+pane ownership block retirement. Persist the pending ID and session before
+claiming success. Require a fresh acknowledgement from the remote thread
+inside the exact checkout, including when no watchers are present. Track the
+runner separately from the process that waits for it. Never replay arbitrary
+shell commands, copy environment variables, or treat a PID as portable.
+
+- Direct GitHub Actions watchers follow the existing repository and run ID.
+  Bind wakeups to the new remote Codex thread. Require successful GitHub
+  status access and a queued acknowledgement before retiring the matching
+  local watcher. Do not cancel or dispatch the workflow.
+- Unidentified jobs and unsupported runners block takeover. A compatible
+  Lineika runner accepts a pause request only while scheduling is open.
+  Check its nonce, wait for all in-flight work and cleanup, and verify the
+  saved case count and process exit. Older processes must finish locally.
+- Stopped Lineika runs can include a matching clean-commit manifest
+  and completed cases by explicit selection. Resume missing cases only after
+  checking the target runtime and original options. A running case has no
+  checkpoint and may incur duplicate calls if interrupted.
+- Report a copied checkpoint as paused. Automatic remote execution remains
+  pending prerequisite checks, exclusive destination ownership, authorization
+  for paid calls and proof of forward progress before the Mac may sleep. Keep the source available for recovery until then.
 
 ## Goal
 

@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -106,7 +107,7 @@ def match(projects, *, origin=None, path=None):
     return matches[0]
 
 
-def _base(root, branch):
+def _base(root, branch, *, fetch=True):
     listing = _git(root, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*", timeout=30)
     default = None
     heads = {}
@@ -120,7 +121,7 @@ def _base(root, branch):
     if not base:
         raise core.ProjectError("Cannot resolve requested branch or a default branch on origin")
     head = heads[base]
-    if _git(root, "rev-parse", "--verify", f"refs/remotes/origin/{base}", optional=True) != head:
+    if fetch and _git(root, "rev-parse", "--verify", f"refs/remotes/origin/{base}", optional=True) != head:
         _git(root, "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head",
              "origin", f"refs/heads/{base}", timeout=120)
         if _git(root, "cat-file", "-t", head, optional=True) != "commit":
@@ -148,7 +149,7 @@ def _select_source(project, source):
     return selected
 
 
-def _checkout(project, request, folder, key):
+def _checkout(project, request, folder, key, *, expected_base=None):
     root = request["root"]
     path = folder / "checkout"
     receipt = folder / "request"
@@ -167,6 +168,8 @@ def _checkout(project, request, folder, key):
         if path.exists():
             raise core.ProjectError("Unrecognized destination checkout")
         base, head = _base(root, request["branch"])
+        if expected_base and (base, head) != expected_base:
+            raise core.ProjectError("Remote base changed, preview again")
         repo_key = hashlib.sha256(root.encode()).hexdigest()
         with core._locked({"id": ".create-" + repo_key}):
             branch = _destination_branch(root, request["branch"], key)
@@ -181,8 +184,12 @@ def _checkout(project, request, folder, key):
                     receipt.unlink()
                 raise
         created = True
-    child = next((c for c in core._discover_worktrees([dict(project)]) if c["root"] == str(path)
-                  and c["_worktree_source_root"] == root), None)
+    if project.get("_worktree_sources"):
+        child = next((c for c in core._discover_worktrees([dict(project)]) if c["root"] == str(path)
+                      and c["_worktree_source_root"] == root), None)
+    else:
+        child = next((dict(record, services=[], id=core._worktree_id(project["id"], path))
+                      for record in core._worktree_records(Path(root)) if record["path"] == path), None)
     if (not child or child["branch"] != branch or child["detached"] or _git(path, "rev-parse", "HEAD") != head):
         raise core.ProjectError("Destination no longer matches handoff")
     if any(core._owned(child, s) for s in child["services"]):
@@ -193,14 +200,22 @@ def _checkout(project, request, folder, key):
                 branch=branch, head=head, base_branch=base, created=created, profile=core.selected_profile(child))
 
 
-def create(project, *, branch, handoff_id, source=None, origin=None):
-    if not isinstance(handoff_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", handoff_id):
-        raise core.ProjectError("Invalid handoff ID")
-    selected = _select_source(project, source)
-    root = selected["root"]
+def _validate_branch(root, branch):
     if (not isinstance(branch, str) or not branch or branch.startswith(("-", "refs/")) or branch == "HEAD"
             or "\0" in branch or _git(root, "check-ref-format", "refs/heads/" + branch, optional=True) is None):
         raise core.ProjectError("Invalid branch name")
+
+
+@contextlib.contextmanager
+def _locked_destination(project, *, branch, handoff_id, source=None, origin=None, checkout_only=False):
+    if not isinstance(handoff_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", handoff_id):
+        raise core.ProjectError("Invalid handoff ID")
+    if checkout_only and source is None and "worktrees" not in project:
+        selected = {"id": None, "root": project["root"]}
+    else:
+        selected = _select_source(project, source)
+    root = selected["root"]
+    _validate_branch(root, branch)
     identity = _origin(root)
     if not identity or (origin is not None and identity != _identity(origin)):
         raise core.ProjectError("Missing or mismatched Git origin")
@@ -213,4 +228,9 @@ def create(project, *, branch, handoff_id, source=None, origin=None):
             raise core.ProjectError("Unsafe handoff path")
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         with core._locked({"id": core._worktree_id(project["id"], path)}):
-            return dict(_checkout(project, request, folder, key), handoff_id=handoff_id)
+            yield request, folder, key
+
+
+def create(project, *, branch, handoff_id, source=None, origin=None):
+    with _locked_destination(project, branch=branch, handoff_id=handoff_id, source=source, origin=origin) as args:
+        return dict(_checkout(project, *args), handoff_id=handoff_id)

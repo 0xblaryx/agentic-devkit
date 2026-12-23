@@ -1,0 +1,130 @@
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from project_manager import follow
+
+
+class FollowTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.checkout = self.root / "checkout"
+        self.checkout.mkdir()
+        self.helper = self.root / "follow.py"
+        source = Path(follow.__file__).read_text().replace("POLL_SECONDS = 30", "POLL_SECONDS = 0.1")
+        self.helper.write_text(source)
+        (self.root / "runs.json").write_text('["team/project/123"]')
+        (self.root / "gh").write_text("""#!/bin/sh
+if test -e complete; then
+    echo '{"status":"completed","conclusion":"success"}'
+else
+    echo '{"status":"in_progress"}'
+fi
+""")
+        (self.root / "codex").write_text('#!/bin/sh\necho "$@" >> received\n')
+        for cli in ("gh", "codex"):
+            (self.root / cli).chmod(0o700)
+        self.thread = "aa0efaf6-2e99-4447-a36c-ff4bff1b5479"
+        self.token = "c" * 32
+
+    def cli(self, action, success=True, cwd=None, thread=None, token=None):
+        result = subprocess.run([sys.executable, "-I", self.helper, action, token or self.token],
+                                env=dict(PATH=str(self.root), CODEX_THREAD_ID=thread or self.thread),
+                                cwd=cwd or self.checkout, start_new_session=True, timeout=8, capture_output=True)
+        self.assertEqual(result.returncode == 0, success, (action, result.stderr))
+
+    def test_detached_worker(self):
+        self.cli("bind")
+        try:
+            self.cli("takeover")
+            self.cli("verify")
+            self.cli("takeover")
+            log = self.root / "received"
+            self.assertEqual(len(log.read_text().splitlines()), 1)
+        finally:
+            (self.root / "complete").touch()
+        for _ in range(40):
+            if len(log.read_text().splitlines()) >= 2:
+                break
+            time.sleep(0.1)
+        self.cli("verify")
+        self.cli("takeover")
+        replies = log.read_text().splitlines()
+        self.assertEqual(len(replies), 2)
+        self.assertIn("success", replies[-1])
+        self.assertIn(self.thread, replies[-1])
+        (self.root / "runs.json").write_text('["team/project/456"]')
+        self.cli("verify", False)
+
+    def test_crashed_monitor_loses_lease_and_can_be_restarted(self):
+        self.cli("bind")
+        with subprocess.Popen([sys.executable, "-I", self.helper, "supervise", self.token],
+                              cwd=self.root, env=dict(PATH=str(self.root))) as worker:
+            try:
+                for _ in range(40):
+                    if (self.root / "monitor.json").exists():
+                        break
+                    time.sleep(0.1)
+                self.cli("verify")
+            finally:
+                worker.kill()
+        self.cli("verify", False)
+        (self.root / "complete").touch()
+        self.cli("takeover")
+        self.cli("verify")
+        self.assertEqual((self.root / "received").read_text().count("[background done]"), 1)
+
+    def test_stale_markers_cannot_retire_watcher(self):
+        self.cli("bind")
+        for marker in ("ready", "done"):
+            (self.root / marker).touch()
+        (self.root / "gh").unlink()
+        self.cli("takeover", False)
+        self.cli("verify", False)
+
+    def test_bind_required_even_without_jobs(self):
+        (self.root / "runs.json").write_text("[]")
+        self.cli("verify", False)
+        self.cli("bind", False, cwd=self.root)
+        self.cli("bind")
+        self.cli("bind")
+        self.cli("bind", False, thread="1" * 32)
+        self.cli("verify", False, token="a" * 32)
+        self.cli("takeover")
+        self.cli("verify")
+        self.assertFalse((self.root / "received").exists())
+        self.checkout.rename(self.root / "old")
+        self.checkout.mkdir()
+        self.cli("verify", False)
+
+    def test_validation(self):
+        self.assertEqual(follow.parse("team/project/123"), ("team/project", "123"))
+        for job in ["--config/file/1", "owner/repo/1;id", "owner/../1", "owner/repo/0", "bad"]:
+            with self.assertRaises(ValueError):
+                follow.parse(job)
+
+    def test_status_only(self):
+        with patch.object(follow, "command", return_value='{"status":"completed","conclusion":"success"}') as call:
+            self.assertEqual(follow.status("team/project/123"), "success")
+            self.assertEqual(call.call_args.args[:4], ("gh", "run", "view", "123"))
+        with patch.object(follow, "command", return_value='{"status":"in_progress"}'):
+            self.assertIsNone(follow.status("team/project/123"))
+
+    def test_queue_failure_keeps_pending(self):
+        pending = ["team/project/123"]
+        with patch.object(follow, "status", return_value="failure"), patch.object(follow, "notify", side_effect=OSError):
+            follow.check(pending, "thread")
+        self.assertEqual(len(pending), 1)
+        with patch.object(follow, "status", return_value="failure"), patch.object(follow, "notify") as notify:
+            follow.check(pending, "thread")
+            self.assertFalse(pending)
+            self.assertIn("failure", notify.call_args.args[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

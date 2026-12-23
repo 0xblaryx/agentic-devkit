@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from project_manager import core, transfer
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Preview or copy a Git task to dev-blaryx")
+    parser.add_argument("--path", type=Path, default=Path.cwd())
+    parser.add_argument("--id")
+    parser.add_argument("--watch", action="append", default=[], metavar="OWNER/REPO/RUN")
+    parser.add_argument("--lineika-checkpoint", metavar="RUN_DIRECTORY_NAME")
+    parser.add_argument("--allow-template-history", action="store_true")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--summary-file", type=Path)
+    args = parser.parse_args()
+    if args.apply != bool(args.summary_file) or args.apply != bool(args.id):
+        parser.error("Use --apply, --id and --summary-file together after preview")
+    try:
+        print(json.dumps(transfer.run(args.path, args.id, args.summary_file, args.watch, args.allow_template_history,
+                                      args.lineika_checkpoint)))
+    except (core.ProjectError, OSError, ValueError) as exc:
+        parser.exit(1, core.redact(str(exc)) + "\n")
+
+
+if __name__ == "__main__":
+    main()

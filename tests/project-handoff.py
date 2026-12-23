@@ -196,4 +196,5 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(len(self.load()), 2)
 
 
-unittest.main()
+if __name__ == "__main__":
+    unittest.main()
