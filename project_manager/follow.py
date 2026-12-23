@@ -59,7 +59,7 @@ def check(pending, thread, persist=None):
 
 
 def write(name, value):
-    with tempfile.NamedTemporaryFile(mode="w", dir=ROOT, delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(mode="w", dir=(ROOT / name).parent, delete=False) as tmp:
         json.dump(value, tmp)
     os.replace(tmp.name, ROOT / name)
 
@@ -81,18 +81,18 @@ def bind(token):
     if Path.cwd() != ROOT / "checkout":
         raise ValueError("Register from the handoff checkout")
     binding = dict(identity(token), thread=str(uuid.UUID(os.environ["CODEX_THREAD_ID"])))
-    with (ROOT / "bind.lock").open("a") as lock:
+    with (ROOT / "registration/bind.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if (ROOT / "binding.json").exists():
+        if (ROOT / "registration/binding.json").exists():
             if registration(token) != binding:
                 raise ValueError("Already bound to a different conversation")
         else:
-            write("binding.json", binding)
+            write("registration/binding.json", binding)
     print("Registered this Codex thread for Firebat handoff.")
 
 
 def registration(token):
-    binding = json.loads((ROOT / "binding.json").read_text())
+    binding = json.loads((ROOT / "registration/binding.json").read_text())
     thread = str(uuid.UUID(str(binding["thread"])))
     if binding != dict(identity(token), thread=thread):
         raise ValueError("Handoff registration changed")

@@ -105,8 +105,9 @@ def launch(state, save):
         prompt = (f"Read {result['document']} from this checkout. Before starting work run "
                   f"{helper(state, 'bind')} in this Codex thread. If registration fails, stop and "
                   "report it. Once registered, continue the handoff task in this checkout.")
-        command = ("cd " + shlex.quote(result["root"]) + " && codex login status && exec codex " +
-                   shlex.quote(prompt))
+        registration = str(Path(result["document"]).with_name("registration"))
+        command = ("cd " + shlex.quote(result["root"]) + " && codex login status && exec " +
+                   shlex.join(["codex", "--add-dir", registration, prompt]))
         state["launching"] = True
         save(state)
         session = agterm("session", "new", "--remote", "dev-blaryx", "--cwd", result["root"], "--command", command)

@@ -61,6 +61,9 @@ def _replay(receipt, digest, manifest, document, metadata):
         raise core.ProjectError("Handoff ID already used for a different transfer")
     result = record["result"]
     root = document.parent / "checkout"
+    registration = document.parent / "registration"
+    if registration.is_symlink() or not registration.is_dir():
+        raise core.ProjectError("Missing or unsafe registration directory")
     for name, data in metadata.items():
         path = document.parent / name
         if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
@@ -121,12 +124,13 @@ def receive(projects, manifest, directory, summary):
             raise core.ProjectError("Unsafe handoff receipt")
         if receipt.exists():
             return _replay(receipt, digest, manifest, document, metadata)
-        for name in ("request", "checkpoint", *metadata):
+        for name in ("request", "checkpoint", "registration", *metadata):
             path = folder / name
             if path.exists() or path.is_symlink():
                 raise core.ProjectError("Destination already exists without completed transfer, inspect before retrying")
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             stage = Path(temp)
+            (stage / "registration").mkdir(mode=0o700)
             if benchmark:
                 checkpoint.restore(directory, stage / "checkpoint", benchmark)
             for name, data in metadata.items():

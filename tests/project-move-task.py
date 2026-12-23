@@ -72,7 +72,10 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(len(launches), 1)
         self.assertIn("dev-blaryx", launches[0])
         self.assertIn("window", launches[0])
-        self.assertIn(" bind ", launches[0][launches[0].index("--command") + 1])
+        command = launches[0][launches[0].index("--command") + 1]
+        self.assertIn(" bind ", command)
+        self.assertIn("--add-dir /tmp/task/registration ", command)
+        self.assertNotIn("--add-dir /tmp/task ", command)
         self.assertIn("takeover", self.events)
         self.assertIn("verify", self.events)
 

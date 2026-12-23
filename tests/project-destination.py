@@ -88,6 +88,7 @@ class DestinationTests(unittest.TestCase):
         self.prepare()
         self.manifest["excluded"] = ["private-path"] * 2000
         doc = Path(self.receive()["document"])
+        self.assertEqual((doc.parent / "registration").stat().st_mode & 0o777, 0o700)
         self.assertLess(doc.stat().st_size, 1000)
         self.assertNotIn("private-path", doc.read_text())
         self.assertEqual(json.loads((doc.parent / "manifest.json").read_text()), self.manifest)

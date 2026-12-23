@@ -62,8 +62,8 @@ key=$(printf %s "$HANDOFF_ID" | sha256sum | cut -d' ' -f1)
 ls -la "${XDG_STATE_HOME:-$HOME/.local/state}/agentic-devkit/projects/handoffs/$key"
 ```
 
-`transfer.json` records the verified copy. `binding.json` identifies the
-remote conversation. `monitor.json` tracks pending workflow IDs. The action
+`transfer.json` records the verified copy. The new Codex process receives write access to the checkout and a private
+`registration` directory. Its `binding.json` identifies the remote conversation. `monitor.json` tracks pending workflow IDs. The action
 checks the running monitor's lock before retiring any local watcher.
 A leftover file alone cannot establish readiness.
 

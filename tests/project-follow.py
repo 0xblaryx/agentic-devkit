@@ -15,6 +15,7 @@ class FollowTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
+        (self.root / "registration").mkdir(mode=0o700)
         self.helper = self.root / "follow.py"
         source = Path(follow.__file__).read_text().replace("POLL_SECONDS = 30", "POLL_SECONDS = 0.1")
         self.helper.write_text(source)
@@ -93,6 +94,8 @@ fi
         self.cli("bind", False, cwd=self.root)
         self.cli("bind")
         self.cli("bind")
+        self.assertTrue((self.root / "registration/binding.json").is_file())
+        self.assertFalse((self.root / "bind.lock").exists())
         self.cli("bind", False, thread="1" * 32)
         self.cli("verify", False, token="a" * 32)
         self.cli("takeover")
