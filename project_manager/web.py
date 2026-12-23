@@ -270,6 +270,9 @@ button:disabled { opacity: .46; cursor: default; box-shadow: none; }
 .worktree-checkbox:disabled { cursor: not-allowed; }
 .worktree-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 12px; }
 .worktree-selection { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.worktree-row:has(.profile-select) { flex-wrap: wrap; }
+.worktree-row .profile-select select { min-width: 120px; min-height: 31px; padding: 5px 30px 5px 9px; font-size: 11px; }
+.worktree-row:has(.profile-select) .worktree-selection { flex-basis: 100%; }
 .worktree-selection.disabled { cursor: not-allowed; }
 .worktree-list > div + div { border-top: 1px solid #edf1ed; }
 .worktree-info { flex: 1; min-width: 0; }
@@ -342,10 +345,44 @@ function hideFlagTooltip(){flagTooltip.hidden=true}
 function skeletonCard(){const card=el('article','card skeleton-card');card.setAttribute('aria-hidden','true');const head=el('div','skeleton-head');const title=el('div','skeleton-title');title.append(el('span','skeleton-block'),el('span','skeleton-block'));head.append(el('span','skeleton-block skeleton-avatar'),title,el('span','skeleton-block skeleton-status'));const body=el('div','skeleton-body');const checks=el('div','skeleton-row');checks.append(el('span','skeleton-block skeleton-chip'),el('span','skeleton-block skeleton-chip'));const actions=el('div','skeleton-row skeleton-actions');actions.append(el('span','skeleton-block skeleton-button'),el('span','skeleton-block skeleton-button'));body.append(el('span','skeleton-block skeleton-label'),checks,actions,el('span','skeleton-block skeleton-expander'));card.append(head,body);return card}
 async function api(path,options={}){const request=()=>fetch(path,{...options,headers:{'Content-Type':'application/json','X-Devkit-Token':token}});let response=await request();const currentToken=response.headers.get('X-Devkit-Token');if(currentToken&&currentToken!==token){token=currentToken;if(response.status===403&&options.method==='POST')response=await request()}const body=await response.json();if(!response.ok)throw Error(body.error||response.statusText);return body}
 async function loadWorktreeFlags(id,force=false){if(flagLoading.has(id)||(!force&&Date.now()-(flagTimes.get(id)||0)<30000))return;flagLoading.add(id);try{const flags=await api('/api/worktree-flags?project='+encodeURIComponent(id));for(const item of flags)worktreeFlags.set(item.id,item);flagErrors.delete(id);flagTimes.set(id,Date.now());render()}catch(error){flagErrors.set(id,error.message);flagTimes.set(id,Date.now());render()}finally{flagLoading.delete(id)}}
-async function act(id,action,profile,confirmation,details={}){if(pending.has(id))return;pending.set(id,action);errors.delete(id);render();try{await api('/api/action',{method:'POST',body:JSON.stringify({project:id,action,profile,confirmation,...details})})}catch(error){errors.set(id,error.message)}finally{pending.delete(id);await refresh(true)}}
+const worktreeLogReads=new Map();
+function beginAction(id,action){
+  if(action==='delete')openLogs.delete(id);
+  pending.set(id,action);
+  errors.delete(id);
+}
+async function sendAction(id,action,fields){
+  try{
+    if(action==='delete')await worktreeLogReads.get(id);
+    await api('/api/action',{method:'POST',body:JSON.stringify({project:id,action,...fields})});
+    if(action==='delete')selectedWorktrees.delete(id);
+  }catch(error){errors.set(id,error.message)}
+  finally{pending.delete(id)}
+}
+async function act(id,action,profile,confirmation,details={}){
+  if(pending.has(id))return;
+  beginAction(id,action);
+  render();
+  await sendAction(id,action,{profile,confirmation,...details});
+  await refresh(true);
+}
 function canDeleteWorktree(project){const flags=worktreeFlags.get(project.id);return project.state==='stopped'&&!!flags&&!(flags.detached&&flags.unpushed)&&!pending.has(project.id)}
 function confirmBulkDelete(projects){return new Promise(resolve=>{const dialog=el('dialog','delete-dialog');dialog.append(el('h2','','Удалить worktrees: '+projects.length),el('p','','Локальные checkout и файлы по этим путям будут удалены. Ветки останутся в Git.'));const paths=el('ul');paths.append(...projects.map(project=>el('li','',(project.source?project.source+' · ':'')+project.branch+' — '+displayPath(project.root))));dialog.append(paths);if(projects.some(project=>{const flags=worktreeFlags.get(project.id);return flags.dirty||flags.untracked||flags.ignored}))dialog.append(el('p','','В выбранных worktrees есть локальные изменения, новые или игнорируемые файлы (возможно, .env и зависимости). Они будут потеряны.'));const actions=el('div','dialog-actions');const cancel=el('button','','Отмена');const confirm=el('button','danger','Удалить '+projects.length);cancel.onclick=()=>dialog.close('cancel');confirm.onclick=()=>dialog.close('confirm');actions.append(cancel,confirm);dialog.append(actions);dialog.addEventListener('close',()=>{const accepted=dialog.returnValue==='confirm';dialog.remove();resolve(accepted)},{once:true});document.body.append(dialog);dialog.showModal();cancel.focus()})}
-async function deleteSelectedWorktrees(children){if(bulkDeleting)return;const projects=children.filter(project=>selectedWorktrees.has(project.id)&&canDeleteWorktree(project));if(!projects.length||!await confirmBulkDelete(projects))return;bulkDeleting=true;for(const project of projects){pending.set(project.id,'delete');errors.delete(project.id)}render();for(const project of projects){const flags=worktreeFlags.get(project.id);try{await api('/api/action',{method:'POST',body:JSON.stringify({project:project.id,action:'delete',confirmation:flags.dirty||flags.untracked||flags.ignored?project.branch:undefined})});selectedWorktrees.delete(project.id)}catch(error){errors.set(project.id,error.message)}finally{pending.delete(project.id)}}bulkDeleting=false;await refresh(true)}
+async function deleteSelectedWorktrees(children){
+  if(bulkDeleting)return;
+  const projects=children.filter(project=>selectedWorktrees.has(project.id)&&canDeleteWorktree(project));
+  if(!projects.length||!await confirmBulkDelete(projects))return;
+  bulkDeleting=true;
+  for(const project of projects)beginAction(project.id,'delete');
+  render();
+  for(const project of projects){
+    const flags=worktreeFlags.get(project.id);
+    const confirmation=flags.dirty||flags.untracked||flags.ignored?project.branch:undefined;
+    await sendAction(project.id,'delete',{confirmation});
+  }
+  bulkDeleting=false;
+  await refresh(true);
+}
 function conflictDetails(project){
   const box=el('div','hint conflict-details');const ports=project.services.flatMap(service=>service.busy_ports);
   box.append(el('span','','Порты '+ports.join(', ')+' заняты процессами вне панели.'));
@@ -359,6 +396,13 @@ function conflictDetails(project){
   if(!shown||ports.some(port=>!project.services.some(service=>(service.listeners||[]).some(owner=>owner.port===port))))box.append(el('span','','Для остальных портов проверьте владельца в терминале.'));
   return box;
 }
+function profileSelect(project,label){
+  const select=el('select');const placeholder=el('option','','Выбрать бренд');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
+  for(const name of project.profiles){const option=el('option','',name);option.value=name;select.append(option)}
+  select.value=project.profile||'';select.setAttribute('aria-label','Бренд '+label);
+  select.disabled=pending.has(project.id);select.onchange=()=>act(project.id,'profile',select.value);
+  const wrapper=el('label','profile-select');wrapper.append(select,el('span','chevron'));return wrapper;
+}
 function worktreeRow(project,onSelectionChange){
   const wrap=el('div');const row=el('div','worktree-row');
   const worktreeName=(project.source?project.source+' · ':'')+project.branch;
@@ -366,7 +410,8 @@ function worktreeRow(project,onSelectionChange){
   const info=el('div','worktree-info');info.append(el('strong','',worktreeName),el('small','',displayPath(project.root)));selection.append(info);
   if(project.created_at){const created=new Date(project.created_at*1000);const date=el('time','worktree-date',created.toLocaleDateString('ru-RU'));date.dateTime=created.toISOString();date.title='Создан (по локальным метаданным): '+created.toLocaleString('ru-RU');selection.append(date)}row.append(selection);
   const flags=worktreeFlags.get(project.id);if(flags){const indicators=el('span','worktree-flags');for(const [key,symbol,label] of [['dirty','✎','Изменены файлы под контролем Git'],['untracked','＋','Новые файлы, не добавленные в Git'],['unpushed','↑','Текущий коммит не найден в локально известных удалённых ветках']])if(flags[key]){const badge=el('span','',symbol);badge.dataset.tooltip=label;badge.tabIndex=0;badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.onmouseenter=showFlagTooltip;badge.onfocus=showFlagTooltip;badge.onmouseleave=hideFlagTooltip;badge.onblur=hideFlagTooltip;indicators.append(badge)}row.append(indicators)}
-  const canStop=project.services.some(s=>s.pid);const operation=pending.get(project.id);const controlText=operation?{start:'Запускается…',stop:'Останавливается…',delete:'Удаляется…',release_port:'Освобождается…'}[operation]:project.state==='conflict'?'Конфликт порта':canStop?project.state==='degraded'?'⚠ Остановить':'■ Остановить':'▶ Запустить';
+  if(project.profiles.length)row.append(profileSelect(project,'worktree '+worktreeName));
+  const canStop=project.services.some(s=>s.pid);const operation=pending.get(project.id);const controlText=operation?{start:'Запускается…',stop:'Останавливается…',delete:'Удаляется…',profile:'Меняется бренд…',release_port:'Освобождается…'}[operation]:project.state==='conflict'?'Конфликт порта':canStop?project.state==='degraded'?'⚠ Остановить':'■ Остановить':'▶ Запустить';
   const control=el('button',canStop?'danger':project.state==='conflict'?'':'primary',controlText);control.title=(labels[project.state]||project.state)+' · '+(canStop?'остановить':'запустить')+' worktree '+worktreeName;
   control.disabled=pending.has(project.id)||(!canStop&&project.state==='conflict');control.onclick=()=>act(project.id,canStop?'stop':'start');row.append(control);
   const front=Object.values(project.links)[0];if(front&&canStop){const link=el('a','button','Открыть ↗');link.href=front;link.target='_blank';link.rel='noopener';row.append(link)}
@@ -374,9 +419,22 @@ function worktreeRow(project,onSelectionChange){
   remove.disabled=bulkDeleting||!canDeleteWorktree(project);
   remove.title=!flags?'Проверка файлов…':flags.detached&&flags.unpushed?'Текущий коммит не найден в локально известных удалённых ветках':project.state!=='stopped'?'Сначала остановите worktree':flags.dirty||flags.untracked?'Удалить checkout и локальные изменения; ветка останется':'Удалить checkout; ветка останется';
   remove.onclick=()=>{if(window.confirm('Удалить worktree '+worktreeName+'? Локальный checkout исчезнет, ветка останется.'+(flags.dirty?' Незафиксированные изменения отслеживаемых файлов будут потеряны.':'')+(flags.untracked?' Новые файлы вне Git будут удалены.':'')+(flags.ignored?' Игнорируемые локальные файлы, включая возможные .env и зависимости, будут удалены.':'')+(flags.unpushed?' Текущий коммит не найден в локально известных удалённых ветках.':'')))act(project.id,'delete',undefined,flags.dirty||flags.untracked||flags.ignored?project.branch:undefined)};row.append(remove);
-  if(project.services.length){
+  if(project.services.length&&operation!=='delete'){
     const log=el('pre','log worktree-log');const logPanel=el('div','expander-panel');const logInner=el('div','expander-inner');logInner.append(log);logPanel.append(logInner);
-    async function loadLog(){try{const parts=await Promise.all(project.services.map(async service=>{const result=await api('/api/logs?project='+encodeURIComponent(project.id)+'&service='+encodeURIComponent(service.id));return service.id+'\\n'+(result.log||'Нет записей')}));log.textContent=parts.join('\\n\\n')}catch(error){log.textContent=error.message}scrollLogToEnd(log)}
+    async function loadLog(){
+      let read=worktreeLogReads.get(project.id);
+      if(!read){
+        read=Promise.all(project.services.map(async service=>{
+          try{
+            const result=await api('/api/logs?project='+encodeURIComponent(project.id)+'&service='+encodeURIComponent(service.id));
+            return service.id+'\\n'+(result.log||'Нет записей');
+          }catch(error){return service.id+'\\n'+error.message}
+        })).finally(()=>worktreeLogReads.delete(project.id));
+        worktreeLogReads.set(project.id,read);
+      }
+      log.textContent=(await read).join('\\n\\n');
+      scrollLogToEnd(log);
+    }
     const toggle=el('button','','☷');toggle.title='Журнал '+worktreeName;toggle.setAttribute('aria-label',toggle.title);toggle.onclick=()=>{const open=!openLogs.has(project.id);if(open)openLogs.add(project.id);else openLogs.delete(project.id);logPanel.classList.toggle('expanded',open);logPanel.inert=!open;if(open)loadLog()};row.append(toggle);wrap.append(row,logPanel);logPanel.classList.toggle('expanded',openLogs.has(project.id));logPanel.inert=!openLogs.has(project.id);if(openLogs.has(project.id))loadLog();
   }else wrap.append(row);
   if(project.state==='conflict')wrap.append(conflictDetails(project));
@@ -404,13 +462,7 @@ function card(project,children){
   for(const [name,url] of Object.entries(project.links)){
     const a=el('a','button',name+' ↗');a.href=url;a.target='_blank';a.rel='noopener';actions.append(a);
   }
-  if(project.profiles.length){
-    const select=el('select');const placeholder=el('option','','Выбрать бренд');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
-    for(const name of project.profiles){const option=el('option','',name);option.value=name;select.append(option)}
-    select.value=project.profile||'';select.setAttribute('aria-label','Бренд '+project.name);
-    select.disabled=pending.has(project.id);select.onchange=()=>act(project.id,'profile',select.value);
-    const wrapper=el('label','profile-select');wrapper.append(select,el('span','chevron'));actions.append(wrapper);
-  }
+  if(project.profiles.length)actions.append(profileSelect(project,project.name));
   body.append(actions);
   if(project.state==='conflict')body.append(conflictDetails(project));
   if(pending.has(project.id)){
