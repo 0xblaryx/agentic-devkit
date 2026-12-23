@@ -49,7 +49,63 @@ For multiple repositories, wrap templates in a list. A frontend source can use `
 
 `port_base` begins a project-specific range. A slot has `slot_size` ports, addressed as `{port0}`, `{port1}`, and so on in commands, environment values, checks, and links. By default the range has room for up to ten ports: ten one-port slots or five two-port slots. All discovered worktrees appear in the list even when there are more worktrees than slots; stopped worktrees give up their slot when another needs it. Slots are assigned on first start, kept across restarts, and recycled from stopped worktrees when needed. Configure distinct ranges for projects and keep them clear of base project ports. Worktrees run in their own checkout and use that checkout's dependencies and `.env`; prepare those files before starting. Use commands that accept a port override rather than a script that hardcodes the base project's port.
 
-Use `links` for browser-facing origins. Keep loopback hosts in service bind arguments and readiness checks. On Herd, point worktree links and application origins at the project's `.test` host with the assigned port so cookies and CORS use the same host the browser opens.
+Use `links` for browser-facing origins. Keep loopback hosts in service bind arguments and readiness checks. Node worktrees can expose a port on a `.test` host. For Laravel on a Mac, use a linked Herd site with its own hostname.
+
+### Laravel worktrees on macOS
+
+Configure the machine-local worktree template with the absolute path to `bin/devkit-herd-site`. The following fields assume a two-port slot, with the existing Vite service on `{port0}`. Keep Vite in the services list and set its `APP_URL` to the site URL. The Laravel entry reserves `{port1}` as the unique site suffix. Herd handles HTTP on the normal port.
+
+```json
+{
+  "env_source": ".env",
+  "shared_paths": ["node_modules"],
+  "setup": [["/path/to/bin/devkit-herd-site", "prepare", "8.4"]],
+  "services": [
+    {
+      "id": "laravel",
+      "argv": ["/path/to/bin/devkit-herd-site", "serve", "8.4", "example-wt{port1}"],
+      "ports": ["{port1}"],
+      "checks": [{"type": "http", "url": "http://example-wt{port1}.test/up"}]
+    }
+  ],
+  "links": {"Site": "http://example-wt{port1}.test"}
+}
+```
+
+On startup, Devkit prepares a private worktree `.env`. The helper installs missing Composer dependencies with Herd PHP, clears any cached Laravel configuration and updates the worktree's `APP_URL` and `SESSION_DOMAIN`. The link uses Herd's default PHP. For a site with an existing isolated wildcard route, use a name like `wt{port0}.api.example` and the version of that route. A mismatched PHP version blocks startup. Use `--tenants` with a separate base domain to set `BASE_DOMAIN`, `CENTRAL_DOMAIN`, and an `app.` prefix. Set tenant profile links and the health endpoint accordingly.
+
+Use `project_start` and `project_stop` as usual. A managed helper owns the link in Herd's Sites directory and removes it on normal stop. It refuses to replace existing sites. After a forced termination, check the link target before removing a stale link. Domain settings persist in the private worktree environment. The main checkout and DBngin configuration stay unchanged.
+
+### Matching a checkout and creating a destination
+
+On the source machine, call MCP `project_match` with an absolute directory in a registered checkout. On the destination, call it again with the returned `origin`. The manager compares the complete repository host and path, normalizing common SSH and HTTPS spellings and stripping URL credentials. It refuses ambiguous matches. The returned origin identifies the repository. Git uses only the destination's configured `origin` for network access.
+
+The CLI equivalents for a Lineika checkout are
+
+```sh
+devkit-projects match --path .
+devkit-projects match --origin https://github.com/zharovnya/hr-lineika
+devkit-projects worktree-create lineika feature/example --handoff-id task-123 --origin https://github.com/zharovnya/hr-lineika
+```
+
+Run the last two commands on the destination. Check `can_create` first. A parent without a worktree template can still match. Configure the template before creating a checkout. For a project with several repositories, pass the matched source ID with `--source`.
+
+The corresponding MCP `worktree_create` arguments are
+
+```json
+{
+  "project": "lineika",
+  "origin": "https://github.com/zharovnya/hr-lineika",
+  "branch": "feature/example",
+  "handoff_id": "task-123"
+}
+```
+
+Use a fresh handoff ID per task. Include `source` when the match returns a source ID. Passing `origin` guards against creating in a different repository. The manager checks the live branch on origin, falling back to the remote default branch, then `main` and `master`. An unreachable remote stops creation. If a local branch already occupies the name, the new checkout gets a separate branch. Existing branches and checkouts stay intact.
+
+The result includes the worktree `id`, absolute `root`, actual `branch`, `base_branch`, commit `head`, selected `profile` if present, and `created`. Use the returned ID with `projects_status`, `worktree_flags`, and the normal lifecycle commands. Creation leaves the checkout stopped under the manager's private state directory. It does not copy local commits or files, launch agents, select an environment, or reserve service ports.
+
+Retry with the same ID and inputs to recover the original clean, stopped checkout. Changed, running, or missing destinations require inspection. Use `worktree_remove` for cleanup and a new ID after removal. Keep the manager state directory while any managed checkout exists.
 
 The row icons mark modified tracked files (✎), untracked files (＋), and a HEAD commit not found in any locally known remote branch (↑). Hover or focus an icon for its meaning. The manager reads remote-tracking refs without fetching, so fetch the repository to update this indicator after a push elsewhere. Git status is fetched when the list is expanded. The start/stop button also shows each worktree's state. Delete removes a stopped worktree and its local files while leaving its branch in Git. Select worktrees with their checkboxes, or use **Select available**, then **Delete selected** to remove several checkouts in one confirmed operation. The confirmation lists every selected path and warns about modified, untracked, or ignored files such as `.env` that will be lost. Each deletion runs through the same safeguards as the row's trash button; if one fails, the others continue and the failed row shows its error. MCP callers must pass the worktree branch name as confirmation when any of those files exist. The manager uses one `git worktree remove --force` for modified or untracked files, so locked worktrees remain protected. A detached worktree whose HEAD is absent from locally known remote branches cannot be deleted from the dashboard. The manager does not delete branches.
 
@@ -119,7 +175,7 @@ For Cursor, merge the server into the user-level `~/.cursor/mcp.json` so it is a
 }
 ```
 
-Adjust the path to that machine's devkit clone, preserving any other entries already in `mcpServers`. Restart Cursor after editing the file, then check `cursor-agent mcp list-tools devkit-projects`. The MCP server offers `project_resources`, `projects_status`, `project_start`, `project_keep_alive`, `project_stop`, `project_logs`, `worktree_flags`, `worktree_remove`, and `project_select_profile`. The project start, stop, and log tools accept discovered worktree IDs. `worktree_remove` keeps the branch and applies the same safeguards as the dashboard. The server never accepts a shell command from the model; project IDs and commands come from the local config.
+Adjust the path to that machine's devkit clone, preserving any other entries already in `mcpServers`. Restart Cursor after editing the file, then check `cursor-agent mcp list-tools devkit-projects`. The MCP server offers `project_match`, `worktree_create`, `project_resources`, `projects_status`, `project_start`, `project_keep_alive`, `project_stop`, `project_logs`, `worktree_flags`, `worktree_remove`, and `project_select_profile`. The project start, stop, and log tools accept discovered worktree IDs. `worktree_remove` keeps the branch and applies the same safeguards as the dashboard. The server never accepts a shell command from the model; project IDs and commands come from the local config.
 
 MCP registration makes the tools available but does not force agents to use them. Put a preference in each agent's global instructions to check `projects_status`, start a stopped configured project, and open only its returned `links` before local browser QA. Service check URLs and loopback bind addresses are internal manager details. The CLI offers the same flow when MCP is unavailable.
 
