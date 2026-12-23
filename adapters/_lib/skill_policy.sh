@@ -61,3 +61,46 @@ render_skill_policy() {
   rendered=${rendered//\{\{ACTIVATE_LEARN\}\}/$activate_learn}
   printf '%s' "$rendered"
 }
+
+global_skill_policy_current() {
+  local harness="$1"
+  local template="$2"
+  local project_rules_dir="${3:-}"
+  local global_file header_check
+  case "$harness" in
+    agy)
+      global_file="${AGY_CONFIG_HOME:-$HOME/.gemini/config}/rules/devkit-skill-policy.md"
+      header_check=$'---\ntrigger: always_on\ndescription: "devkit skill selection policy"\n---\n\n# devkit skill policy\n\n'
+      ;;
+    cursor)
+      global_file="${CURSOR_HOME:-$HOME/.cursor}/rules/devkit-skill-policy.mdc"
+      header_check=$'---\ndescription: "devkit skill selection policy"\nalwaysApply: true\n---\n\n# devkit skill policy\n\n'
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+
+  [ -f "$global_file" ] && [ ! -L "$global_file" ] && [ -r "$global_file" ] || return 1
+
+  if [ -n "$project_rules_dir" ]; then
+    local global_dir_real project_dir_real
+    global_dir_real=$(cd "$(dirname "$global_file")" 2>/dev/null && pwd -P) || return 1
+    project_dir_real=$(cd "$project_rules_dir" 2>/dev/null && pwd -P) || project_dir_real="$project_rules_dir"
+    if [ "$global_dir_real" = "$project_dir_real" ]; then
+      return 1
+    fi
+  fi
+
+  local actual candidate ref expected
+  actual=$(< "$global_file")
+  for ref in "${DEVKIT_HOME_DIR:-$HOME/.claude/agentic-devkit}" "${TOOLKIT_ROOT:-}" "${DEVKIT_REF:-~/.claude/agentic-devkit}"; do
+    [ -n "$ref" ] || continue
+    candidate=$(render_skill_policy "$harness" "$ref" "$template")
+    expected="${header_check}${candidate}"
+    if [ "$actual" = "$expected" ]; then
+      return 0
+    fi
+  done
+  return 1
+}

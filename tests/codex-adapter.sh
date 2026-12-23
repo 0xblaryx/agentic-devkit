@@ -398,7 +398,9 @@ assert_contains "$project/AGENTS.md" 'plugins/laravel/conduct/overview.md'
 assert_not_contains "$project/AGENTS.md" 'plugins/core/conduct/docker-deployment.md'
 assert_not_contains "$project/AGENTS.md" 'plugins/laravel/conduct/architecture.md'
 
-DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/cursor/generate" >/dev/null
+clean_cursor_home="$TMP_DIR/clean-cursor-home"
+mkdir -p "$clean_cursor_home"
+DEVKIT_PROJECT_ROOT="$project" HOME="$clean_cursor_home" CURSOR_HOME="$clean_cursor_home/.cursor" bash "$ROOT/adapters/cursor/generate" >/dev/null
 assert_absent "$project/.cursor/skills/devkit-coder"
 assert_link "$project/.cursor/skills/devkit-pixel-build" "$ROOT/plugins/frontend/skills/pixel-build"
 assert_link "$project/.cursor/skills/devkit-architect" "$ROOT/plugins/laravel/skills/architect"
@@ -419,9 +421,20 @@ assert_not_contains "$project/.cursor/rules/devkit-laravel.mdc" 'plugins/laravel
 
 first_cursor_skills=$(skill_snapshot "$project/.cursor/skills")
 first_cursor_core_rule=$(cksum < "$project/.cursor/rules/devkit-core.mdc")
-DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/cursor/generate" >/dev/null
+DEVKIT_PROJECT_ROOT="$project" HOME="$clean_cursor_home" CURSOR_HOME="$clean_cursor_home/.cursor" bash "$ROOT/adapters/cursor/generate" >/dev/null
 [ "$first_cursor_skills" = "$(skill_snapshot "$project/.cursor/skills")" ] || fail "Cursor skill regeneration is not idempotent"
 [ "$first_cursor_core_rule" = "$(cksum < "$project/.cursor/rules/devkit-core.mdc")" ] || fail "Cursor rule regeneration is not idempotent"
+
+# Deduplicate project devkit-core.mdc when current global policy is installed, and fall back when stale/removed
+DEVKIT_PROJECT_ROOT="$project" HOME="$home" CURSOR_HOME="$cursor_home" bash "$ROOT/adapters/cursor/generate" >/dev/null
+assert_not_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts from the catalog metadata.'
+assert_contains "$project/.cursor/rules/devkit-core.mdc" 'plugins/core/conduct/overview.md'
+printf '\n# stale edit\n' >> "$cursor_home/rules/devkit-skill-policy.mdc"
+DEVKIT_PROJECT_ROOT="$project" HOME="$home" CURSOR_HOME="$cursor_home" bash "$ROOT/adapters/cursor/generate" >/dev/null
+assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts from the catalog metadata.'
+rm -f "$cursor_home/rules/devkit-skill-policy.mdc"
+DEVKIT_PROJECT_ROOT="$project" HOME="$home" CURSOR_HOME="$cursor_home" bash "$ROOT/adapters/cursor/generate" >/dev/null
+assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts from the catalog metadata.'
 
 first_skills=$(skill_snapshot "$project/.codex/skills")
 first_agents=$(cksum < "$project/AGENTS.md")

@@ -80,39 +80,17 @@ def install(root, grok_home, server_command):
     section = f"""{start}
 ## devkit in Grok
 
-Use the discovered devkit skills and project instructions. To activate a skill, read its SKILL.md or use Grok's
-native skill tool when available. Claude Skill(...) examples mean activate the equivalent skill in Grok;
-they do not mean launch Claude or call a Claude-only tool. Before the first code edit, read
-`{root}/plugins/core/skills/coder/SKILL.md`.
+Activate matching devkit skills by reading their `SKILL.md` (read its SKILL.md or use Grok's native skill tool); treat Claude `Skill(...)` references as activating the equivalent skill in Grok, never launching Claude. Before the first code edit, read `{root}/plugins/core/skills/coder/SKILL.md`.
+Follow devkit routing and authorization gates for devkit workflows; bundled Grok skills may supplement capabilities devkit lacks but must not start a parallel implementation/review pipeline or switch AI providers.
+When a new prompt steers ongoing work, keep previous requested work pending unless cancelled or replaced: Record open items and resume them after handling the new instruction, and confirm every open item has a result or blocker before closing.
 
-For work owned by a devkit workflow, follow devkit's routing and authorization gates. Bundled Grok skills can provide
-capabilities devkit lacks; they must not silently start a second implementation/review pipeline or change AI providers.
+Core gates run via native Grok hooks; project stack skills, agents, hooks, and MCP servers may also use Grok's Claude-compatible project layout. Preserve normal project folder trust and configured Herd/DBngin runtimes.
+Before a worktree, dev server, or local page, call `devkit-projects` MCP (`projects_status` → `project_start` and use its returned link; `project_stop`, `project_logs`, `worktree_flags`, `worktree_remove`). Do not spawn ad-hoc servers (`php artisan serve`, `vite`, `pnpm run dev`). Run `git worktree add` only after `projects_status` confirms no worktree exists for that branch, then start the discovered id. When MCP tools are absent, use `devkit-projects status` / `start` instead of inventing a port.
 
-When a new prompt steers ongoing work, keep the previous requested work pending unless the user cancels or replaces
-it. Record open items and resume them after handling the new instruction. Before closing, check each outstanding item
-for a result or a concrete blocker.
+Keep one writer per checkout and follow devkit-pair's selected-peer rules. An incoming `Chat from <peer>:` or `[peer chat]` prompt requires activating `{root}/plugins/core/skills/pair/SKILL.md` first, keeping this pane read-only, and replying via peer transport in the same turn; `Delivery coordination from ...` follows `{root}/plugins/core/skills/git/references/coordination.md`.
+Before any remote `git push`, CI build rerun, or deployment dispatch in agterm (even without `wrapup`), run `{root}/plugins/core/skills/git/scripts/peers.py --repo <checkout>`, inspect recent pane text of every same-repo peer (including `completed`/idle watchers), and follow `{root}/plugins/core/skills/git/references/coordination.md`. Use the `agterm` skill to resolve live session/pane identities before terminal actions.
 
-Project stack skills, agents, hooks, and MCP servers use Grok's Claude compatibility. Preserve normal project
-folder trust. Do not replace the configured Herd/DBngin runtime.
-
-Before a worktree, a dev server, or a local page, use the devkit-projects MCP. Call `projects_status`
-first. Start a stopped project or a discovered worktree with `project_start` and use the link it returns.
-Use `project_stop`, `project_logs`, `worktree_flags`, and `worktree_remove` for those checkouts. Do not
-start a package, PHP, or Artisan server yourself. The MCP does not create a checkout: run `git worktree add`
-only after `projects_status` shows no worktree for that branch, then start the discovered id. When those
-MCP tools are absent, use `devkit-projects status` and `devkit-projects start` instead of inventing a port.
-Keep one writer per checkout and follow devkit-pair's selected-peer and delivery rules for paired work.
-An incoming `Chat from <peer>:` or `[peer chat]` prompt requires activating `{root}/plugins/core/skills/pair/SKILL.md`
-before routing the work inside the message, keeping the receiving pane read-only, and replying through the peer
-transport in the same turn. Incoming `Delivery coordination from ...` prompts follow
-`{root}/plugins/core/skills/git/references/coordination.md` instead.
-Before any remote `git push`, CI build rerun, or deployment dispatch in agterm (even without `wrapup`), run
-`{root}/plugins/core/skills/git/scripts/peers.py --repo <checkout>`, inspect recent pane text for every same-repo peer
-(including `completed`/idle panes running background monitors), and follow `{root}/plugins/core/skills/git/references/coordination.md`.
-Use the agterm skill to resolve live session and pane identities before terminal actions.
-
-Plan mode is not a shell sandbox. For read-only reviews, use an enforced tool boundary and verify the
-actual worktree. Before finishing implementation, run the focused verification required by the project.
+Plan mode is not a shell sandbox: use an enforced read-only tool boundary for read-only reviews and verify the actual worktree. Run the project's focused verification before finishing implementation.
 {end}"""
     if start in current:
         pattern = re.escape(start) + ".*?" + re.escape(end)

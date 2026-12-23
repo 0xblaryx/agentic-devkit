@@ -136,4 +136,41 @@ HOME="$INSTALL_HOME" DEVKIT_HOME_DIR="$CLONE" bash "$CLONE/bin/devkit-install" >
 grep -Fxq 'User override' "$custom_policy" || fail "symlinked global agy policy was overwritten"
 [ -L "$legacy_policy" ] || fail "legacy agy policy symlink was removed"
 
+# --- Project devkit-core deduplication vs fallback ---
+rm -f "$global_policy" "$legacy_policy"
+DEDUP_PROJECT="$TMP_DIR/dedup-project"
+mkdir -p "$DEDUP_PROJECT/.devkit"
+git -C "$DEDUP_PROJECT" init -q
+printf '%s\n' '{"version":1,"enabled":[]}' > "$DEDUP_PROJECT/.devkit/toolkit.json"
+
+# Fallback when global policy is missing
+DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
+  bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy fallback generate failed"
+grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
+  || fail "project devkit-core.md missing fallback skill policy when global policy is absent"
+
+# Deduplicate when current global policy is installed
+HOME="$INSTALL_HOME" DEVKIT_HOME_DIR="$CLONE" bash "$CLONE/bin/devkit-install" > "$out" 2>&1 \
+  || fail "reinstall global agy policy failed"
+DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
+  bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy dedup generate failed"
+! grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
+  || fail "project devkit-core.md duplicated current global skill policy"
+grep -Fq 'overview.md' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
+  || fail "project devkit-core.md lost conduct overview index when deduplicated"
+
+# Fallback when global policy is stale or custom-edited
+printf '\n# stale edit\n' >> "$global_policy"
+DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
+  bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy stale-global generate failed"
+grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
+  || fail "project devkit-core.md did not fall back when global policy was stale"
+
+# Fallback when global policy is removed
+rm -f "$global_policy"
+DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
+  bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy post-removal generate failed"
+grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
+  || fail "project devkit-core.md did not restore fallback after global policy removal"
+
 echo "agy-adapter: all assertions passed"
