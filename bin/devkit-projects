@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from project_manager import core
+from project_manager import core, handoff
 
 
 def main():
@@ -14,6 +14,15 @@ def main():
     parser.add_argument("--config", type=Path, default=core.CONFIG_PATH)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status").add_argument("project", nargs="?")
+    match = commands.add_parser("match").add_mutually_exclusive_group(required=True)
+    match.add_argument("--origin")
+    match.add_argument("--path", type=Path)
+    create = commands.add_parser("worktree-create")
+    create.add_argument("project")
+    create.add_argument("branch")
+    create.add_argument("--handoff-id", required=True)
+    create.add_argument("--source")
+    create.add_argument("--origin")
     commands.add_parser("start").add_argument("project")
     commands.add_parser("stop").add_argument("project")
     log_parser = commands.add_parser("logs")
@@ -38,13 +47,17 @@ def main():
             from project_manager.mcp import serve
             serve(args.config)
             return 0
-        if args.command == "idle-sweep":
+        if args.command == "match":
+            result = handoff.match(projects, origin=args.origin, path=str(args.path.resolve()) if args.path else None)
+        elif args.command == "idle-sweep":
             result = core.idle_sweep(projects)
         elif args.command == "status":
             result = core.project_status(projects, args.project) if args.project else [core.status(project) for project in projects if not project.get("parent_id")]
         else:
             project = core.find_project(projects, args.project)
-            if args.command == "start":
+            if args.command == "worktree-create":
+                result = handoff.create(project, branch=args.branch, handoff_id=args.handoff_id, source=args.source, origin=args.origin)
+            elif args.command == "start":
                 result = core.start(project)
             elif args.command == "stop":
                 result = core.stop(project)

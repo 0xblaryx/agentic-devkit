@@ -1,7 +1,7 @@
 import json
 import sys
 
-from . import core
+from . import core, handoff
 
 
 def _schema(fields):
@@ -9,7 +9,16 @@ def _schema(fields):
 
 
 def _tools():
+    string = {"type": "string", "minLength": 1}
+    match = {"type": "object", "properties": {"origin": string, "path": string},
+             "oneOf": [{"required": ["origin"]}, {"required": ["path"]}], "additionalProperties": False}
+    create = _schema({"branch": string, "handoff_id": string})
+    create["properties"].update(source=string, origin=string)
     return [
+        {"name": "project_match", "description": "Resolve a registered Git source by origin or local checkout directory. Check can_create before worktree_create.",
+         "inputSchema": match, "annotations": {"readOnlyHint": True}},
+        {"name": "worktree_create", "description": "Create a stopped worktree from origin. Pass the matched project, source and origin, a short branch name and a unique handoff ID. Retry with the same ID.",
+         "inputSchema": create, "annotations": {"idempotentHint": True}},
         {"name": "project_resources", "description": "Inspect host memory pressure, service health and estimated startup capacity.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
         {"name": "projects_status", "description": "Check local projects and, with a project ID, its discovered worktrees and their IDs before opening or testing pages.", "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
         {"name": "project_start", "description": "Start a configured project or discovered worktree and check readiness before browser testing. Open only the returned links as browser entrypoints. Service check hosts and URLs are internal readiness probes.", "inputSchema": _schema({}), "annotations": {"idempotentHint": True}},
@@ -23,6 +32,8 @@ def _tools():
 
 
 def _call(projects, name, arguments):
+    if name == "project_match":
+        return handoff.match(projects, origin=arguments.get("origin"), path=arguments.get("path"))
     if name == "project_resources":
         return core.resource_report(projects)
     if name == "projects_status":
@@ -30,6 +41,9 @@ def _call(projects, name, arguments):
             return core.project_status(projects, arguments["project"])
         return [core.status(project) for project in projects if not project.get("parent_id")]
     project = core.find_project(projects, arguments["project"])
+    if name == "worktree_create":
+        return handoff.create(project, branch=arguments["branch"], handoff_id=arguments["handoff_id"],
+                              source=arguments.get("source"), origin=arguments.get("origin"))
     if name == "project_start":
         return core.start(project)
     if name == "project_keep_alive":
