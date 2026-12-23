@@ -38,6 +38,21 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
 - Run the executable discovery and guarded cross-session transport in the owning Git skill's
   [delivery coordination procedure](../skills/git/references/coordination.md) when its delivery gate applies.
 - Treat every path staged before the current task as foreign work unless the user explicitly includes it.
+- Keep scope isolation limited to uncommitted and pre-staged working-tree paths. Any commit already committed on the
+  target release/default branch (such as `master` or `main` — whether already on `origin/<branch>` or committed locally
+  on `<branch>` by another session) ships and deploys together with the current task. Never cherry-pick, isolate a
+  single commit, or block pushing/deploying to exclude other sessions' commits already on that branch, and do not
+  require peer confirmation or extra user authorization to include them.
+- When local `<branch>` has diverged from `origin/<branch>` (behind and ahead with local commits), reconcile **all
+  commits already on `<branch>`** with `origin/<branch>` instead of cherry-picking only your commit onto
+  `origin/<branch>`:
+  - If the checkout is clean, fetch and merge `origin/<branch>` (or rebase onto `origin/<branch>` when the repository
+    mandates linear history), run required checks if incoming changes affect them, and push `<branch>`.
+  - If the checkout has uncommitted changes, create a temporary detached worktree at local `<branch>`
+    (`git worktree add --detach <tmp> <branch>`), merge `origin/<branch>` there (preserving every local commit SHA so
+    local `<branch>` becomes an ancestor of `origin/<branch>`), verify if needed, push `HEAD:refs/heads/<branch>`, and
+    remove the temporary worktree without touching the dirty checkout. Only an unresolved merge conflict or a failing
+    required check blocks the push.
 - Pass intended paths to both `git add --` and `git commit --`. A bare `git commit` sweeps the whole index, including unrelated work staged before this task.
 - Pass file names as literal pathspecs (`:(literal)path`) when constructing commands. Reject empty path arguments; an empty pathspec can match the whole current directory.
 - After any hook runs, inspect `git show --name-status --format= HEAD` and `git status --short`. Hooks can modify or stage files; never discard, unstage, or absorb unexpected paths without inspecting them.
@@ -70,12 +85,14 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
 - Use native steering with identity and delivery receipts, or the verified sender's `--coordination` mode with both
   sender and target endpoints pinned. Preserve drafts and queue ownership; do not improvise terminal typing. Verify a
   received reply before treating transport delivery as an ownership agreement.
-- Include only peers that explicitly confirm readiness; agree one push owner and verify the combined candidate within
-  the authorized branch flow, preserving each session's commit ownership (combining independently authorized commits
-  onto the same target branch does not require another user prompt). When a peer has already pushed and is only
-  monitoring a non-cancelling CI build or manual deploy, a clean fast-forward push that neither auto-deploys nor
-  cancels that build proceeds directly without asking that peer for a hold. Proceed independently when no eligible peer
-  is evident or promptly confirms; do not poll or remind excluded peers. The current session's required checks and
+- Include additional live peers' separate-branch or unpushed work from other checkouts only when those peers confirm
+  readiness (commits already committed on the target branch, locally or on `origin/<branch>`, are included
+  automatically without peer confirmation or extra user approval); agree one push owner and verify the combined
+  candidate within the authorized branch flow, preserving each session's commit ownership (combining independently
+  authorized commits onto the same target branch does not require another user prompt). When a peer has already pushed
+  and is only monitoring a non-cancelling CI build or manual deploy, a clean fast-forward push that neither auto-deploys
+  nor cancels that build proceeds directly without asking that peer for a hold. Proceed independently when no eligible
+  peer is evident or promptly confirms; do not poll or remind excluded peers. The current session's required checks and
   verification of any combined candidate remain mandatory. Participants confirm inclusion instead of pushing duplicates,
   and stop without replying to pure acknowledgments or final receipts.
 - Apply §6 separately when deployment is authorized; shared deployment destinations can collide across Git targets.
@@ -121,10 +138,13 @@ EOF
   exclude truly idle/completed sessions (verified from pane text), sessions awaiting input, read-only work, and peers still implementing or checking.
   Apply §4's pinned sender, empty-composer, separate Return, submission verification, and recheck rules to every message.
 - Agree one deploy owner, exact revision or compatible artifact set, and rollout order with each confirmed participant.
-  Reuse a matching active run. When multiple peers each hold verified user authorization for the same target branch and
-  destination, combining their ready commits onto that target branch into one superset push, build, and rollout is
-  preferred over separate sequential rollouts and does not require a new user prompt (including when a failed build
-  requires a re-push, or when a newer commit can supersede a still-building revision before deploy).
+  Reuse a matching active run. Commits already committed on the target branch (`master` / `main` / deploy branch,
+  whether local or already pushed by another session) always deploy together with the task in one rollout — never
+  cherry-pick, split out your commit, or hold deployment to exclude other sessions' commits already on that branch.
+  When multiple peers have ready commits for the same target branch and destination,
+  combining their ready commits onto that target branch into one superset push, build, and rollout is preferred over
+  separate sequential rollouts and does not require a new user prompt (including when a failed build requires a
+  re-push, or when a newer commit can supersede a still-building revision before deploy).
   **Never starve an already-green build:** superset batching applies before a build is green, not as an unbounded hold
   on an already-green deployable release. Once your build is green and ready to deploy, ship it immediately unless a
   superseding build is already green too — never hold an already-green release waiting on a queued, newly started, or
@@ -134,14 +154,16 @@ EOF
   never ask a peer to hold a non-deploying push or CI build, never extend a hold through post-change verification,
   remote QA, or tracker comments, and send an immediate clear signal when a non-CI reload finishes (before starting
   verification) so no peer is left stranded. When a deploy or reload is executing, wait only on the conflicting deploy
-  dispatch — push/build on a clean `origin/<branch>` worktree right away when non-deploying, and serialize only
-  incompatible candidates through the project's deployment mechanism after rechecking destination state.
+  dispatch — push/build right away when non-deploying (reconciling all commits already on local `<branch>` with
+  `origin/<branch>` in a temporary detached worktree at `<branch>` if the checkout is dirty or diverged — never
+  cherry-picking to drop other sessions' commits on `<branch>`), and serialize only incompatible candidates through the
+  project's deployment mechanism after rechecking destination state.
   Keep coordination exchanges minimal (1 proposal + 1 decision reply, plus at most 1 final receipt to included peers or
   1 unhold signal); never reply to pure acknowledgments, confirmations, clear signals, or completion receipts.
 - Hold the affected destination when an active delivery conflicts and its owner, authorization, or intended order is
-  unresolved. A stalled, errored, or interrupted peer with no executing deploy is not an active holder — a fast-forward
-  superset on the same target branch includes its already-pushed commits and may push and roll out directly. Continue
-  independent work; ask the user to settle incompatible target revisions when peers cannot.
+  unresolved. A stalled, errored, or interrupted peer with no executing deploy is not an active holder — a superset on
+  the same target branch includes its commits already on `<branch>` (local or pushed) and may push and roll out
+  directly. Continue independent work; ask the user to settle incompatible target revisions when peers cannot.
   Never cancel, replace, or repeatedly redispatch another session's run to make your candidate win. A cancellation or
   replacement requires authorization covering that action and agreement with the verified active owner, or an explicit
   user decision resolving the conflict. Conversely, cancel your own doomed run immediately when a required gate job

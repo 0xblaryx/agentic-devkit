@@ -3,9 +3,11 @@
 Use this procedure inside an already-authorized push or deployment workflow. Bounded contact with verified eligible
 delivery owners is part of that workflow; an explicit user restriction on messaging still applies. Discovery does not
 authorize publication, and sending a message does not authorize another agent's edits or solo deployment.
-When two or more peers each hold verified user authorization (confirmed from pane text) for ready, locally-checked
-commits targeting the same branch and destination, combining those commits into one superset push, build, and rollout
-is the default fast path — it does not expand scope or require another user prompt.
+Commits already committed on the target branch (`master` / `main` / deploy branch — whether already on
+`origin/<branch>` or committed locally by another session) always push and deploy together with the current task
+without cherry-picking, peer confirmation, or a new user prompt. When coordinating additional ready, locally-checked
+commits from live peers targeting the same branch and destination, combining those commits into one superset push,
+build, and rollout is the default fast path — it does not expand scope or require another user prompt.
 Use fixture sessions to verify repairs to discovery or transport.
 
 This procedure coordinates independent task owners across sessions. Keep manual pair programming and its sole-writer
@@ -58,14 +60,15 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
 - Inspect authoritative queued/running delivery records and their intended revisions before a dispatch, retry, rerun, or
   cancellation. A manual workflow's `head_sha` can describe its workflow source; verify the separately requested deploy
   revision or artifact set. Identify the run's owner rather than treating every run under a shared account as yours.
-- **Batch ready authorized commits — never starve an already-green build.** Before pushing/building (or on a
-  failed-build re-push), fold ready, locally-checked, user-authorized peer commits for the same target
-  branch/destination onto `origin/<branch>` under one owner and ship one superset push, build, and rollout. Once a
-  build containing your commit is **already green and ready to deploy**, deploy it immediately unless a superseding
-  build is already green too — never hold an already-green release hostage behind queued, newly started, or failed
-  descendant pushes. If a superseding build you waited for fails or gets superseded again, ship the existing green
-  release immediately and hand off the newer chain to its authors. Execute solo authorized rollouts directly — do not
-  delegate them to a finished peer lacking authorization for your task.
+- **Batch ready commits — never starve an already-green build.** Any commit already on the target branch (local or
+  remote, from this or another session) ships together with the task — never cherry-pick to separate your commit from
+  other sessions' commits on that branch, and do not hold for peer confirmation of commits already on the branch.
+  Before pushing/building (or on a failed-build re-push), fold any additional ready, locally-checked peer commits for
+  the same target branch/destination onto `<branch>` under one owner and ship one superset push, build, and rollout.
+  Once a build containing your commit is **already green and ready to deploy**, deploy it immediately unless a
+  superseding build is already green too — never hold an already-green release hostage behind queued, newly started, or
+  failed descendant pushes. If a superseding build you waited for fails or gets superseded again, ship the existing green
+  release immediately and hand off the newer chain to its authors. Execute solo authorized rollouts directly — do not delegate them to a finished peer lacking authorization for your task.
 - **Pipeline pushes/builds; hold only executing deploys/reloads.**
   - Do not initiate delivery coordination or attach CI/deploy watchers while your own task's implementation or local
     checks are still unfinished; complete your own implementation and local checks first rather than waiting on another
@@ -100,9 +103,12 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
     instead of also polling in a foreground sleep loop.
   - When watching a GitHub Actions run (`gh run watch`), always pass `--interval 30` (minimum 20s) so parallel sessions
     do not exhaust the shared GitHub API rate limit.
-  - If a peer already pushed and is waiting on a non-cancelling CI build or manual deploy, a clean fast-forward commit
-    on `origin/<branch>` whose push neither auto-deploys nor cancels that build may push directly without asking permission or waiting for that peer's rollout —
-    reconcile onto a clean `origin/<branch>` worktree if local history diverged. Immediately after pushing a descendant
+  - If a peer already pushed and is waiting on a non-cancelling CI build or manual deploy, a clean push on `<branch>`
+    whose push neither auto-deploys nor cancels that build may push directly without asking permission or waiting for that peer's rollout —
+    if local `<branch>` diverged from `origin/<branch>`, reconcile **all commits already on `<branch>`** with
+    `origin/<branch>` (merge `origin/<branch>` in place when clean, or in a temporary detached worktree at `<branch>`
+    pushing `HEAD:refs/heads/<branch>` when uncommitted working-tree changes are present —
+    never cherry-pick only your commit to drop other sessions' commits on `<branch>`). Immediately after pushing a descendant
     commit while an earlier deployable build is still running or awaiting deploy, send one short coordination proposal
     to the active deploy owner so one superset rollout supersedes the earlier build instead of scheduling a second
     separate deploy.
@@ -175,14 +181,14 @@ or compatible artifacts, and batching or hold decision. A proposal left in a fol
 
 ## 5. Proceed or hold the affected stage
 
-Recheck remote destination state before the agreed owner publishes. Reuse a matching active run, batch compatible
-authorized commits into one superset rollout whenever possible, and serialize only conflicting deploys that cannot be
-combined. Keep conflicting candidates held until ownership, compatibility, and validation are resolved; never merge
-unrelated or unauthorized source branches merely to coordinate, and never cancel/retry a peer's run to win the
-destination.
+Recheck remote destination state before the agreed owner publishes. Reuse a matching active run, ship commits already
+on the target branch together without cherry-picking, batch additional compatible peer commits into one superset
+rollout whenever possible, and serialize only conflicting deploys that cannot be combined. Keep conflicting candidates
+held until ownership, compatibility, and validation are resolved; never merge separate unrelated source branches merely
+to coordinate, and never cancel/retry a peer's run to win the destination.
 
 Record the successful discovery, peer decision and receipt/reply evidence with the task's existing delivery notes.
 When no eligible peer exists, record that bounded evidence. A stalled, errored, or interrupted peer with no executing
-deploy is not an active holder: a fast-forward superset on the same target branch includes its already-pushed commits
-and may push and ship directly. If an active conflicting owner is unreachable or candidates remain incompatible,
-continue independent work and request only the actual missing owner/revision decision.
+deploy is not an active holder: a superset on the same target branch includes its commits already on `<branch>` (local
+or pushed) and may push and ship directly. If an active conflicting owner is unreachable or candidates remain
+incompatible, continue independent work and request only the actual missing owner/revision decision.

@@ -87,8 +87,10 @@ For an explanatory question, answer the question first; do not infer a requested
    Resolve checkout conflicts without disturbing unrelated work; ask about an unresolved ownership/access conflict
    while continuing independent findings.
    Follow the project's operator and designer Git routes. When operators may work directly on the default branch,
-   do not require a PR solely for deployment. Preserve an active checkout with a clean worktree for the authorized
-   integration or release; retain any separate designer PR requirements.
+   do not require a PR solely for deployment. Preserve an active checkout's uncommitted changes — when that checkout is
+   dirty and the branch must be reconciled or pushed, use a temporary detached worktree at the local branch HEAD to
+   reconcile all commits on that branch with `origin/<branch>` rather than cherry-picking onto `origin/<branch>`; retain
+   any separate designer PR requirements.
    If ownership remains ambiguous, continue independent findings and ask about only the blocked one.
 4. **Reconcile existing fixes, then close gaps.** Compare the full text of each selected QA remark, anchored comment,
    or description requirement with the associated implementation, relevant development-session evidence, and resulting
@@ -124,7 +126,13 @@ For an explanatory question, answer the question first; do not infer a requested
    That bounded contact belongs to the authorized deployment stage; do not invoke manual pairing or impersonate a supervisor.
    Invoking an implementation or bugfix follow-up authorizes committing the task's changes (preserving unrelated dirty
    changes), pushing, deploying to the resolved target(s), verifying the deployment, and running remote functional
-   checks — unless the user restricts it (e.g. draft-only or do-not-deploy).
+   checks — unless the user restricts it (e.g. draft-only or do-not-deploy). Commits already committed on the target
+   branch (such as `master` / `main`, whether on `origin/<branch>` or committed locally by other sessions) push and
+   deploy together with the task — never cherry-pick to separate your commit or block deployment to exclude other
+   sessions' commits already on that branch. When local `<branch>` diverged from `origin/<branch>` (even with
+   uncommitted working-tree changes), reconcile all commits on `<branch>` with `origin/<branch>` per
+   `git-commit-workflow.md` §4 (using a temporary detached worktree at `<branch>` when dirty) and ship the combined
+   revision.
    Before drafting or posting any implementation or bugfix report — and before asking the user for a destination —
    inspect the task discussion and active session evidence to resolve the destination environment (`production`,
    `staging`, or both) where reporters can check the result:

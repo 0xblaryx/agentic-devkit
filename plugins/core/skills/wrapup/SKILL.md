@@ -51,6 +51,7 @@ Ownership evidence, strongest first:
 | File mtime, `pgrep claude/codex`, git author identity | Nothing about ownership — parallel agents share your identity and touch files for many reasons | Never use as commit evidence |
 
 - **`parallel` wins ties.** A path outside the session list is `related` only when it is task-related and nothing suggests a live owner; anything else is `parallel`. Ownership cannot be proven for a path you did not write, so every `related` offer states that out loud — the user, not the skill, resolves it.
+- **Triage applies to uncommitted/pre-staged working-tree paths only.** Commits already on the target branch (e.g. `master` / `main`, including other sessions' local commits shown by `git log "$upstream"..HEAD`) are not `parallel` dirt — they ship together with this task in Step 5.
 - **Never sweep on the user's behalf.** No `related` path is staged without a yes naming it.
 - A path already dirty **before** this session and edited by it carries mixed hunks; path-level staging cannot separate them. Report the mix and let the user decide.
 - Deleted and unmerged paths are leftovers too. Resolve or report them; never resolve a conflict blind.
@@ -80,7 +81,8 @@ Commit the `session` bucket plus any `related` paths the user approved. Split in
   any separately authorized deployment dispatch or build rerun. This user-invoked workflow authorizes bounded contact with
   eligible publishers; manual pair selection is not required.
   Treat incomplete discovery or a queued proposal as unresolved, not as no peers.
-- Push the current branch. With no upstream, push with `-u` (`git push -u origin HEAD`) so the tracking ref exists; then verify `git rev-parse HEAD` equals `git rev-parse @{u}`.
+- **Ship commits already on the target branch together.** Other sessions' commits already committed on the target branch (`master` / `main` / deploy branch, local or pushed) push and deploy with this task — never cherry-pick, isolate your single commit, or block the push/deploy to exclude them. If local `<branch>` diverged from `origin/<branch>`, reconcile all commits on `<branch>` with `origin/<branch>` per `git-commit-workflow.md` §4 (merge `origin/<branch>` in place when clean, or in a temporary detached worktree at `<branch>` pushing `HEAD:refs/heads/<branch>` when uncommitted changes exist, then remove the temp worktree). Only an unresolved merge conflict or failing required check blocks pushing.
+- Push the current branch. With no upstream, push with `-u` (`git push -u origin HEAD`) so the tracking ref exists; then verify `git rev-parse HEAD` equals `git rev-parse @{u}` (or verify `origin/<branch>` includes your commit SHA when pushed via a temporary detached worktree from a dirty checkout).
 - Never open a PR/MR unless the user asked. Push to the branch directly.
 - Merge into another branch (`dev`, `master`, a downstream repo) only when the user asked or the project's documented flow requires it. Never invent a branch flow.
 - Force-push only on an explicit request in this turn.

@@ -24,7 +24,8 @@ def additional_context(prompt: str) -> str | None:
             f"Reply via {peer_script} --coordination ONLY if the message asks an unanswered question or needs "
             "an ownership/revision decision. Never reply to pure acknowledgments, confirmations, or final "
             "receipts (e.g. Acknowledged/Confirmed/Принял/no action needed) — record the state locally and stop. "
-            "Default to cooperation, not blocking: batch ready authorized commits into one rollout when possible; "
+            "Default to cooperation, not blocking: commits already on the target branch ship together without "
+            "cherry-picking, and batch ready peer commits into one rollout when possible; "
             "never ask a peer to hold a non-deploying git push or CI build (unless pushing auto-deploys or cancels "
             "your running build); scope any hold strictly to an executing deploy/reload window."
         )
