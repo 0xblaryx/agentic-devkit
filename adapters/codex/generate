@@ -151,14 +151,20 @@ fi
 SECTION_START="<!-- devkit-toolkit:start -->"
 SECTION_END="<!-- devkit-toolkit:end -->"
 source "$ADAPTER_DIR/../_lib/skill_policy.sh"
-skill_policy=$(render_skill_policy codex "$DEVKIT_REF" "$ADAPTER_DIR/../../plugins/core/hooks/skill-eval.txt")
+skill_policy_template="$ADAPTER_DIR/../../plugins/core/hooks/skill-eval.txt"
+skill_policy=$(render_skill_policy codex "$DEVKIT_REF" "$skill_policy_template")
+if global_skill_policy_current codex "$skill_policy_template" "$agents_file"; then
+  skill_policy_block=""
+else
+  skill_policy_block="${skill_policy}
+
+"
+fi
 
 new_section="${SECTION_START}
 ## devkit-toolkit
 
-${skill_policy}
-
-Enabled plugins define eligible conduct, not mandatory context. Follow the loading policy below only when the task
+${skill_policy_block}Enabled plugins define eligible conduct, not mandatory context. Follow the loading policy below only when the task
 touches that plugin. Start from its index and open further documents only to resolve concrete layers, risks or decisions
 raised by the target.
 $(echo -e "$conduct_lines")$(echo -e "$hook_instructions")

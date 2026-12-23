@@ -65,7 +65,7 @@ render_skill_policy() {
 global_skill_policy_current() {
   local harness="$1"
   local template="$2"
-  local project_rules_dir="${3:-}"
+  local project_target="${3:-}"
   local global_file header_check
   case "$harness" in
     agy)
@@ -76,6 +76,10 @@ global_skill_policy_current() {
       global_file="${CURSOR_HOME:-$HOME/.cursor}/rules/devkit-skill-policy.mdc"
       header_check=$'---\ndescription: "devkit skill selection policy"\nalwaysApply: true\n---\n\n# devkit skill policy\n\n'
       ;;
+    codex)
+      global_file="${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
+      header_check=$'<!-- devkit-skill-policy:start -->\n## devkit skill policy\n\n'
+      ;;
     *)
       return 1
       ;;
@@ -83,21 +87,42 @@ global_skill_policy_current() {
 
   [ -f "$global_file" ] && [ ! -L "$global_file" ] && [ -r "$global_file" ] || return 1
 
-  if [ -n "$project_rules_dir" ]; then
+  if [ -n "$project_target" ]; then
     local global_dir_real project_dir_real
     global_dir_real=$(cd "$(dirname "$global_file")" 2>/dev/null && pwd -P) || return 1
-    project_dir_real=$(cd "$project_rules_dir" 2>/dev/null && pwd -P) || project_dir_real="$project_rules_dir"
-    if [ "$global_dir_real" = "$project_dir_real" ]; then
-      return 1
+    if [ "$harness" = "codex" ]; then
+      project_dir_real=$(cd "$(dirname "$project_target")" 2>/dev/null && pwd -P) || project_dir_real="$(dirname "$project_target")"
+      if [ "$global_dir_real/$(basename "$global_file")" = "$project_dir_real/$(basename "$project_target")" ]; then
+        return 1
+      fi
+    else
+      project_dir_real=$(cd "$project_target" 2>/dev/null && pwd -P) || project_dir_real="$project_target"
+      if [ "$global_dir_real" = "$project_dir_real" ]; then
+        return 1
+      fi
     fi
   fi
 
   local actual candidate ref expected
-  actual=$(< "$global_file")
+  if [ "$harness" = "codex" ]; then
+    actual=$(awk '
+      /^<!-- devkit-skill-policy:start -->$/ { in_block=1 }
+      in_block { print }
+      /^<!-- devkit-skill-policy:end -->$/ { if (in_block) exit }
+    ' "$global_file")
+    [ -n "$actual" ] || return 1
+  else
+    actual=$(< "$global_file")
+  fi
+
   for ref in "${DEVKIT_HOME_DIR:-$HOME/.claude/agentic-devkit}" "${TOOLKIT_ROOT:-}" "${DEVKIT_REF:-~/.claude/agentic-devkit}"; do
     [ -n "$ref" ] || continue
     candidate=$(render_skill_policy "$harness" "$ref" "$template")
-    expected="${header_check}${candidate}"
+    if [ "$harness" = "codex" ]; then
+      expected="${header_check}${candidate}"$'\n<!-- devkit-skill-policy:end -->'
+    else
+      expected="${header_check}${candidate}"
+    fi
     if [ "$actual" = "$expected" ]; then
       return 0
     fi

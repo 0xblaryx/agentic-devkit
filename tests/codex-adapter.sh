@@ -365,7 +365,9 @@ printf '%s\n' '{"version":1,"enabled":["devkit-laravel","devkit-vue","devkit-ine
 ln -s "$ROOT/plugins/css/skills/css-a11y" "$project/.codex/skills/devkit-css--css-a11y"
 ln -s "$ROOT/plugins/express/skills/architect" "$project/.codex/skills/devkit-express--architect"
 
-DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/codex/generate" >/dev/null
+clean_codex_home="$TMP_DIR/clean-codex-home"
+mkdir -p "$clean_codex_home"
+DEVKIT_PROJECT_ROOT="$project" HOME="$clean_codex_home" CODEX_HOME="$clean_codex_home/.codex" bash "$ROOT/adapters/codex/generate" >/dev/null
 
 assert_contains "$project/.gitignore" 'project-local-entry'
 # Exact-line count, not a substring: codex/generate runs three times against this
@@ -438,9 +440,25 @@ assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts
 
 first_skills=$(skill_snapshot "$project/.codex/skills")
 first_agents=$(cksum < "$project/AGENTS.md")
-DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/codex/generate" >/dev/null
+DEVKIT_PROJECT_ROOT="$project" HOME="$clean_codex_home" CODEX_HOME="$clean_codex_home/.codex" bash "$ROOT/adapters/codex/generate" >/dev/null
 [ "$first_skills" = "$(skill_snapshot "$project/.codex/skills")" ] || fail "skill regeneration is not idempotent"
 [ "$first_agents" = "$(cksum < "$project/AGENTS.md")" ] || fail "AGENTS.md regeneration is not idempotent"
+
+# Deduplicate project AGENTS.md when current global ~/.codex/AGENTS.md policy is installed, and fall back when stale/removed
+DEVKIT_PROJECT_ROOT="$project" HOME="$home" CODEX_HOME="$codex_home" bash "$ROOT/adapters/codex/generate" >/dev/null
+assert_not_contains "$project/AGENTS.md" 'Skill selection starts from the catalog metadata.'
+assert_contains "$project/AGENTS.md" 'plugins/core/conduct/overview.md'
+python3 - "$codex_home/AGENTS.md" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("<!-- devkit-skill-policy:end -->", "- stale line\n<!-- devkit-skill-policy:end -->", 1))
+PY
+DEVKIT_PROJECT_ROOT="$project" HOME="$home" CODEX_HOME="$codex_home" bash "$ROOT/adapters/codex/generate" >/dev/null
+assert_contains "$project/AGENTS.md" 'Skill selection starts from the catalog metadata.'
+rm -f "$codex_home/AGENTS.md"
+DEVKIT_PROJECT_ROOT="$project" HOME="$home" CODEX_HOME="$codex_home" bash "$ROOT/adapters/codex/generate" >/dev/null
+assert_contains "$project/AGENTS.md" 'Skill selection starts from the catalog metadata.'
 
 printf '%s\n' '{"version":1,"enabled":["devkit-css"]}' > "$project/.devkit/toolkit.json"
 DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/codex/generate" >/dev/null
