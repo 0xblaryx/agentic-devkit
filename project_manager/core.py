@@ -16,6 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from . import resources
+
 
 CONFIG_PATH = Path(os.environ.get("DEVKIT_PROJECTS_CONFIG", Path(__file__).resolve().parent.parent / "projects.json")).expanduser()
 STATE_PATH = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "agentic-devkit/projects"
@@ -64,6 +66,14 @@ def load_config(path=CONFIG_PATH):
         raise ProjectError(f"Cannot read config {path}: {error}") from error
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("projects"), list):
         raise ProjectError("Config requires version 1 and a projects list")
+    guard = data.get("resource_guard")
+    if guard is not None:
+        if not isinstance(guard, dict) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*[.]service", str(guard.get("unit", ""))):
+            raise ProjectError("Resource guard requires a systemd service")
+        guard.setdefault("budget_mib", 10240)
+        guard.setdefault("reserve_mib", 1024)
+        if any(type(guard[k]) is not int or guard[k] <= 0 for k in ("budget_mib", "reserve_mib")):
+            raise ProjectError("Invalid resource guard budget")
     projects = data["projects"]
     projects.extend(_discover_worktrees(projects))
     ids = set()
@@ -75,6 +85,10 @@ def load_config(path=CONFIG_PATH):
         if not isinstance(identifier, str) or not IDENTIFIER.fullmatch(identifier) or identifier in ids:
             raise ProjectError(f"Invalid or repeated project ID: {identifier}")
         ids.add(identifier)
+        if "idle_minutes" in project and (type(project["idle_minutes"]) is not int or project["idle_minutes"] < 30):
+            raise ProjectError(f"Invalid idle timeout for {identifier}, minimum 30 minutes")
+        if guard:
+            project["_guard"] = guard
         root = Path(project.get("root", "")).expanduser()
         if not root.is_dir():
             raise ProjectError(f"Missing project directory for {identifier}: {root}")
@@ -89,6 +103,8 @@ def load_config(path=CONFIG_PATH):
             if not isinstance(sid, str) or not IDENTIFIER.fullmatch(sid) or sid in service_ids:
                 raise ProjectError(f"Invalid or repeated service ID in {identifier}: {sid}")
             service_ids.add(sid)
+            if guard and (type(service.get("startup_mib", 256)) is not int or service.get("startup_mib", 256) <= 0):
+                raise ProjectError(f"Invalid startup budget for {identifier}/{sid}")
             if not isinstance(service.get("argv"), list) or not service["argv"] or not all(isinstance(arg, str) for arg in service["argv"]):
                 raise ProjectError(f"Service {identifier}/{sid} needs an argv list")
             if not isinstance(service.get("cwd", "."), str):
@@ -393,6 +409,8 @@ def _detach_shared_worktree_env(project):
 
 def _prepare_worktree(project):
     settings = project["_worktree_template"]
+    if settings.get("setup") and project.get("_guard"):
+        _admit(project, project["services"])
     source_root = Path(project["_worktree_source_root"]).resolve()
     worktree_root = Path(project["root"]).resolve()
     composer_project = (source_root / "composer.json").is_file() or (worktree_root / "composer.json").is_file()
@@ -785,15 +803,164 @@ def _spawn(project, service):
     env.update(service.get("env", {}))
     with log_path.open("ab", buffering=0) as log:
         log_path.chmod(0o600)
-        process = subprocess.Popen(service["argv"], cwd=service["cwd"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        argv = resources.wrap(service["argv"]) if project.get("_guard") else service["argv"]
+        process = subprocess.Popen(argv, cwd=service["cwd"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     SPAWNED[process.pid] = process
     birth = _birth(process.pid)
     if not birth:
         raise ProjectError(f"{project['id']}/{service['id']} exited immediately; see logs")
-    _state_file(project, service).write_text(json.dumps({"pid": process.pid, "birth": birth}))
+    state = {"pid": process.pid, "birth": birth}
+    if project.get("_guard"):
+        state["startup_mib"] = service.get("startup_mib", 256)
+    _state_file(project, service).write_text(json.dumps(state))
+
+
+def _capacity(guard, replacing=()):
+    sample = resources.snapshot(guard)
+    reserved = 0
+    usage = {}
+    for path in STATE_PATH.glob("*.json"):
+        try:
+            state = json.loads(path.read_text())
+            if not isinstance(state, dict) or "startup_mib" not in state or _birth(state["pid"]) != state["birth"]:
+                continue
+            anon = resources.scope_anon(state["pid"])
+            if path in replacing:
+                sample = dict(sample, available_mib=sample["available_mib"] + anon)
+                continue
+            usage[path.stem] = anon
+            reserved += max(0, state["startup_mib"] - anon)
+        except (KeyError, ValueError, OSError):
+            continue
+    return dict(sample, reserved_mib=reserved, scope_anon_mib=usage)
+
+
+def resource_report(projects):
+    if not projects or not projects[0].get("_guard"):
+        return {"enabled": False}
+    guard = projects[0]["_guard"]
+    sample = _capacity(guard)
+    decisions = {}
+    for project in projects:
+        if project["services"]:
+            pending = [s for s in project["services"] if not _owned(project, s)]
+            decisions[project["id"]] = resources.decision(sample, guard, pending)
+    return {"enabled": True, "sample": sample, "projects": decisions}
+
+
+def _admit(project, pending, replacing=()):
+    guard = project.get("_guard")
+    if guard and pending:
+        decision = resources.decision(_capacity(guard, replacing), guard, pending)
+        if not decision["allowed"]:
+            raise ProjectError(f"{project['id']} start deferred: " + ", ".join(decision["reasons"]))
+
+
+def _idle_path(project):
+    return STATE_PATH / f".idle-{project['id']}"
+
+
+def _idle_read(project):
+    try:
+        state = json.loads(_idle_path(project).read_text())
+        return state if isinstance(state, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _idle_write(project, state):
+    path = _idle_path(project)
+    path.touch(mode=0o600, exist_ok=True)
+    _atomic_write(path, json.dumps(state).encode())
+
+
+def _idle_owners(project):
+    return [_owned(project, s) for s in project["services"]]
+
+
+def _touch_idle(project, hold=False):
+    if not project.get("idle_minutes"):
+        return
+    now = time.time()
+    owners = _idle_owners(project)
+    previous = _idle_read(project)
+    until = previous.get("until", 0) if previous.get("owners") == owners else 0
+    state = dict(owners=owners, last=now, sample=now, until=max(until, now + 8 * 3600 if hold else 0))
+    _idle_write(project, state)
+    return state["until"]
+
+
+def keep_alive(project):
+    with _locked(project):
+        if not project.get("idle_minutes") or not all(_idle_owners(project)):
+            raise ProjectError("Requires a running project with idle shutdown enabled")
+        return {"hold_until_epoch": _touch_idle(project, hold=True)}
+
+
+def _idle_activity(project, previous):
+    ports = {port for s in project["services"] for port in s.get("ports", [])}
+    if not ports:
+        return True
+    result = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, timeout=3, check=True)
+    peers = {}
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        peers[fields[2], fields[3]] = re.findall(r"pid=(\d+)", line)
+    owners = _idle_owners(project)
+    groups = {owner["pid"] for owner in owners if owner}
+    for local, remote in peers:
+        if int(local.rsplit(":", 1)[1]) in ports:
+            clients = peers.get((remote, local))
+            if not clients or any(os.getpgid(int(pid)) not in groups for pid in clients):
+                return True
+    for service, owner in zip(project["services"], owners):
+        log = STATE_PATH / f"{project['id']}-{service['id']}.log"
+        if owner and log.stat().st_mtime >= previous:
+            return True
+    return False
+
+
+def idle_sweep(projects):
+    report = {}
+    for project in projects:
+        if not project.get("idle_minutes") or not project["services"]:
+            continue
+        with _locked(project):
+            owners = _idle_owners(project)
+            if not any(owners):
+                continue
+            state = _idle_read(project)
+            now = time.time()
+            try:
+                if (state.get("owners") != owners or not 0 <= now - state["sample"] <= 180
+                        or _idle_activity(project, state["sample"])):
+                    _touch_idle(project)
+                    continue
+                state["sample"] = now
+                _idle_write(project, state)
+                due = max(state["last"] + project["idle_minutes"] * 60, state["until"])
+            except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+                _touch_idle(project)
+                report[project["id"]] = "activity unknown"
+                continue
+            if now >= due + 600 and _idle_owners(project) == owners:
+                _stop_locked(project)
+                report[project["id"]] = "stopped"
+            elif now >= due:
+                report[project["id"]] = "grace"
+    return report
+
+
+def _startup_lock(project):
+    return _locked({"id": ".startup"}) if project.get("_guard") else contextlib.nullcontext()
 
 
 def start(project, timeout=60):
+    with _startup_lock(project):
+        return _start(project, timeout)
+
+
+def _start(project, timeout, admitted=False):
     try:
         if project.get("parent_id"):
             _assign_worktree_slot(project)
@@ -805,9 +972,12 @@ def start(project, timeout=60):
                     conflicts = [port for port in service.get("ports", []) if _port_busy(port)]
                     if conflicts:
                         raise ProjectError(f"{project['id']}/{service['id']}: ports in use by another process: {conflicts}")
-            for service in project["services"]:
-                if not _owned(project, service):
-                    _spawn(project, service)
+            pending = [s for s in project["services"] if not _owned(project, s)]
+            if not admitted:
+                _admit(project, pending)
+            for service in pending:
+                _spawn(project, service)
+            _touch_idle(project)
     finally:
         if project.get("parent_id"):
             _clear_worktree_pending(project)
@@ -899,6 +1069,11 @@ def _atomic_write(path, data):
 
 
 def select_profile(project, name):
+    with _startup_lock(project):
+        return _select_profile(project, name)
+
+
+def _select_profile(project, name):
     if name not in project.get("profiles", {}):
         raise ProjectError(f"Unknown profile for {project['id']}: {name}")
     if selected_profile(project) == name:
@@ -918,6 +1093,7 @@ def select_profile(project, name):
             if any(not _owned(project, service) and any(_port_busy(port) for port in service.get("ports", [])) for service in project["services"]):
                 raise ProjectError("Cannot switch profile while an external server uses this project's ports")
             if running:
+                _admit(project, project["services"], {_state_file(project, s) for s in project["services"] if _owned(project, s)})
                 _stop_locked(project)
             path = _profile_file(project)
             original = path.read_bytes()
@@ -939,7 +1115,7 @@ def select_profile(project, name):
         if assigned_pending:
             _clear_worktree_pending(project)
     if running:
-        return start(project)
+        return _start(project, 60, admitted=True)
     return status(project)
 
 

@@ -119,6 +119,36 @@ For Cursor, merge the server into the user-level `~/.cursor/mcp.json` so it is a
 }
 ```
 
-Adjust the path to that machine's devkit clone, preserving any other entries already in `mcpServers`. Restart Cursor after editing the file, then check `cursor-agent mcp list-tools devkit-projects`. The MCP server offers `projects_status`, `project_start`, `project_stop`, `project_logs`, `worktree_flags`, `worktree_remove`, and `project_select_profile`. The project start, stop, and log tools accept discovered worktree IDs. `worktree_remove` keeps the branch and applies the same safeguards as the dashboard. The server never accepts a shell command from the model; project IDs and commands come from the local config.
+Adjust the path to that machine's devkit clone, preserving any other entries already in `mcpServers`. Restart Cursor after editing the file, then check `cursor-agent mcp list-tools devkit-projects`. The MCP server offers `project_resources`, `projects_status`, `project_start`, `project_keep_alive`, `project_stop`, `project_logs`, `worktree_flags`, `worktree_remove`, and `project_select_profile`. The project start, stop, and log tools accept discovered worktree IDs. `worktree_remove` keeps the branch and applies the same safeguards as the dashboard. The server never accepts a shell command from the model; project IDs and commands come from the local config.
 
 MCP registration makes the tools available but does not force agents to use them. Put a preference in each agent's global instructions to check `projects_status`, start a stopped configured project, and open only its returned `links` before local browser QA. Service check URLs and loopback bind addresses are internal manager details. The CLI offers the same flow when MCP is unavailable.
+
+
+### Shared Linux development hosts
+
+On a systemd host with a user bus and cgroup v2 mounted at the container root, opt in through the machine's top-level registry settings. Leave this field absent on the Mac.
+
+```json
+"resource_guard": {"unit": "devbot.service", "budget_mib": 10240, "reserve_mib": 1024}
+```
+
+Set `startup_mib` on each service to its estimated memory demand after opening a page (default 256 MiB). Keep the usual development commands. New services run in separate scopes under `devkit-serve.slice`. Existing servers keep running and enter scopes on their next managed restart.
+
+Use MCP `project_resources` before starting multiple projects. The report samples the configured unit and container memory, then estimates capacity for each project individually. The ceiling is the lowest of the configured budget and the cgroup soft and hard limits. The estimate credits 75% of clean inactive file cache. For each guarded service the manager reserves the difference between its startup estimate and current anonymous memory when positive. These estimates cannot limit later growth.
+
+Starts serialize through readiness and recheck capacity. New launches defer if the unit is inactive, its probe takes 1.5 seconds or more, memory pressure reaches 5% over ten seconds, high events increase during sampling, or estimated capacity is insufficient. Reuse and stops remain available. Retry after pressure subsides or explicitly stop an unused project through `project_stop`. The guard never evicts a project to make room for another.
+
+### Idle shutdown on Linux
+
+Add `"idle_minutes": 120` to each project that may stop automatically. Omit the key to keep a project running. The minimum is 30 minutes. The timer needs `ss` from iproute2 and the standard devkit clone path. For a persistent user systemd manager, install with
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp examples/systemd/devkit-idle.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now devkit-idle.timer
+```
+
+The timer runs `devkit-projects idle-sweep` every minute. A project gets ten extra minutes after the timeout. A managed start, an established connection from outside the project on a service port, or service log writes reset inactivity. Monitoring gaps over three minutes, changed process identities and failed activity checks restart the clock. Short requests between observations can go unseen. An open hot-reload connection can keep a project running indefinitely.
+
+For a long unattended task call MCP `project_keep_alive` with the project ID after `project_start`. This protects the current processes for eight hours. Renew before expiry if needed. The timer cannot infer that a silent agent still needs a server. Manual stops remain available. Use `journalctl --user -u devkit-idle.service` to inspect grace and stop decisions. Disable automatic stops with `systemctl --user disable --now devkit-idle.timer`.

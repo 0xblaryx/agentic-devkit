@@ -25,6 +25,7 @@ def main():
     ui_parser = commands.add_parser("ui")
     ui_parser.add_argument("--port", type=int, default=41790)
     ui_parser.add_argument("--origin", help="additional local dashboard origin, for example http://agentic-devkit.test")
+    commands.add_parser("idle-sweep")
     commands.add_parser("mcp")
     args = parser.parse_args()
     try:
@@ -37,7 +38,9 @@ def main():
             from project_manager.mcp import serve
             serve(args.config)
             return 0
-        if args.command == "status":
+        if args.command == "idle-sweep":
+            result = core.idle_sweep(projects)
+        elif args.command == "status":
             result = core.project_status(projects, args.project) if args.project else [core.status(project) for project in projects if not project.get("parent_id")]
         else:
             project = core.find_project(projects, args.project)
