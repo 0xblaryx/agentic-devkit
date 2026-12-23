@@ -57,8 +57,9 @@ even when the calculation is performed as a separate part of the request.
 ## Implementation workflow
 
 Maintain a persistent finding checklist in the existing task note or session scratchpad; record its location in the
-conversation. Before the first edit, give every selected finding a source reference, expected behavior, owning
-repository/branch/worktree, implementation state, verification evidence, and next action or concrete blocker.
+conversation. Before the first edit, give every selected finding a source reference, triage disposition (`fix`,
+`reject`, or `clarify`) with spec/risk rationale, expected behavior, owning repository/branch/worktree, implementation
+state, verification evidence, and next action or concrete blocker.
 Track deployment and tracker publication separately from implementation. Update the checklist after each finding
 and before a handoff; read it when resuming after an interruption, then continue the next actionable item.
 Treat a narrow correction as an update to the active follow-up unless the user explicitly cancels or replaces it.
@@ -66,15 +67,24 @@ For an explanatory question, answer the question first; do not infer a requested
 
 1. **Resolve each task.** Discover the available tracker MCP or CLI tools and inspect their schemas. For a human-facing
    task key, search by the exact key, select the exact matching key, then use the internal ID returned by search for every
-   read or write. Preserve its native type; never derive internal IDs from visible keys. Read the complete discussion,
-   following all pages and text chunks; if completeness cannot be verified, say so and do not assume omitted comments are absent.
+   read or write. Preserve its native type; never derive internal IDs from visible keys. Always read the task
+   description, acceptance criteria, linked specifications/attachments, and complete discussion (following all pages and
+   text chunks) so later QA triage has the authoritative baseline; if completeness cannot be verified, say so and do not
+   assume omitted comments are absent.
    Fix the tracker write scope to the tasks explicitly named by the user or unambiguously selected from the current
    task context. Reading linked tasks or finding owners during investigation does not authorize writing to those tasks.
-2. **Select the report source.** Follow the newest comments and status changes. When QA remarks exist, work on actionable
-   findings that remain open or were reopened. Treat older fixed notes as context, not new work. When the complete
-   discussion contains no QA remarks, use the task description and its acceptance criteria as the report to address;
-   apply later clarifications and scope decisions. Resolved or already answered QA remarks do not trigger this fallback.
-   Populate the finding checklist from this selected report before editing; retain unfinished items across user corrections.
+2. **Select and triage the report source.** Follow the newest comments and status changes. Treat open or reopened QA
+   remarks and QA questions (`❓`) as the active QA report; older fixed notes are context, not new work. Triage every
+   open item against the baseline (task description, specs, later decisions, codebase contracts) per
+   [QA remark triage](references/qa-triage.md): classify each as `fix` (spec violation, evidenced functional/security/
+   data failure regardless of input realism, or layout/usability breakage under realistic inputs/viewports), `reject`
+   (out-of-spec QA invention/fantasy, cosmetic-only breakage under synthetic stress input, risky unapproved heuristic,
+   or spec contradiction), or `clarify` (ambiguous polish/product call). Split mixed bullets (real defect vs unrequested
+   remedy) and triage separately. Treat dispositions as provisional until read-only codebase inspection in Step 3
+   confirms them; never implement `reject` or `clarify` items without explicit operator approval. Only when the complete
+   discussion contains no QA remarks or QA questions, use the task description and acceptance criteria as the report
+   source (resolved QA items do not trigger this fallback). Populate the checklist before editing; retain unfinished
+   items across corrections.
 3. **Find the owning checkout.** Inspect repository and worktree metadata, branches, and recent history to locate the
    implementation associated with the selected report. Corroborate the candidate with task references, affected paths, and
    commit/worktree evidence; a branch name or date alone is not proof. Read that checkout's `AGENTS.md`, project guidance,
@@ -92,9 +102,10 @@ For an explanatory question, answer the question first; do not infer a requested
    reconcile all commits on that branch with `origin/<branch>` rather than cherry-picking onto `origin/<branch>`; retain
    any separate designer PR requirements.
    If ownership remains ambiguous, continue independent findings and ask about only the blocked one.
-4. **Reconcile existing fixes, then close gaps.** Compare the full text of each selected QA remark, anchored comment,
-   or description requirement with the associated implementation, relevant development-session evidence, and resulting
-   behavior. When a selected remark or requirement has no existing implementation yet (no commit, branch, or local fix),
+4. **Reconcile existing fixes, then close gaps.** Process every `fix` item (plus any operator-approved item); never
+   implement `reject` or `clarify` items without explicit approval. Compare the full text of each selected QA remark,
+   anchored comment, or description requirement with the associated implementation, relevant development-session evidence,
+   and resulting behavior. When a selected remark or requirement has no existing implementation yet (no commit, branch, or local fix),
    implement it in this step with `devkit-coder` and complete step 5 local checks before entering step 6 — missing
    implementation is unfinished work, never a blocker to stop on or report back, even when the prompt also says
    "deploy to production" or "deploy and followup". Never deploy an unrelated commit that lacks the task's fix, and
@@ -120,7 +131,12 @@ For an explanatory question, answer the question first; do not infer a requested
    requests it or project policy or risk requires it. An explicit request for the suite in the current turn is the
    required confirmation for that run. A focused check may establish a narrow fix, but must not be presented as full
    task acceptance.
-6. **Deploy if needed, confirm deployment, and fast-test the target.** Apply `plugins/core/conduct/git-commit-workflow.md` §6
+6. **Deploy if needed, confirm deployment, and fast-test the target.** Before deploying an affected rollout or posting,
+   if unconfirmed `reject` or `clarify` items could change that rollout's contents or reply, finish Steps 4–5 for all
+   `fix` items first, then present the triage table with spec/risk evidence to the operator per
+   [QA remark triage](references/qa-triage.md) (do not block unrelated targets; route any newly approved additions back
+   through Steps 4–5 and recheck/reuse matching deployments). Skip deployment only for all-declined tasks with zero fixes.
+   Apply `plugins/core/conduct/git-commit-workflow.md` §6
    and §4 before every push or deployment action. Use `plugins/core/skills/git/references/coordination.md`
    to discover and contact eligible owners across sessions, including other source refs and already active deliveries.
    That bounded contact belongs to the authorized deployment stage; do not invoke manual pairing or impersonate a supervisor.
@@ -210,24 +226,25 @@ For an explanatory question, answer the question first; do not infer a requested
    for every claimed deployed revision, target environment, reported tenant/variant, role, and passing remote scenario
    result that actually rendered and exercised each claimed fix (unless an explicit waiver applies, in which case omit
    all deployment and remote-check claims). If any claimed fix was observed only against an empty state, a substituted
-   default tenant, a page shell, or an unexercised path without an explicit user waiver, stop here and do not post. After the deployment and remote-check gate or
-   its explicit exception, use `devkit-comment`
-   to post one concise continuation per requested task, describing only verified, unreported fixes or completed requirements
-   that directly address that task's selected report. A request to run this workflow authorizes those comments only;
-   honor an explicit draft-only request instead.
+   default tenant, a page shell, or an unexercised path without an explicit user waiver, stop here and do not post.
+   After the deployment and remote-check gate or its explicit exception, use `devkit-comment` to post one concise
+   continuation per requested task, describing verified, unreported fixes or completed requirements for that task's
+   report, plus — for confirmed `reject` QA remarks unless the operator opted out — a concise neutral
+   explanation that the requirement was not specified and is not considered a bug, with the concrete reason (never
+   report declined items as fixes or post unconfirmed pushback; pass explicit publication approval to `devkit-comment`). A request to run this
+   workflow authorizes those comments only; honor an explicit draft-only request instead.
    Use the same comment format for QA replies and description-based reports. Mention the reporters it addresses
    using supported native mention identities; when the source is the description, resolve recipients under `devkit-comment`
    without inventing a QA reporter. Pass the project's task-comment policy, verified deployment/runtime
    identifiers and rollout times, and remote-check scenarios/results/roles to `devkit-comment` for any required details.
    When the claimed fixes are confirmed deployed to production, require the draft or posted comment to say so explicitly.
    Identify the production environment by its established name or URL when useful; staging evidence alone does not qualify.
-   Describe corrected behavior in
-   language the reporters understand; keep tool names, test frameworks, CI job details, and routine verification
-   results in the user conversation, not the
-   tracker comment. Then read the comment back and verify its content and mentions. Never infer
-   deployment from a branch or local check. Change a task to a discovered “Testing” status only when the user explicitly
+   Describe corrected behavior in language the reporters understand; keep tool names, test frameworks, CI job details,
+   and routine verification results in the user conversation, not the tracker comment. Then read the comment back and
+   verify its content and mentions. Never infer deployment from a branch or local check. Change a task to a discovered “Testing” status only when the user explicitly
    authorized that status change; resolve the exact status through tracker metadata and read back the saved status. Do not
-   change assignees or other fields. If no unreported completed work can be verified, do not post a generic update.
+   change assignees or other fields. If neither unreported verified work nor operator-approved declined-remark
+   explanations exist, do not post a generic update.
 8. **Close out.** Check the entire finding checklist before ending the turn: finish every actionable implementation
    and local-verification item, including those outside the latest correction. "Not implemented yet" is unfinished
    work, not a blocker. Pause unfinished work only for explicit user direction or a concrete missing input,
@@ -235,12 +252,13 @@ For an explanatory question, answer the question first; do not infer a requested
    Continue independent items when one is blocked. A deployment or publication gate blocks that stage, not
    independent implementation or local checks. Report a blocked follow-up as pending, not complete.
    Summarize each finding as deployed and remotely verified, fixed and locally verified only, fixed with
-   a verification gap, still blocked, or not addressed, with concise evidence and relevant file references.
+   a verification gap, rejected (out-of-spec / synthetic / risky), awaiting product decision, still blocked, or not
+   addressed, with concise evidence and relevant file references.
    Separate implementation, QA, task comment/status, and deployment evidence. Do not mutate production data or perform
    unauthorized actions outside the resolved follow-up destination. Report each task's publication outcome: posted and
    read back, equivalent update
-   already saved and verified, draft-only, or the explicit deployment/check/write/read-back blocker. A blocked or
-   unverified publication is not a completed follow-up.
+   already saved and verified, draft-only, triage complete with no tracker update, or the explicit
+   deployment/check/write/read-back blocker. A blocked or unverified publication is not a completed follow-up.
 
 ## Boundaries
 
@@ -251,11 +269,15 @@ For an explanatory question, answer the question first; do not infer a requested
 - Route estimate and re-estimate follow-ups through **Estimation follow-up**. Preparing an estimate does not complete
   the requested tracker interactions.
 - Follow the current task discussion over stale task descriptions and earlier QA remarks.
+- Distinguish spec requirements and real defects from out-of-spec QA inventions, risky unapproved heuristics, and
+  cosmetic-only breakage under synthetic stress inputs per [QA remark triage](references/qa-triage.md); never silently
+  implement `reject` or `clarify` items or post unapproved pushback in the tracker.
 - Keep unrelated CI failures, baseline test failures, deployment diagnostics and investigation notes in the user
   conversation. Do not post them to the requested task or to other feature tasks, create tickets for them, or tag owners
   as an ancillary action of this workflow. A generic request to "hand off blockers" is not authorization for tracker
   writes or mentions; a separate tracker request must identify its destination and intended content.
-- Use the task description as the report source only after confirming that the complete discussion contains no QA remarks.
+- Use the task description as the report source only after confirming that the complete discussion contains no QA
+  remarks or QA questions.
 - Draft or post implementation and bugfix reports only after deployment is green and focused checks of the claimed fixes
   pass on the deployed remote target, unless the user explicitly waives the missing gate. Local checks alone are insufficient.
   Deploy (when fixes are uncommitted or undeployed) and verify automatically when the destination (`production`,
@@ -269,7 +291,7 @@ For an explanatory question, answer the question first; do not infer a requested
   Keep deployment blockers and pending-deployment wording out of tracker comments. When this gate blocks a comment,
   report in chat and withhold the tracker write; do not redirect it to another task or reclassify it as a diagnostic handoff.
 - Do not post a comment when the user asked only for a draft. For implementation reports, require unreported verified
-  completed work.
+  completed work unless posting an operator-approved declined-only QA reply with no fix or deployment claims.
 - Do not move tasks to “Testing” merely because code or tests are complete; require explicit user authorization.
 - Do not deploy to an unconfirmed destination when `staging` vs `production` is unclear, and never change production
   data as part of this workflow. Establish server availability through deployment and environment evidence before

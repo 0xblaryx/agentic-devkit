@@ -37,8 +37,9 @@ new tickets or mentions; require a separate tracker request naming the destinati
    a progress update; keep draft output limited to the comment itself.
    Keep only work tied to this task and session. Ask for the session when the match is ambiguous; never replace a
    missing session with an arbitrary git date range or all historical work.
-4. **Match completed work to its source.** Use existing QA remarks when present. If the complete discussion contains no
-   QA remarks, treat the task description and acceptance criteria as the report to address, applying later scope decisions.
+4. **Match completed work to its source.** Use existing QA remarks and QA questions (`❓`) when present. If the
+   complete discussion contains neither QA remarks nor QA questions, treat the task description and acceptance criteria
+   as the report to address, applying later scope decisions.
    Resolved or already answered QA remarks do not trigger this fallback. Privately match each completed session fix or
    requirement to its source, the expected behavior, and evidence of the resulting behavior. Use session results and focused
    diffs or checks when needed. Include a fix to an old QA report if the fix happened this session. Exclude plans,
@@ -60,13 +61,17 @@ new tickets or mentions; require a separate tracker request naming the destinati
    the concrete completed behavior for each item. Describe the concrete fixes or other completed task work from this session.
    Keep a product-scope limitation only when needed to describe the completed behavior accurately; never post a
    verification-gap disclaimer ("list was empty / check not performed") in place of missing live verification.
+   When explicitly authorized by the user or `devkit-followup`, include a concise neutral explanation for each approved
+   declined QA remark stating that the requirement was not specified and is not considered a bug, with the concrete
+   reason (never arguing or implying it was fixed).
    Omit task-wide status reports, outstanding QA acknowledgments, open-issue lists, recommendations,
    and instructions about testing, releasing, or closing the task. Include a question only when the user explicitly
-   asks for one. If no concrete new work can be established, explain the evidence gap to the user and do not post a
-   generic status update or invent completed work.
+   asks for one. If neither concrete new work nor explicitly authorized declined-remark explanations exist, explain the
+   evidence gap to the user and do not post a generic status update or invent completed work.
 7. **Check and deliver.** Confirm every claim is supported, every issue name is understandable without hidden IDs,
-   mentions resolve to the intended people, and each item describes completed work rather than a task status or
-   instruction to the team. Verify that the destination is in the authorized task set and every paragraph addresses
+   mentions resolve to the intended people, and each item describes completed work (or an explicitly authorized
+   declined-remark explanation) rather than a task status or instruction to the team. Verify that the destination is in
+   the authorized task set and every paragraph addresses
    that task's selected report or its required deployment evidence. Verify that branch names and inferred server
    availability are absent; preserve exact artifact/version identifiers required by the project even when they contain
    a branch-like prefix. Refresh the latest
