@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/Blaryxoff/agentic-devkit/schemas/plugin.schema.json",
+  "$id": "https://github.com/0xblaryx/agentic-devkit/schemas/plugin.schema.json",
   "title": "devkit plugin manifest",
   "description": "Plugin manifest placed at plugins/<name>/plugin.json inside the toolkit.",
   "type": "object",

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/Blaryxoff/agentic-devkit/schemas/toolkit.schema.json",
+  "$id": "https://github.com/0xblaryx/agentic-devkit/schemas/toolkit.schema.json",
   "title": "devkit-toolkit project configuration",
   "description": "Declares which devkit plugins are enabled for a project. Place at .devkit/toolkit.json in the project root.",
   "type": "object",

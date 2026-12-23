@@ -10,7 +10,7 @@ submodule and bumping the pinned SHA on every branch of every project. Now the t
 ### One-time machine setup
 
 ```bash
-git clone https://github.com/Blaryxoff/agentic-devkit.git ~/.claude/agentic-devkit
+git clone https://github.com/0xblaryx/agentic-devkit.git ~/.claude/agentic-devkit
 ~/.claude/agentic-devkit/bin/devkit-install
 ```
 

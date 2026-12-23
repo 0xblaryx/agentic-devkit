@@ -14,7 +14,7 @@ skill by its frontmatter name (for example, `/devkit-coder`). Claude keeps its s
 output style; Codex invokes skills by frontmatter name (for example, `$devkit-coder`).
 
 ```bash
-git clone https://github.com/Blaryxoff/agentic-devkit.git ~/.claude/agentic-devkit
+git clone https://github.com/0xblaryx/agentic-devkit.git ~/.claude/agentic-devkit
 ~/.claude/agentic-devkit/bin/devkit-install
 ```
 
