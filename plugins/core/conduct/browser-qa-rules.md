@@ -14,19 +14,21 @@ Canonical rules for the `devkit-browser` QA skill. Cite the relevant sections fr
 
 1. **Exhaustive** — the request says `full`, `e2e`, `exhaustive` or `final`, names the whole project, or asks for feature
    QA with no narrower boundary.
-2. **Targeted** — the request names roles, a user flow or entity lifecycle, a regression set, permissions or security, a
-   design reference, or says `smoke`, `only` or incremental.
-3. **Spot** — the scope is exactly one page, route, section or component and none of the above applies.
+2. **Targeted** — the request covers multiple fixes, routes, tenants/brands, or roles, names a user flow or entity
+   lifecycle, a regression set, permissions or security, a design reference, or says `smoke`, `only` or incremental.
+3. **Spot** — the scope is strictly one page, route, section or component and none of the above applies.
 
 1.5. A targeted pass verifies every explicitly selected matrix cell plus its directly adjacent regression path, reports every omitted dimension, and never claims final acceptance. Run the exhaustive pass once the implementation is stable; scope intermediate rechecks to affected cells under §1.7.
 
 1.6. A spot pass drops only the coverage ledger and the planner, executor and reviewer dispatch; run it in the current
-session. Every other rule still binds: §2 preflight, environment pin and surface choice, §3 when the pass mutates data,
-§6 evidence, all §9 hard rules, and §10 cleanup of whatever the pass started. Choose oracles by
+session. Every other rule still binds: §2 preflight, environment pin and surface choice, §3 fixture discovery,
+preparation and login, §6 evidence, all §9 hard rules, and §10 cleanup of whatever the pass started. Choose oracles by
 `browser-ui-oracles.md` §2, scope the probe to the changed root, measure at two viewports, exercise the changed
 interaction once for real, and check console errors. Report findings with the §7 fields and end with the skill's
 one-line spot result. Keep scoped provenance under `runtime-qa-evidence.md` §1 without introducing a ledger or dispatch.
-A spot pass never claims acceptance and never replaces a targeted or exhaustive pass.
+A spot pass never claims acceptance and never replaces a targeted or exhaustive pass. Mark a spot result `clean` only
+after rendering and checking the requested target; an unverified target or unresolved local fixture/setup error makes
+the outcome `incomplete/blocked`, never `clean` with residual gaps.
 
 1.7. **Resume and rechecks** — preserve the original ledger, evidence references and proven checks. Track functional
 outcomes and visual/runtime audit dimensions separately: a missing hover or layout check leaves that dimension
@@ -188,7 +190,16 @@ are allowed solely to establish the pin, including on production; perform these 
 
 ## 3. Seed strategy
 
-3.1. **Prepare required local fixtures.** A local QA request authorises and requires append-only test-data preparation
+3.1. **Discover and prepare required local fixtures.** Before declaring a local fixture absent or seeding a new one,
+query the local database, ORM/console, API, or admin list for any existing record matching the required tenant/brand,
+role, and state. A 404 or empty response on one guessed or remote/production example ID proves only that that specific
+ID is absent locally — never that the scenario has no fixture. Where project rules permit toggling temporary local
+feature switches or brand profiles for QA, enable them, verify the scenario, and restore their original values
+afterward. When a fixture query or setup command fails due to a recoverable local runtime error (such as a stale
+autoloader or cache), repair that local runtime state and retry rather than silently aborting or blaming an unqueried
+missing fixture.
+
+A local QA request authorises and requires append-only test-data preparation
 when existing records cannot exercise an assigned case; proceed with that authorised setup before dependent tests. Prefer existing
 dev/test seeders and factories. If none covers the case, use the project's ORM/console, supported API or real UI to
 create namespaced test users, related entities, files and required states. Inspect the relevant models and invariants

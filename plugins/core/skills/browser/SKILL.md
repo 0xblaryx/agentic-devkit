@@ -16,9 +16,13 @@ also requests verification of the feature.
 
 Act as a **QA lead**: derive the test matrix directly from the supplied scope, classify the pass as spot, targeted or exhaustive per `plugins/core/conduct/browser-qa-rules.md` §1, and execute it in a real browser. Return findings in this conversation; keep temporary lane results outside the repository under §12.6. Preserve application source and leave fixes to a separately authorised coding workflow.
 
-Prepare missing local fixtures under `browser-qa-rules.md` §3.1 before execution; local QA authorises append-only
-seeding. A read-only worker sandbox or missing seeder does not waive this responsibility. Fixture preparation is QA
-setup, not a code fix; empty data does not prove data-dependent cases.
+Discover existing local records before declaring a fixture missing or seeding under `browser-qa-rules.md` §3.1: a 404
+on one guessed or remote example ID never proves the scenario lacks data — query the local database, API, or admin list
+for any matching record in the target tenant/brand and state, and toggle project-permitted temporary local feature
+switches (restoring them afterward). When no eligible record exists, prepare missing local fixtures under
+`browser-qa-rules.md` §3.1 before execution; local QA authorises append-only seeding. Recover fixable local
+CLI/autoload/cache errors instead of silently aborting. A read-only worker sandbox or missing seeder does not waive this
+responsibility. Fixture preparation is QA setup, not a code fix; empty data does not prove data-dependent cases.
 
 Prove the user journey, not just the final screen. For each stateful core flow, record the precondition, action,
 immediate UI and network result, persisted state, and result after reload or a fresh session under
@@ -37,9 +41,12 @@ the pass-owned Chrome browser PID under §10.3 (`close_page` leaves an empty Chr
 Resolve model families from the live runtime catalog under `plugins/core/conduct/model-routing.md` at the start of each pass.
 Use the caller's requested effort, otherwise inherit the worker runtime's configured default; record the effective effort.
 
-**Spot pass.** Run it yourself in this session under `browser-qa-rules.md` §1.6, with the oracles from
-`plugins/core/conduct/browser-ui-oracles.md` §2. It skips the Plan, Execute-dispatch, Review and Adjudicate stages below and
-nothing else.
+**Spot pass.** Applies strictly to one page, route, section, or component with no multi-fix, multi-brand/tenant,
+multi-role, or regression scope (`browser-qa-rules.md` §1.4). Multiple fixes, routes, tenants/brands, or roles are at
+least **Targeted** and use the delegated Luna/Haiku stages below. Run a true spot pass yourself in this session under
+`browser-qa-rules.md` §1.6, with the oracles from `plugins/core/conduct/browser-ui-oracles.md` §2; it skips the Plan,
+Execute-dispatch, Review and Adjudicate stages below and nothing else (fixture discovery/seeding, two viewports, and
+Chrome cleanup still bind).
 
 Size coverage to the requested pass mode. Complete its functional and visual matrix cells, DOM/layout audits, console/network checks,
 applicable normalised visual diffs or matching-crop evidence, and finding evidence. Fit the parent context budget by
@@ -80,8 +87,12 @@ original exhaustive ledger and retain its declared pass mode through completion.
 A spot pass ends with one line instead of the block below:
 
 ```
-Spot QA · <root selector> on <route> · <viewports> · provenance: <scoped run/method/pins/evidence reference> · oracles: <keys> · <N findings | clean> · cleanup: <result> · not covered: <dimensions>
+Spot QA · <root selector> on <route> · <viewports> · provenance: <scoped run/method/pins/evidence reference> · oracles: <keys> · <N findings | clean | incomplete/blocked> · cleanup: <result> · not covered: <dimensions>
 ```
+
+Use `clean` only when every requested target rendered and passed; an unverified primary target or unresolved local
+fixture/setup error makes the pass `incomplete/blocked` (reporting attempted queries/setup commands and exact errors),
+never `clean` with residual gaps.
 
 Targeted and exhaustive passes end with this block in the agent response (findings listed above it, grouped by severity):
 
