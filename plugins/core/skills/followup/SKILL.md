@@ -234,7 +234,8 @@ For an explanatory question, answer the question first; do not infer a requested
    result that actually rendered and exercised each claimed fix (unless an explicit waiver applies, in which case omit
    all deployment and remote-check claims). If any claimed fix was observed only against an empty state, a substituted
    default tenant, a page shell, or an unexercised path without an explicit user waiver, stop here and do not post.
-   After the deployment and remote-check gate or its explicit exception, use `devkit-comment` to post one concise
+   After the deployment and remote-check gate or its explicit exception, read `plugins/core/skills/comment/SKILL.md`
+   and use `devkit-comment` to post one concise
    continuation per requested task, describing verified, unreported fixes or completed requirements for that task's
    report, plus — for confirmed `reject` QA remarks unless the operator opted out — a concise neutral
    explanation that the requirement was not specified and is not considered a bug, with the concrete reason (never
@@ -246,8 +247,11 @@ For an explanatory question, answer the question first; do not infer a requested
    identifiers and rollout times, and remote-check scenarios/results/roles to `devkit-comment` for any required details.
    When the claimed fixes are confirmed deployed to production, require the draft or posted comment to say so explicitly.
    Identify the production environment by its established name or URL when useful; staging evidence alone does not qualify.
-   Describe corrected behavior in language the reporters understand; keep tool names, test frameworks, CI job details,
-   and routine verification results in the user conversation, not the tracker comment. Then read the comment back and
+   Write the tracker comment for the product team and task stakeholders following `plugins/core/skills/comment/SKILL.md`
+   (## Comment style): provide only task-relevant, product-specific outcomes — never expose a step-by-step worklog of
+   your actions, investigation chronology, intermediate rollouts/retries, or internal engineering/ops diagnostics.
+   Confine QA screenshots/images and any project-required deployment/stand-check fields strictly to the separate
+   trailing QA block defined in `devkit-comment`. Then read the comment back and
    verify its content and mentions. Never infer deployment from a branch or local check. Change a task to a discovered “Testing” status only when the user explicitly
    authorized that status change; resolve the exact status through tracker metadata and read back the saved status. Do not
    change assignees or other fields. If neither unreported verified work nor operator-approved declined-remark

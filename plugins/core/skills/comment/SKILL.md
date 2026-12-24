@@ -72,9 +72,10 @@ new tickets or mentions; require a separate tracker request naming the destinati
    mentions resolve to the intended people, and each item describes completed work (or an explicitly authorized
    declined-remark explanation) rather than a task status or instruction to the team. Verify that the destination is in
    the authorized task set and every paragraph addresses
-   that task's selected report or its required deployment evidence. Verify that branch names and inferred server
-   availability are absent; preserve exact artifact/version identifiers required by the project even when they contain
-   a branch-like prefix. Refresh the latest
+   that task's selected report or its required deployment evidence. Verify that branch names, inferred server
+   availability, code identifiers, raw API/infrastructure diagnostics, out-of-scope unchanged side-checks, and
+   defensive ops disclaimers are absent; preserve exact artifact/version identifiers required by the project even when
+   they contain a branch-like prefix. Refresh the latest
    discussion before posting to catch intervening replies or duplicate updates. Reconcile any relevant changes before
    sending. Submit one comment with the tracker's native formatting and mention support. Use an idempotency/request key
    when supported; after a timeout or uncertain result, read the discussion to establish whether it posted before
@@ -86,10 +87,13 @@ new tickets or mentions; require a separate tracker request naming the destinati
 
 ## Comment style
 
-- Write concise Russian prose that follows the conversation. Start with relevant native mentions on a separate line.
+- Write concise Russian prose for the product team and task stakeholders, following the conversation. Start with
+  relevant native mentions on a separate line.
+- Report only task-relevant, product-facing outcomes — never a step-by-step worklog of your investigation, debugging
+  chronology, intermediate retries/rollouts, or every check performed along the way.
 - Lead each fix with a **short descriptive name**, then one or two sentences explaining the corrected behavior and
   the conditions under which it applies. Combine related fixes when they share a scenario; keep materially different outcomes
-  separate. Prefer user-visible outcomes and exact UI labels over code internals.
+  separate. State user-visible outcomes and exact UI labels — never internal code symbols (`class, action, service, method, column, or config/env-var names`) or raw internal UUIDs.
 - Use descriptive names such as **Вход гостя во внешнюю встречу**, rather than bug abbreviations or comment numbers.
   Omit internal comment IDs and shorthand bug codes from the posted text. Keep a visible task link only when it helps
   the reader find an actual dependency or follow-up.
@@ -104,12 +108,24 @@ new tickets or mentions; require a separate tracker request naming the destinati
   and generic uncertainty paragraphs; report the completed fix without implying it is already on a server.
   For updates from `devkit-followup`, explicitly state that the reported fixes were deployed to production when the supplied
   evidence confirms production deployment; staging deployment alone does not support that statement.
-- Describe corrected behavior in language the task's readers understand. Keep internal verification tools and process
-  out of the comment: omit LunaQA, PHPUnit, Vitest, CI jobs, routine test results/counts, commit hashes, and logs.
-  When project instructions require deployment or verification details, include the required fields in their requested
-  format using existing deployment/runtime evidence, including checked scenarios, observed results and actual roles
-  when requested. Distinguish source fixes from deployed artifacts; report missing evidence to the user without
-  inventing identifiers, deployment times or checks. If required live verification of a fix was not actually executed
+- Describe corrected behavior in language the product team and task readers understand. Keep engineering, ops, and
+  investigation details in the operator conversation — never in the tracker comment: omit internal verification tools
+  (LunaQA, PHPUnit, Vitest), CI jobs and run IDs, internal infrastructure details (container/node/host names,
+  env overrides, cluster topology), routine test results/counts, logs, raw HTTP endpoints or status codes (e.g.
+  `PATCH /v1/... -> 405`), side-checks on unchanged out-of-scope entities or brands ("X was checked separately and left
+  untouched"), and defensive ops disclaimers ("production data was not cleared", "old records were not deleted").
+  Preserving product-facing staging/production environment names and URLs remains allowed. If a remaining constraint
+  affects what users see or requires manual action, state only that user-facing fact in one plain sentence without API
+  paths, HTTP codes, or ops caveats.
+- **QA details block (only when required):** omit commit hashes, image/package tags, and deployment metadata from the
+  product summary. Only when QA visual artifacts (QA screenshots/images) are requested or the project's task-comment
+  policy explicitly requires QA deployment/stand-check details, append a separate trailing block (separated by a blank
+  line under the project's required template or a short **Для QA** heading) containing **only** the requested fields:
+  QA screenshots/images, stand/environment URL, running core/theme version and fix commit SHAs, deployment time with
+  time zone, and checked scenarios, observed results, and actual roles. Keep raw internal UUIDs, HTTP endpoints/status
+  codes, code symbols, CI run IDs, internal node/env-override details, unchanged out-of-scope side-checks, and
+  defensive ops disclaimers forbidden everywhere, including inside the QA block. Distinguish source fixes from deployed
+  artifacts; report missing evidence to the user without inventing identifiers, deployment times or checks. If required live verification of a fix was not actually executed
   (for example, an empty page or list prevented rendering the changed UI), report the gap to the user and withhold
   posting rather than writing a "not checked" disclaimer into the comment, unless the user explicitly approved posting
   without that check.
