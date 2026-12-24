@@ -200,26 +200,52 @@ assert agy.pane == "right" and agy.command == "agy"
 assert agy.empty_cursor_column == 2 and agy.submit == "\r"
 assert chat.parse_args(["--to", "agy", "--stdin"]).to == "agy"
 
-def agy_screen(draft="", footer="agentic-devkit (main) │ Gemini Neon (High) │ ctx 25% │ 5h: 97% (3h38m)"):
+def agy_screen(
+    draft="",
+    footer="agentic-devkit (main) │ Gemini Neon (High) │ ctx 25% │ 5h: 97% (3h38m)",
+    bg_tasks=(),
+):
     rule = "─" * 78
     rows = draft.splitlines() or [""]
     body = ["> " + rows[0] if rows[0] else ">"] + ["  " + row for row in rows[1:]]
     lines = [rule, *body, rule]
+    if bg_tasks:
+        lines.extend(bg_tasks)
+        lines.append(rule)
     if footer:
         lines.append(footer)
     return "\n".join(lines)
 
+agy_bg_single = ("  ● [23:24:13] 10m timer running",)
+agy_bg_multi = (
+    "  ● [23:25:01] 6m timer running",
+    "  ● [23:10:15] cd /private/tmp/gf6590-followup && gh run watch 51658819021 --interval 30 --exit-status",
+)
+agy_bg_more = (*agy_bg_multi, "  … +2 more")
+
 for draft in ("", "a draft", "wrapped first\nwrapped second"):
     assert chat.live_prompt_text(agy, agy_screen(draft)) == draft
+    for bg in (agy_bg_single, agy_bg_multi, agy_bg_more):
+        assert chat.live_prompt_text(agy, agy_screen(draft, bg_tasks=bg)) == draft
 assert chat.live_prompt_text(agy, agy_screen("", footer="")) == ""
+assert chat.live_prompt_text(agy, agy_screen("", footer="", bg_tasks=agy_bg_single)) == ""
 assert chat.composer_is_empty(agy, "")
 assert chat.composer_is_empty(agy, "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)")
 assert chat.composer_is_empty(agy, "Accept-edits mode: file edits auto-approved (shift+tab to cycle)")
 assert not chat.composer_is_empty(agy, "user draft")
 for screen in (
     agy_screen() + "\n  1. Allow\n  2. Deny",
+    agy_screen(bg_tasks=agy_bg_single) + "\n  1. Allow\n  2. Deny",
     agy_screen() + "\nError: unavailable",
     agy_screen(footer="1. Yes, allow\n2. No"),
+    agy_screen(bg_tasks=("  1. Yes, allow", "  2. No")),
+    agy_screen(bg_tasks=("  Unrecognised status row",)),
+    agy_screen(bg_tasks=("  … +2 more",)),
+    agy_screen(bg_tasks=("  … +2 more — Press enter to confirm",)),
+    agy_screen(bg_tasks=(*agy_bg_single, "  … +2 more — Press enter to confirm")),
+    agy_screen(bg_tasks=("  ✗ [12:34:56] Error: unavailable",)),
+    agy_screen(bg_tasks=("  ● [12:34:56] Error: unavailable",)),
+    agy_screen(bg_tasks=("  ● [12:34:56] Press enter to confirm",)),
     agy_screen().replace(">", "!", 1),
     "no rules at all\n> draft",
     agy_screen() + "\nline2\nline3",
@@ -520,15 +546,16 @@ class GrokAgterm(FakeAgterm):
         return super().ctl(*args, input_text=input_text)
 
 class AgyAgterm(FakeAgterm):
-    def __init__(self, draft="", truncate=False):
+    def __init__(self, draft="", truncate=False, bg_tasks=()):
         super().__init__(draft=draft, truncate=truncate)
         self.node.update(foreground=["codex"], splitForeground=["agy"])
         self.trailing = ""
+        self.bg_tasks = bg_tasks
         self.ignore_submit = False
 
     def ctl(self, *args, input_text=None):
         if args[:2] == ("session", "text"):
-            return agy_screen(self.draft) + self.trailing
+            return agy_screen(self.draft, bg_tasks=self.bg_tasks) + self.trailing
         if args[:2] == ("surface", "cursor"):
             return str(2 + len(self.draft.rsplit("\n", 1)[-1]))
         if args[:2] == ("session", "type"):
@@ -607,24 +634,35 @@ try:
     chat.ctl = fake.ctl
     assert chat.with_sender_label(fake.sid, agy, fake.window).label == "Chat from Codex: "
     assert chat.observed_harness(["/Users/me/.local/bin/agy"]) == "Agy"
-    for message in ("hello", "first line\nsecond line", "review /tmp/notes.md @peer 😊"):
-        fake = AgyAgterm()
-        chat.ctl = fake.ctl
-        assert chat.send(fake.sid, agy, message, fake.window)
-        assert fake.accepted == [chat.normalize(agy, message)]
-        assert fake.events.count("\r") == 1
-        assert not fake.draft
-    for draft, trailing in (("user draft", ""), ("", "\n  1. Allow")):
-        fake = AgyAgterm(draft=draft)
-        fake.trailing = trailing
-        chat.ctl = fake.ctl
-        try:
-            chat.send(fake.sid, agy, "must not type", fake.window)
-        except chat.PromptBlocked:
-            pass
-        else:
-            raise AssertionError("unsafe Agy composer accepted")
-        assert not fake.events and not fake.accepted and fake.draft == draft
+    for bg in ((), agy_bg_multi):
+        for message in ("hello", "first line\nsecond line", "review /tmp/notes.md @peer 😊"):
+            fake = AgyAgterm(bg_tasks=bg)
+            chat.ctl = fake.ctl
+            assert chat.send(fake.sid, agy, message, fake.window)
+            assert fake.accepted == [chat.normalize(agy, message)]
+            assert fake.events.count("\r") == 1
+            assert not fake.draft
+    for bg in ((), agy_bg_multi):
+        for draft, trailing in (("user draft", ""), ("", "\n  1. Allow")):
+            fake = AgyAgterm(draft=draft, bg_tasks=bg)
+            fake.trailing = trailing
+            chat.ctl = fake.ctl
+            try:
+                chat.send(fake.sid, agy, "must not type", fake.window)
+            except chat.PromptBlocked:
+                pass
+            else:
+                raise AssertionError("unsafe Agy composer accepted")
+            assert not fake.events and not fake.accepted and fake.draft == draft
+    fake = AgyAgterm(truncate=True, bg_tasks=agy_bg_multi)
+    chat.ctl = fake.ctl
+    try:
+        chat.send(fake.sid, agy, "a truncated Agy transport message must never submit", fake.window)
+    except chat.ComposerDirty as err:
+        assert "composer cleared" in str(err), err
+    else:
+        raise AssertionError("truncated Agy message submitted")
+    assert not fake.accepted and not fake.draft and "\r" not in fake.events
     for target in ("cursor", "codex", "claude"):
         fake = CoordinationAgterm()
         chat.ctl = fake.ctl

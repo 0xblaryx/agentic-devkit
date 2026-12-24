@@ -116,6 +116,8 @@ GROK_HINTS_RE = re.compile(
     r"(?:\s+│\s+Ctrl\+x:shortcuts)?)\s*$"
 )
 AGY_PROMPT_RE = re.compile(r"^>[ \u00a0]?(.*?)\s*$")
+AGY_BG_TASK_RE = re.compile(r"^\s+●\s+\[\d{2}:\d{2}:\d{2}\]\s+(.*)$")
+AGY_BG_OVERFLOW_RE = re.compile(r"^\s+(?:…|\.\.\.)?\s*\+\d+\s+more\s*$")
 AGY_TRAILING_BLOCK_RE = re.compile(
     r"^(?:\d+\.\s|Error:|Press enter to confirm|Do you trust|[$%#]\s|.*\S\s+[%$#]\s*$)"
 )
@@ -931,6 +933,23 @@ def grok_live_prompt_text(text: str) -> str | None:
     return "\n".join([first.group(1).rstrip(), *(row.group(1).rstrip() for row in rest)])
 
 
+def agy_is_bg_task_strip(rows: list[str]) -> bool:
+    nonempty = [row for row in rows if row.strip()]
+    if not nonempty:
+        return False
+    task_rows = nonempty[:-1] if len(nonempty) > 1 and AGY_BG_OVERFLOW_RE.fullmatch(nonempty[-1]) else nonempty
+    if not task_rows:
+        return False
+    for row in task_rows:
+        match = AGY_BG_TASK_RE.fullmatch(row)
+        if match is None:
+            return False
+        payload = match.group(1).strip()
+        if not payload or AGY_TRAILING_BLOCK_RE.match(payload):
+            return False
+    return True
+
+
 def agy_live_prompt_text(text: str) -> str | None:
     lines = text.splitlines()[-BOX_LINES:]
     while lines and not lines[-1].strip():
@@ -957,6 +976,18 @@ def agy_live_prompt_text(text: str) -> str | None:
     body = lines[top + 1 : bottom]
     if not body:
         return None
+    if agy_is_bg_task_strip(body):
+        bottom = top
+        top = None
+        for index in range(bottom - 1, -1, -1):
+            if RULE_RE.match(lines[index]):
+                top = index
+                break
+        if top is None:
+            return None
+        body = lines[top + 1 : bottom]
+        if not body:
+            return None
     first = AGY_PROMPT_RE.fullmatch(body[0])
     if first is None:
         return None

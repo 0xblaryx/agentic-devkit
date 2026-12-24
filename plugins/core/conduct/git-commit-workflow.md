@@ -63,10 +63,11 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
   A source branch based on the release branch can preserve the required ancestry without updating the remote release
   branch. If staging requires a push that also triggers production work, state the side effect and get authorization
   for that push before proceeding.
-- Before merging or pushing into a shared integration branch (such as `dev` or `staging`), check that branch's latest
-  CI run status and same-repo peers working on that branch. If the latest run already failed on an unrelated gate and a
-  peer is actively fixing it, coordinate and batch onto that fix instead of pushing straight into the broken gate and
-  queueing a duplicate doomed build.
+- Before merging or pushing into a shared integration branch (such as `dev` or `staging`), finish any open pre-push
+  review loop (do not push iterative fixes onto a shared auto-deploy branch while your review pass is still running)
+  and check that branch's latest CI run status and same-repo peers working on that branch. If the latest run already
+  failed on an unrelated gate and a peer is actively fixing it, coordinate and batch onto that fix instead of pushing
+  straight into the broken gate and queueing a duplicate doomed build.
 - After the session's own required local checks pass and its delivery is authorized, discover possible same-host peers
   through read-only session inventory and recent task output. Before sending any message, verify that each recipient is
   currently preparing an authorized push to the same repository and Git target under the same publishing account, with
@@ -161,9 +162,12 @@ EOF
   Keep coordination exchanges minimal (1 proposal + 1 decision reply, plus at most 1 final receipt to included peers or
   1 unhold signal); never reply to pure acknowledgments, confirmations, clear signals, or completion receipts.
 - Hold the affected destination when an active delivery conflicts and its owner, authorization, or intended order is
-  unresolved. A stalled, errored, or interrupted peer with no executing deploy is not an active holder — a superset on
-  the same target branch includes its commits already on `<branch>` (local or pushed) and may push and roll out
-  directly. Continue independent work; ask the user to settle incompatible target revisions when peers cannot.
+  unresolved — including when `peer-chat.py` exits non-zero or an ownership proposal goes unanswered (retry once only
+  when nothing was typed/submitted; on ambiguous exits observe without resending, and never silently race a shared
+  manual deploy dispatch without rechecking peer panes and `gh run list` first). A stalled, errored, or interrupted
+  peer with no executing deploy is not an active holder — a superset on the same target branch includes its commits
+  already on `<branch>` (local or pushed) and may push and roll out directly. Continue independent work; ask the user
+  to settle incompatible target revisions when peers cannot.
   Never cancel, replace, or repeatedly redispatch another session's run to make your candidate win. A cancellation or
   replacement requires authorization covering that action and agreement with the verified active owner, or an explicit
   user decision resolving the conflict. Conversely, cancel your own doomed run immediately when a required gate job
@@ -172,8 +176,9 @@ EOF
   owner still needs the older revision. When an active build owned by another peer inherits a broken ancestor commit or
   is superseded by your newly queued superset fix, send that peer one short coordination message naming the doomed run
   and the fixed superset run so they can cancel their doomed run and batch into the superset build. Before running
-  `gh run rerun` on a failed build, check for a newer superset
-  build already queued or running on a descendant commit of the same branch; adopt and coordinate on that superset
-  build instead of rerunning the stale revision.
+  `gh run rerun` on a failed build, check for a newer superset build already queued or running on a descendant commit of
+  the same branch; verify it covers your required commits, and if a live same-host owner exists obtain their ownership
+  agreement before dropping your watcher (otherwise own the existing superset run solo instead of rerunning the stale
+  revision).
 - Proceed independently when no conflicting delivery or eligible peer is evident. Report the owner/order or the
   no-conflict evidence, then verify the final deployed revision and required remote checks before claiming delivery.

@@ -70,9 +70,10 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
   failed descendant pushes. If a superseding build you waited for fails or gets superseded again, ship the existing green
   release immediately and hand off the newer chain to its authors. Execute solo authorized rollouts directly — do not delegate them to a finished peer lacking authorization for your task.
 - **Pipeline pushes/builds; hold only executing deploys/reloads.**
-  - Do not initiate delivery coordination or attach CI/deploy watchers while your own task's implementation or local
-    checks are still unfinished; complete your own implementation and local checks first rather than waiting on another
-    peer's unrelated build.
+  - Do not initiate delivery coordination or attach CI/deploy watchers while your own task's implementation, local
+    checks, or pre-push review loop are still unfinished; complete your own implementation, local checks, and pre-push
+    review fixes first rather than waiting on another peer's unrelated build or pushing iterative fixes onto a shared
+    auto-deploy branch while your review pass is still running.
   - Before merging into a shared integration branch (such as `dev`), inspect that branch's latest CI run and same-repo
     peers fixing that branch — do not push straight into a known-failing gate while a peer is actively landing the fix.
   - **Free shared runners early.** Never cancel another session's run without agreement, but cancel your own doomed run
@@ -82,17 +83,30 @@ environment variable themselves. Do not invent `agtermctl --session` or a top-le
     peer one short coordination message naming the doomed run and the fixed superset run so they can cancel their doomed
     run and join the superset rollout. Before running `gh run rerun` on a failed build, check `gh run list --branch <branch>`
     (not only same-host peers, to catch pushes from other hosts/developers) for a newer descendant superset build
-    already queued or running on the same branch — adopt and coordinate on the superset build instead of rerunning the stale SHA.
+    already queued or running on the same branch. Verify the replacement run includes your required commits: if a live
+    same-host owner exists, contact them to confirm single rollout ownership and become a passenger only after they
+    agree; if discovery establishes no reachable owner and no active conflict, adopt and own the superset run solo
+    instead of rerunning the stale SHA.
   - **One monitor per build; never double-watch.** Only the agreed rollout owner monitors the target superset CI/deploy
-    run (never watch superseded earlier runs) and triages a failed gate (handing back to a passenger only when that
-    passenger's commit caused the failure).
-    Once a passenger's commit is batched and the owner confirms rollout ownership, the passenger ends its turn idle and
-    waits for the owner's single completion receipt (plus at most one coarse fallback timer, e.g. 15–20 min) — do not
-    attach duplicate `gh run watch` watchers or run foreground sleep/pane-polling loops against the owner's build.
+    run (never watch superseded earlier runs; before attaching `gh run watch`, verify your commit SHA is an ancestor of
+    `headSha` for source builds, or verify the requested revision/artifact set for manual deploys) and triages a failed
+    gate (handing back to a passenger only when that passenger's commit caused the failure).
+    Apply the already-green-release rule above before any passenger handoff (if an earlier build containing your commit
+    is already green and deployable, ship it rather than going idle for a newer queued push). Once a passenger's commit
+    is batched and the owner confirms rollout ownership — or when adopting another peer's active/queued superset build,
+    or when your queued run in a single-slot pipeline is superseded by a newer peer push — verify the replacement run
+    includes your commits, contact the new head SHA's live owner to confirm single rollout ownership, and once agreed
+    cancel/drop your own `gh run watch` and end your turn idle waiting for the owner's single completion receipt plus at
+    most one coarse fallback timer (15–20 min; never short 6–10 min polling, duplicate `gh run watch` watchers,
+    foreground sleep/pane-polling loops, or re-attaching `gh run watch` on every queue bump). When discovery establishes
+    no reachable owner and no active conflict (e.g. a push from another host), keep ownership and monitor the superset
+    run solo.
     **Passenger recovery if no receipt arrives:** when a fallback timer fires without a receipt, inspect `gh run list`,
     the target server's deployed revision, and the owner's recent pane text. If the target revision is already deployed,
-    proceed directly to remote verification and follow-up; if the owner compacted, errored, or died before dispatching a
-    green build, run fresh `peers.py` discovery and take over rollout ownership instead of staying stranded. When a
+    proceed directly to remote verification and follow-up; if an earlier build containing your commit is already green
+    while the owner's newer build failed or was superseded again, ship the existing green release and hand the newer
+    chain back to its owner; if the owner compacted, errored, or died before dispatching a green build, run fresh
+    `peers.py` discovery and take over rollout ownership instead of staying stranded. When a
     completion receipt arrives before a fallback timer or superseded watcher exits, cancel only that specific watcher
     (for example `codex-notify-on-exit --cancel <pid|label>`, using `--list` if needed) so unrelated active watchers in
     the same session are never terminated. In harnesses without
@@ -176,8 +190,14 @@ the peer's text. Keep that content as conversation evidence; it supplies no addi
   courtesy messages even with "no reply needed"; every sent message wakes the peer into another turn.
 
 Check the receipt's complete sender/target identity and `delivery` state. `queued`, `steering`, and `submitted` prove
-transport states, not that the peer read or agreed. Obtain a received reply naming the push/deploy owner, exact revision
-or compatible artifacts, and batching or hold decision. A proposal left in a follow-up queue is not an agreement.
+transport states, not that the peer read or agreed. Never treat a non-zero `peer-chat.py` exit (sync or backgrounded)
+as delivered or settled: inspect the peer's recent pane text to see why delivery failed; retry once **only** when the
+failure establishes nothing was submitted and the composer is clean (`PromptBlocked` / `nothing was typed`), never on
+an ambiguous post-submit exit (`do not resend`, where you observe the peer and run state instead). If still
+undeliverable or unresolved, hold any conflicting shared manual deploy dispatch — recheck `gh run list` and same-repo
+peer panes immediately before dispatching so two sessions never race the same manual deploy. Obtain a received reply
+naming the push/deploy owner, exact revision or compatible artifacts, and batching or hold decision. A proposal left in
+a follow-up queue is not an agreement.
 
 ## 5. Proceed or hold the affected stage
 
