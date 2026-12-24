@@ -50,13 +50,15 @@ new tickets or mentions; require a separate tracker request naming the destinati
    verification, and deployment evidence distinct. Branch membership does not prove deployment to a server, and
    passing tests does not establish availability on staging or production. Never invent a check, deployment,
    resolution, or fixed count.
-5. **Resolve recipients.** Mention the authors/testers whose remarks this update addresses. Add the task owner or
+5. **Resolve recipients.** Explicitly tag the person(s) you are responding to — the author of the anchored comment
+   (`#comment-…`) and any authors/testers whose remarks this update addresses — on the first line of the comment. Add
+   the task owner or
    decision maker only when they need the update or must answer a question. Resolve native mention syntax and identities
    through actual discussion mentions, tracker user records, or supported user lookup. Do not derive handles from email
    addresses or copy a fixed recipient list from an example. Ask about an unresolved necessary recipient rather than
    tagging a guessed person; do not notify every watcher by default. Do not tag the requesting user merely because
    they are the task's assignee, or use mentions to relay unrelated technical blockers.
-6. **Compose the continuation.** Apply [Comment style](#comment-style) and the project's task-comment policy.
+6. **Compose the reply.** Apply [Comment style](#comment-style) and the project's task-comment policy.
    Use the same format for replies to QA remarks and reports on description requirements: a bold descriptive name and
    the concrete completed behavior for each item. Describe the concrete fixes or other completed task work from this session.
    Keep a product-scope limitation only when needed to describe the completed behavior accurately; never post a
@@ -87,8 +89,9 @@ new tickets or mentions; require a separate tracker request naming the destinati
 
 ## Comment style
 
-- Write concise Russian prose for the product team and task stakeholders, following the conversation. Start with
-  relevant native mentions on a separate line.
+- Write concise Russian prose for the product team and task stakeholders, following the conversation. Start line 1
+  with the resolved native mention(s) of the person(s) you are responding to on a separate line; never open with
+  meta-intros or internal comment IDs (such as `"Продолжение по QA-комментарию #…"` or `"По комментарию #…"`).
 - Report only task-relevant, product-facing outcomes — never a step-by-step worklog of your investigation, debugging
   chronology, intermediate retries/rollouts, or every check performed along the way.
 - Lead each fix with a **short descriptive name**, then one or two sentences explaining the corrected behavior and
@@ -110,7 +113,7 @@ new tickets or mentions; require a separate tracker request naming the destinati
   evidence confirms production deployment; staging deployment alone does not support that statement.
 - Describe corrected behavior in language the product team and task readers understand. Keep engineering, ops, and
   investigation details in the operator conversation — never in the tracker comment: omit internal verification tools
-  (LunaQA, PHPUnit, Vitest), CI jobs and run IDs, internal infrastructure details (container/node/host names,
+  (LunaQA, PHPUnit, Vitest), CI jobs, run IDs, and workflow URLs, internal infrastructure details (container/node/host names,
   env overrides, cluster topology), routine test results/counts, logs, raw HTTP endpoints or status codes (e.g.
   `PATCH /v1/... -> 405`), side-checks on unchanged out-of-scope entities or brands ("X was checked separately and left
   untouched"), and defensive ops disclaimers ("production data was not cleared", "old records were not deleted").

@@ -47,7 +47,9 @@ Classify a QA remark (or proposed remedy) as `reject` when it matches any of the
 
 ## Operator confirmation and tracker handling
 
-- Implement and locally verify all clear `fix` items immediately; never let a `reject` or `clarify` item stall real defects or unrelated rollout targets.
+- Implement and locally verify all clear `fix` items immediately — including low-priority/minor `fix` items (low
+  severity is never grounds to drop, defer, or split a real `fix` item without explicit operator approval); never let
+  a `reject` or `clarify` item stall real defects or unrelated rollout targets.
 - Gate only the **affected rollout** (when an undecided `reject` or `clarify` item could change that rollout's contents) and tracker publication: present unconfirmed `reject` and `clarify` items in a compact table (QA remark, disposition, spec/risk evidence) and ask how to proceed:
   - keep declined and explain in the tracker comment that the requirement was not specified and is not considered a bug, with the concrete reason (default for `reject` items);
   - keep declined and omit from the tracker comment;

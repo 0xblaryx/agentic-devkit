@@ -102,7 +102,8 @@ For an explanatory question, answer the question first; do not infer a requested
    reconcile all commits on that branch with `origin/<branch>` rather than cherry-picking onto `origin/<branch>`; retain
    any separate designer PR requirements.
    If ownership remains ambiguous, continue independent findings and ask about only the blocked one.
-4. **Reconcile existing fixes, then close gaps.** Process every `fix` item (plus any operator-approved item); never
+4. **Reconcile existing fixes, then close gaps.** Process every `fix` item (plus any operator-approved item) — never
+   unilaterally narrow scope or drop low-priority/minor `fix` items without explicit operator approval; never
    implement `reject` or `clarify` items without explicit approval. Compare the full text of each selected QA remark,
    anchored comment, or description requirement with the associated implementation, relevant development-session evidence,
    and resulting behavior. When a selected remark or requirement has no existing implementation yet (no commit, branch, or local fix),
@@ -133,7 +134,9 @@ For an explanatory question, answer the question first; do not infer a requested
    required confirmation for that run. A focused check may establish a narrow fix, but must not be presented as full
    task acceptance.
 6. **Deploy if needed, confirm deployment, and fast-test the target.** Before deploying an affected rollout or posting,
-   if unconfirmed `reject` or `clarify` items could change that rollout's contents or reply, finish Steps 4–5 for all
+   confirm that every actionable `fix` item from the active QA report (including low-priority/minor `fix` items) is
+   implemented and locally verified — never ship a partial subset of `fix` items or defer remaining `fix` items without
+   explicit operator approval. Also, if unconfirmed `reject` or `clarify` items could change that rollout's contents or reply, finish Steps 4–5 for all
    `fix` items first, then present the triage table with spec/risk evidence to the operator per
    [QA remark triage](references/qa-triage.md) (do not block unrelated targets; route any newly approved additions back
    through Steps 4–5 and recheck/reuse matching deployments). Skip deployment only for all-declined tasks with zero fixes.
@@ -229,21 +232,26 @@ For an explanatory question, answer the question first; do not infer a requested
    comments, choosing a destination environment, or stating scenarios/status in a reply is not a waiver and never
    substitutes for observed tool evidence. Honor an explicit exception without adding "Deploy is pending",
    equivalent caveats, or unsupported deployment or verification claims.
-7. **Update the tracker.** Before calling `devkit-comment` or posting, confirm you hold observed tool/command evidence
+7. **Update the tracker.** Before calling `devkit-comment` or posting, confirm that zero actionable `fix` items from
+   the active QA report were left unimplemented without explicit operator approval (never post a partial reply that
+   lists skipped `fix` items as "not closed / left for later"), and confirm you hold observed tool/command evidence
    for every claimed deployed revision, target environment, reported tenant/variant, role, and passing remote scenario
    result that actually rendered and exercised each claimed fix (unless an explicit waiver applies, in which case omit
    all deployment and remote-check claims). If any claimed fix was observed only against an empty state, a substituted
    default tenant, a page shell, or an unexercised path without an explicit user waiver, stop here and do not post.
    After the deployment and remote-check gate or its explicit exception, read `plugins/core/skills/comment/SKILL.md`
    and use `devkit-comment` to post one concise
-   continuation per requested task, describing verified, unreported fixes or completed requirements for that task's
+   reply per requested task, describing verified, unreported fixes or completed requirements for that task's
    report, plus — for confirmed `reject` QA remarks unless the operator opted out — a concise neutral
    explanation that the requirement was not specified and is not considered a bug, with the concrete reason (never
    report declined items as fixes or post unconfirmed pushback; pass explicit publication approval to `devkit-comment`). A request to run this
    workflow authorizes those comments only; honor an explicit draft-only request instead.
-   Use the same comment format for QA replies and description-based reports. Mention the reporters it addresses
-   using supported native mention identities; when the source is the description, resolve recipients under `devkit-comment`
-   without inventing a QA reporter. Pass the project's task-comment policy, verified deployment/runtime
+   Use the same comment format for QA replies and description-based reports. Start the comment by explicitly tagging
+   the person(s) you are responding to — the author of the anchored comment (`#comment-…`) or QA remarks being
+   addressed — using their resolved native tracker mention identity (never post an untagged reply to a person's
+   comment, and never open with boilerplate or internal comment IDs such as `"Продолжение по QA-комментарию #…"`).
+   When the source is the task description with no QA remarks, resolve recipients under `devkit-comment` without
+   inventing a QA reporter. Pass the project's task-comment policy, verified deployment/runtime
    identifiers and rollout times, and remote-check scenarios/results/roles to `devkit-comment` for any required details.
    When the claimed fixes are confirmed deployed to production, require the draft or posted comment to say so explicitly.
    Identify the production environment by its established name or URL when useful; staging evidence alone does not qualify.
