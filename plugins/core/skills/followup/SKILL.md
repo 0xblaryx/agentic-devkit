@@ -126,7 +126,8 @@ For an explanatory question, answer the question first; do not infer a requested
    application variant through runtime evidence before dispatching dependent checks; a listening port or HTTP 200 alone
    does not prove the right implementation is running. Match package/API contract artifacts to the tested source
    revision before using them for build checks. Follow each project's authorized local
-   login and fixture path. Record the actual checks and results; never claim a pass for an unexecuted or blocked check.
+   login and fixture path, walking `browser-qa-rules.md` §3.7 (including reading or configuring any project-documented
+   local env/master-password login mechanism) before treating local auth as blocked. Record the actual checks and results; never claim a pass for an unexecuted or blocked check.
    Honor the requested verification scope. Run focused checks first, then expand to a full suite only when the user
    requests it or project policy or risk requires it. An explicit request for the suite in the current turn is the
    required confirmation for that run. A focused check may establish a narrow fix, but must not be presented as full
@@ -184,7 +185,13 @@ For an explanatory question, answer the question first; do not infer a requested
    tenant, brand, application variant, and role from where the issue was reported (task description, QA remarks, URLs,
    screenshots, or attachments), log in or switch into that reported tenant through the project's authorized auth path,
    and record the tenant or application variant, actual role, prerequisites, action, expected outcome, and observed
-   result. Never substitute a convenient default or empty tenant to avoid logging into the reported tenant; guest probes
+   result. Before treating remote login as blocked or asking the user for credentials, read `AGENTS.md` and the
+   project's operational runbooks to exhaust its documented target-environment auth path under `browser-qa-rules.md`
+   §3.7 (including reading a master password or runtime auth secret from the target environment's serving container via
+   the project's documented SSH and runtime-resolution helpers, passing it directly in memory into the browser form or
+   HTTP client without echoing it to stdout, logs, or chat). Never treat a stale QA file, another environment's
+   password, or a swallowed remote-command error (`2>/dev/null` hiding a wrong container name) as unavailable SSH or
+   auth. Never substitute a convenient default or empty tenant to avoid logging into the reported tenant; guest probes
    do not cover authenticated behavior. Check required module availability, feature settings and permissions, then
    exercise the affected UI flow or API/runtime behavior and inspect its functional result. An HTTP 200, a page shell
    loading, or an empty state where the changed component or items never render does not establish that result — the
