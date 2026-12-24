@@ -166,6 +166,55 @@ fi
             self.assertFalse(pending)
             self.assertIn("failure", notify.call_args.args[-1])
 
+    def test_non_codex_detached_worker(self):
+        (self.root / "agtermctl").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> agterm-received\n')
+        (self.root / "agtermctl").chmod(0o700)
+        session = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        pane = "18E24AB0-D6CE-4587-80D3-C467257326A1"
+        bind_env = dict(PATH=str(self.root), AGENT_HANDOFF_PROVIDER="agy",
+                        AGTERM_SESSION_ID=session, AGTERM_PANE_ID=pane)
+        res = subprocess.run([sys.executable, "-I", self.helper, "bind", self.token],
+                             env=bind_env, cwd=self.checkout, start_new_session=True, timeout=8, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        ssh_env = dict(PATH=str(self.root))
+        try:
+            res = subprocess.run([sys.executable, "-I", self.helper, "takeover", self.token],
+                                 env=ssh_env, cwd=self.root, start_new_session=True, timeout=8, capture_output=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            res = subprocess.run([sys.executable, "-I", self.helper, "verify", self.token],
+                                 env=ssh_env, cwd=self.root, start_new_session=True, timeout=8, capture_output=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+        finally:
+            (self.root / "complete").touch()
+        log = self.root / "agterm-received"
+        for _ in range(40):
+            if log.exists() and log.read_bytes().count(b"session type \r --target ") >= 2:
+                break
+            time.sleep(0.1)
+        raw = log.read_bytes()
+        lines = raw.decode().split("\n")
+        self.assertTrue(any("Firebat is monitoring" in line and "--socket" not in line for line in lines), lines)
+        self.assertTrue(any("[background done]" in line and "success" in line for line in lines), lines)
+        self.assertGreaterEqual(raw.count(b"session type \r --target "), 2, lines)
+
+    def test_notify_retries_carriage_return_without_retyping(self):
+        calls = []
+
+        def fake_command(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                raise subprocess.CalledProcessError(1, args)
+            return ""
+
+        binding = {"provider": "agy", "session": "s1", "pane": "p1"}
+        with patch.object(follow, "command", side_effect=fake_command), \
+                patch.object(follow.time, "sleep"), \
+                patch("shutil.which", return_value="/usr/local/bin/agtermctl"):
+            follow.notify(binding, "hello")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0][3], "hello")
+        self.assertEqual([c[3] for c in calls[1:]], ["\r", "\r"])
+
 
 if __name__ == "__main__":
     unittest.main()

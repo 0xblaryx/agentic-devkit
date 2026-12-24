@@ -109,15 +109,23 @@ def verify_remote(state):
     if not attached(state["session"]):
         raise RuntimeError("Firebat terminal disconnected. Reattach the existing session.")
     probe = """
-for pid in $(pgrep -u "$(id -u)" -x codex); do
-    if [ "$(readlink /proc/$pid/cwd)" = "$1" ] && grep -aFq -- "$2" /proc/$pid/cmdline; then exit 0; fi
+for pid in $(pgrep -u "$(id -u)" -x "$3"); do
+    if [ "$(readlink /proc/$pid/cwd 2>/dev/null)" = "$1" ] && grep -aFq -- "$2" "/proc/$pid/cmdline" 2>/dev/null; then exit 0; fi
 done
-echo 'Could not verify the launched Codex process in its worktree.' >&2
+echo "Could not verify the launched $4 process in its worktree." >&2
 exit 1
 """
-    provider = state.get("agent", {}).get("provider", "codex")
-    executable = {"cursor-agent": "agent"}.get(provider, provider)
-    check = shlex.join(["sh", "-c", probe, "check-agent", state["result"]["root"], state["token"], executable])
+    provider = (state.get("agent") or {}).get("provider", "codex")
+    executables = {
+        "codex": "codex",
+        "agy": "agy",
+        "claude": "claude|claude.exe",
+        "cursor-agent": "cursor-agent|agent|node",
+        "grok": "grok",
+        "qwen": "qwen|node",
+    }
+    executable = executables.get(provider, provider)
+    check = shlex.join(["sh", "-c", probe, "check-agent", state["result"]["root"], state["token"], executable, provider])
     ssh(check + " && " + helper(state, "verify"))
 
 
@@ -132,20 +140,20 @@ def launch(state, save):
                   "the task here. Never rerun a deployment. Leave copied benchmarks paused until separately approved. "
                   "Use devkit-projects for local services if needed.")
         registration = str(Path(result["document"]).with_name("registration"))
-        provider = state.get("agent", {}).get("provider", "codex")
+        provider = (state.get("agent") or {}).get("provider", "codex")
         commands = {
             "codex": ["codex", "--add-dir", registration, prompt],
             "agy": ["agy", "--add-dir", registration, "--prompt-interactive", prompt],
             "claude": ["claude", "--add-dir", registration, prompt],
-            "cursor-agent": ["cursor-agent", "--add-dir", registration, "--print", prompt],
+            "cursor-agent": ["cursor-agent", "--add-dir", registration, prompt],
             "grok": ["grok", "--add-dir", registration, "--prompt", prompt],
             "qwen": ["qwen", "--add-dir", registration, "--prompt-interactive", prompt],
         }
         if provider not in commands:
             raise RuntimeError(f"Unsupported source agent {provider}")
-        prefix = "codex login status && exec " if provider == "codex" else ""
-        command = ("cd " + shlex.quote(result["root"]) + " && AGENT_HANDOFF_PROVIDER=" +
-                   shlex.quote(provider) + " exec " + prefix + shlex.join(commands[provider]))
+        prefix = "codex login status && " if provider == "codex" else ""
+        command = ("cd " + shlex.quote(result["root"]) + " && " + prefix + "AGENT_HANDOFF_PROVIDER=" +
+                   shlex.quote(provider) + " exec " + shlex.join(commands[provider]))
         state["launching"] = True
         save(state)
         session = agterm("session", "new", "--remote", "dev-blaryx", "--cwd", result["root"], "--command", command)

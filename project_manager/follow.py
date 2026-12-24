@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,8 +51,19 @@ def notify(binding, message):
     session, pane = binding.get("session"), binding.get("pane")
     if not session or not pane:
         raise ValueError("Missing agterm session identity")
-    command(ctl, "session", "type", message, "--target", session, "--pane-id", pane,
-            "--socket", os.environ.get("AGTERM_SOCKET", ""))
+    target = ["--target", session, "--pane-id", pane]
+    sock = binding.get("socket") or os.environ.get("AGTERM_SOCKET")
+    if sock:
+        target += ["--socket", sock]
+    command(ctl, "session", "type", message, *target)
+    for attempt in range(3):
+        time.sleep(0.2)
+        try:
+            command(ctl, "session", "type", "\r", *target)
+            break
+        except ERRORS:
+            if attempt == 2:
+                raise
 
 
 def check(pending, binding, persist=None):
@@ -102,8 +114,11 @@ def caller(token):
     pane = os.environ.get("AGTERM_PANE_ID") if provider != "codex" else None
     if provider != "codex" and (not session or not pane):
         raise ValueError("Missing agterm session identity")
-    return dict(identity(token), thread=str(uuid.UUID(value)), provider=provider,
-                session=session, pane=pane)
+    record = dict(identity(token), thread=str(uuid.UUID(value)), provider=provider,
+                  session=session, pane=pane)
+    if provider != "codex" and os.environ.get("AGTERM_SOCKET"):
+        record["socket"] = os.environ["AGTERM_SOCKET"]
+    return record
 
 
 def bind(token):
@@ -124,6 +139,8 @@ def registration(token):
     expected = dict(identity(token), thread=thread,
                     provider=binding.get("provider", "codex"),
                     session=binding.get("session"), pane=binding.get("pane"))
+    if "socket" in binding:
+        expected["socket"] = binding["socket"]
     if binding != expected:
         raise ValueError("Handoff registration changed")
     return binding
@@ -181,7 +198,7 @@ def supervise(token):
 
             persist()
             while pending:
-                check(pending, thread, persist)
+                check(pending, binding, persist)
                 if pending:
                     time.sleep(POLL_SECONDS)
         (ROOT / generation).unlink()

@@ -116,7 +116,24 @@ class WatcherTests(unittest.TestCase):
         self.table[15] = (12, 15, "time", "npm exec chrome-devtools-mcp@latest --headless")
         self.table[16] = (12, 16, "time", "Python")
         self.commands[16] = "python3 -u /home/test/quotio-statusline.py"
+        self.table[17] = (12, 17, "time", "php")
+        self.commands[17] = "php artisan boost:mcp"
+        self.table[18] = (12, 18, "time", "npm exec shadcn-vue@2.6.2 mcp")
+        self.table[19] = (18, 19, "time", "node")
+        self.commands[19] = "node /repo/node_modules/shadcn-vue/dist/index.js mcp"
+        self.table[20] = (12, 20, "time", "node")
+        self.commands[20] = "node /home/test/.claude/agentic-devkit/adapters/_lib/mcp-sse.mjs http://127.0.0.1:3030/__mcp/sse"
+        self.table[21] = (12, 21, "time", "npm exec @mobilenext/mobile-mcp@latest")
+        self.table[22] = (21, 22, "time", "node")
+        self.commands[22] = "node /home/test/node_modules/@mobilenext/mobile-mcp/lib/index.js"
         self.assertEqual(self.jobs(), [])
+        self.table[23] = (12, 23, "time", "php")
+        self.commands[23] = "php artisan queue:work"
+        self.table[24] = (12, 24, "time", "php")
+        self.commands[24] = "php artisan boost:mcp --extra"
+        self.table[25] = (12, 25, "time", "node")
+        self.commands[25] = "node /tmp/other/adapters/_lib/mcp-sse.mjs http://127.0.0.1:3030/__mcp/sse"
+        self.assertEqual([j["pid"] for j in self.jobs()], [23, 24, 25])
 
     def test_direct_pane_process(self):
         self.file.unlink()
@@ -165,6 +182,21 @@ class WatcherTests(unittest.TestCase):
         self.assertTrue(watchers.inventory("session", "other"))
         item.write_text(json.dumps(dict(kind="watcher", expires_at=1)))
         self.assertFalse(self.jobs())
+
+
+class ProcessTableTests(unittest.TestCase):
+    def test_zombie_processes_ignored_in_process_table(self):
+        uid = watchers.os.getuid()
+        sample = (
+            f"  10     1    10   {uid} Ss   Thu Dec 24 16:00:00 2026 -zsh\n"
+            f"  12    10    12   {uid} Z    Thu Dec 24 16:01:00 2026 (Python)\n"
+            f"  13    10    13   {uid} S+   Thu Dec 24 16:02:00 2026 agy\n"
+        )
+        with patch.object(watchers, "_ps", return_value=sample):
+            table = watchers._processes()
+        self.assertIn(10, table)
+        self.assertIn(13, table)
+        self.assertNotIn(12, table)
 
 
 if __name__ == "__main__":

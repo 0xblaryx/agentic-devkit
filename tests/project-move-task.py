@@ -75,6 +75,8 @@ class ActionTests(unittest.TestCase):
         self.assertIn("dev-blaryx", launches[0])
         self.assertIn("window", launches[0])
         command = launches[0][launches[0].index("--command") + 1]
+        self.assertTrue(command.startswith("cd /tmp/task/checkout && codex login status && AGENT_HANDOFF_PROVIDER=codex exec codex "), command)
+        self.assertNotIn("exec codex login status", command)
         self.assertIn(" bind ", command)
         self.assertIn("--add-dir /tmp/task/registration ", command)
         self.assertNotIn("--add-dir /tmp/task ", command)
@@ -191,6 +193,134 @@ class ActionTests(unittest.TestCase):
         action()
         self.assertEqual(self.events.count("preview"), 1)
         self.assertEqual(self.events.count("launch"), 1)
+
+    def test_manual_summary_without_detected_agent(self):
+        self.agent.return_value = None
+        self.reply = dict(result="answered", id="use", text="Continue tests")
+        def ask_reply(*args):
+            self.calls.append(args)
+            if args[1] == "ask":
+                if args[3] == "Handoff summary":
+                    return json.dumps(dict(result="answered", id="use", text="Continue tests"))
+                return json.dumps(dict(result="answered", id="move"))
+            if args[1:3] == ("session", "new"):
+                self.event("launch")
+                return "dst"
+            if args[1] == "tree":
+                row = dict(id="dst", presentation=dict(state="connected"))
+                return json.dumps(dict(result=dict(tree=dict(workspaces=[dict(sessions=[row])]))))
+            if args[0] == "ssh":
+                self.event(next((k for k in ("takeover", "verify", "release") if " " + k + " " in args[-1]), "process"))
+            return ""
+        with patch.dict(action.__globals__, run=ask_reply):
+            action()
+        self.assertIn("launch", self.events)
+        self.assertIn("release", self.events)
+
+    def test_non_codex_launch_and_remote_probe(self):
+        self.agent.return_value = {"thread": "11111111-1111-1111-1111-111111111111", "provider": "agy"}
+        action()
+        launch = next(c for c in self.calls if c[1:3] == ("session", "new"))
+        command = launch[launch.index("--command") + 1]
+        self.assertIn("AGENT_HANDOFF_PROVIDER=agy", command)
+        self.assertIn("agy --add-dir /tmp/task/registration --prompt-interactive ", command)
+        verify_cmd = next(c[-1] for c in self.calls if c[0] == "ssh" and " verify " in c[-1])
+        self.assertNotIn("-x codex", verify_cmd)
+        self.assertIn('-x "$3"', verify_cmd)
+
+    def test_cursor_agent_launches_interactively(self):
+        self.agent.return_value = {"thread": "11111111-1111-1111-1111-111111111111", "provider": "cursor-agent"}
+        action()
+        launch = next(c for c in self.calls if c[1:3] == ("session", "new"))
+        command = launch[launch.index("--command") + 1]
+        self.assertIn("cursor-agent --add-dir /tmp/task/registration ", command)
+        self.assertNotIn(" --print ", command)
+
+
+class MoveHelperTests(unittest.TestCase):
+    def test_source_agent_non_codex_without_agterm_env(self):
+        sid = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        table = {10: (1, 10, "start", "-zsh"), 20: (10, 20, "later", "agy")}
+        with patch.dict(os.environ, {}, clear=True), \
+                patch("project_manager.watchers._leader", return_value=10), \
+                patch("project_manager.watchers._processes", return_value=table), \
+                patch("project_manager.watchers._ps", return_value="20 20"), \
+                patch("subprocess.check_output", return_value="p20\nfcwd\nn/repo/sub\n"), \
+                patch("project_manager.handoff._git", side_effect=lambda p, *a, **kw: "/repo" if str(p).startswith("/repo") else "/other"):
+            agent = move.source_agent(sid, "pane-1", "/repo/sub")
+        self.assertEqual(agent["provider"], "agy")
+        self.assertEqual(agent["thread"], sid.lower())
+        self.assertEqual(agent["session"], sid)
+        self.assertEqual(agent["pane"], "pane-1")
+
+    def test_source_agent_non_codex_rejects_mismatched_process_cwd(self):
+        sid = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        table = {10: (1, 10, "start", "-zsh"), 20: (10, 20, "later", "agy")}
+        with patch.dict(os.environ, {}, clear=True), \
+                patch("project_manager.watchers._leader", return_value=10), \
+                patch("project_manager.watchers._processes", return_value=table), \
+                patch("project_manager.watchers._ps", return_value="20 20"), \
+                patch("subprocess.check_output", return_value="p20\nfcwd\nn/other/repo\n"), \
+                patch("project_manager.handoff._git", side_effect=lambda p, *a, **kw: "/repo" if str(p).startswith("/repo") else "/other"):
+            self.assertIsNone(move.source_agent(sid, "pane-1", "/repo/sub"))
+
+    def test_submit_non_codex_without_codex_thread_id(self):
+        sid = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "request.json").write_text(json.dumps(dict(
+                thread=sid.lower(), pid=20, start="later", pane="pane-1",
+                session=sid, root="/repo", provider="agy",
+            )))
+            with patch.dict(os.environ, {"AGTERM_SESSION_ID": sid, "AGTERM_PANE_ID": "pane-1"}, clear=True), \
+                    patch("project_manager.handoff._git", return_value="/repo"):
+                move.submit(folder, "Goal and next step")
+            self.assertEqual((folder / "summary").read_text(), "Goal and next step")
+
+    def test_request_summary_non_codex_submits_carriage_return(self):
+        sid = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        agent = dict(thread=sid.lower(), pid=20, start="later", pane="pane-1",
+                     session=sid, root="/repo", provider="agy")
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            if len(calls) == 2:
+                folder = Path(calls[0][0][3].split("--submit ")[1].split()[0])
+                (folder / "summary").write_text("Done summary")
+
+        with patch.dict(os.environ, {"AGT_SOCKET": "/tmp/agterm.sock", "AGT_WINDOW_ID": "win-1"}, clear=True), \
+                patch("shutil.which", return_value="/usr/local/bin/agtermctl"), \
+                patch("subprocess.run", side_effect=fake_run), \
+                patch("project_manager.move.time.sleep"):
+            result = move.request_summary(agent, Path("/bin/devkit-move-task"))
+        self.assertEqual(result, "Done summary")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][0][1:3], ["session", "type"])
+        self.assertEqual(calls[1][0][1:4], ["session", "type", "\r"])
+
+    def test_request_summary_retries_carriage_return_without_retyping(self):
+        sid = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        agent = dict(thread=sid.lower(), pid=20, start="later", pane="pane-1",
+                     session=sid, root="/repo", provider="agy")
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if len(calls) == 2:
+                raise move.subprocess.CalledProcessError(1, cmd)
+            if len(calls) == 3:
+                folder = Path(calls[0][3].split("--submit ")[1].split()[0])
+                (folder / "summary").write_text("Retried summary")
+
+        with patch.dict(os.environ, {"AGT_SOCKET": "/tmp/agterm.sock"}, clear=True), \
+                patch("shutil.which", return_value="/usr/local/bin/agtermctl"), \
+                patch("subprocess.run", side_effect=fake_run), \
+                patch("project_manager.move.time.sleep"):
+            result = move.request_summary(agent, Path("/bin/devkit-move-task"))
+        self.assertEqual(result, "Retried summary")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c[3] for c in calls[1:]], ["\r", "\r"])
 
 
 if __name__ == "__main__":

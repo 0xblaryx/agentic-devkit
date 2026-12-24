@@ -69,6 +69,19 @@ def source_agent(session, pane, path):
     groups = watchers._ps("-p", str(pid), "-o", "pgid=,tpgid=").split()
     if len(groups) != 2 or groups[0] != groups[1]:
         return None
+    if provider != "codex":
+        try:
+            cwd_out = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-d", "cwd", "-Fn"],
+                                              text=True, errors="replace", stderr=subprocess.DEVNULL, timeout=5)
+            cwds = [line[1:] for line in cwd_out.splitlines() if line.startswith("n")]
+            root = handoff._git(path, "rev-parse", "--show-toplevel")
+            if len(cwds) != 1 or handoff._git(cwds[0], "rev-parse", "--show-toplevel", optional=True) != root:
+                return None
+            return dict(thread=str(uuid.UUID(session)), pid=pid,
+                        start=table[pid][2], pane=pane, session=session, root=root,
+                        provider=provider)
+        except (OSError, ValueError, core.ProjectError, subprocess.SubprocessError):
+            return None
     try:
         files = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn"],
                                         text=True, errors="replace", stderr=subprocess.DEVNULL, timeout=5)
@@ -76,33 +89,25 @@ def source_agent(session, pane, path):
         row = main_thread(home, (Path(line[1:]) for line in files.splitlines() if line.startswith("n")))
         root = handoff._git(path, "rev-parse", "--show-toplevel")
         if not row:
-            if provider == "codex":
-                return None
-            return dict(thread=str(uuid.UUID(os.environ["AGTERM_SESSION_ID"])), pid=pid,
-                        start=table[pid][2], pane=pane, session=session, root=root,
-                        provider=provider)
+            return None
         thread, cwd = row
         if handoff._git(cwd, "rev-parse", "--show-toplevel", optional=True) != root:
             return None
         return dict(thread=str(uuid.UUID(thread)), pid=pid, start=table[pid][2],
                     pane=pane, session=session, root=root, provider=provider)
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
-        if provider == "codex":
-            return None
-        try:
-            root = handoff._git(path, "rev-parse", "--show-toplevel")
-            return dict(thread=str(uuid.UUID(os.environ["AGTERM_SESSION_ID"])), pid=pid,
-                        start=table[pid][2], pane=pane, session=session, root=root,
-                        provider=provider)
-        except (OSError, ValueError, core.ProjectError):
-            return None
+        return None
 
 
 def submit(folder, text):
     folder = Path(folder)
     agent = json.loads((folder / "request.json").read_text())
-    if (os.environ.get("CODEX_THREAD_ID") != agent["thread"] or os.environ.get("AGTERM_PANE_ID") != agent["pane"]
-            or os.environ.get("AGTERM_SESSION_ID") != agent["session"]
+    provider = agent.get("provider", "codex")
+    pane_env = os.environ.get("AGTERM_PANE_ID") or ""
+    session_env = os.environ.get("AGTERM_SESSION_ID") or ""
+    if ((provider == "codex" and os.environ.get("CODEX_THREAD_ID") != agent["thread"])
+            or not pane_env or pane_env.lower() != str(agent["pane"]).lower()
+            or not session_env or session_env.lower() != str(agent["session"]).lower()
             or handoff._git(Path.cwd(), "rev-parse", "--show-toplevel") != agent["root"]):
         raise core.ProjectError("Wrong conversation, pane or repository. Stop here.")
     if not text.strip() or len(text.encode()) > 16384 or "\0" in text:
@@ -133,9 +138,21 @@ def request_summary(agent, launcher):
                                check=True, timeout=10, capture_output=True)
             else:
                 ctl = shutil.which("agtermctl") or "/Applications/agterm.app/Contents/MacOS/agtermctl"
-                subprocess.run([ctl, "session", "type", prompt, "--target", agent["session"],
-                                "--pane-id", agent["pane"], "--socket", os.environ["AGT_SOCKET"]],
+                target = ["--target", agent["session"], "--pane-id", agent["pane"],
+                          "--socket", os.environ["AGT_SOCKET"]]
+                if os.environ.get("AGT_WINDOW_ID"):
+                    target += ["--window", os.environ["AGT_WINDOW_ID"]]
+                subprocess.run([ctl, "session", "type", prompt, *target],
                                check=True, timeout=10, capture_output=True)
+                for attempt in range(3):
+                    time.sleep(0.2)
+                    try:
+                        subprocess.run([ctl, "session", "type", "\r", *target],
+                                       check=True, timeout=10, capture_output=True)
+                        break
+                    except (OSError, subprocess.SubprocessError):
+                        if attempt == 2:
+                            raise
         except (OSError, subprocess.SubprocessError):
             return None
         for _ in range(180):

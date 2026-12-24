@@ -31,10 +31,10 @@ def _ps(*args):
 
 def _processes():
     table = {}
-    for line in _ps("-ax", "-o", "pid=,ppid=,pgid=,uid=,lstart=,comm=").splitlines():
-        match = re.fullmatch(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.{24})\s+(.+)", line)
-        if match and int(match[4]) == os.getuid():
-            table[int(match[1])] = (int(match[2]), int(match[3]), match[5], match[6])
+    for line in _ps("-ax", "-o", "pid=,ppid=,pgid=,uid=,stat=,lstart=,comm=").splitlines():
+        match = re.fullmatch(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.{24})\s+(.+)", line)
+        if match and int(match[4]) == os.getuid() and not match[5].startswith("Z"):
+            table[int(match[1])] = (int(match[2]), int(match[3]), match[6], match[7])
     if not table:
         raise ProjectError("Cannot read watcher process table")
     return table
@@ -146,14 +146,20 @@ def _descendants(leader, table):
 def _infrastructure(pid, exe):
     if exe in ("codex-code-mode-host", "codex-exec-server", "agtermctl", "chrome-devtools-mcp"):
         return True
-    if re.fullmatch(r"npm exec (?:chrome-devtools-mcp(?:@\S+)?(?: --[\w-]+)*|shadcn(?:@\S+)? mcp)", exe):
+    if re.fullmatch(r"npm exec (?:chrome-devtools-mcp(?:@\S+)?(?: --[\w-]+)*|"
+                    r"shadcn(?:-vue)?(?:@\S+)? mcp|@mobilenext/mobile-mcp(?:@\S+)?)", exe):
         return True
+    if re.fullmatch(r"php[.0-9]*", exe, re.I):
+        return bool(re.fullmatch(r"\S+ (?:\S+/)?artisan boost:mcp", _command(pid)))
     if not re.fullmatch("python[.0-9]*|node|npm|npx|uvx", exe, re.I):
         return False
     cmd = _command(pid)
     if exe == "node":
-        return bool(re.match(r"\S+ \S*/(?:shadcn/dist/index\.js mcp|chrome-devtools-mcp/"
-                             r"(?:build/src/index|out/Default/gen/src/telemetry/watchdog/main)\.js)(?: |$)", cmd))
+        return bool(re.fullmatch(
+            r"\S+ \S*/(?:shadcn(?:-vue)?/dist/index\.js mcp|"
+            r"chrome-devtools-mcp/(?:build/src/index|out/Default/gen/src/telemetry/watchdog/main)\.js(?: .*)?|"
+            r"agentic-devkit/adapters/_lib/mcp-sse\.mjs https?://127\.0\.0\.1:\d+/\S*|"
+            r"@mobilenext/mobile-mcp/lib/index\.js)", cmd))
     if re.match(r"\S+ -(?:c|m)(?: |$)", cmd):
         return False
     return bool(re.search(r"/(?:lazy_browser[-\w]*\.py|quotio-statusline\.py|devkit-projects mcp|"
@@ -221,7 +227,7 @@ def inventory(session, pane):
         jobs.append(job)
     for pid in local - covered:
         parent, _, start, command = table[pid]
-        exe = Path(command).name.lstrip("-")
+        exe = command if command.startswith("npm exec ") else Path(command).name.lstrip("-")
         if parent == leader and exe in agents:
             continue
         if _infrastructure(pid, exe):
