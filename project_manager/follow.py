@@ -39,16 +39,27 @@ def status(job):
         return conclusion
 
 
-def notify(thread, message):
-    command("codex", "queue", "--thread", thread, "--message", message)
+def notify(binding, message):
+    if isinstance(binding, str):
+        binding = {"provider": "codex", "thread": binding}
+    provider = binding.get("provider", "codex")
+    if provider == "codex":
+        command("codex", "queue", "--thread", binding["thread"], "--message", message)
+        return
+    ctl = shutil.which("agtermctl") or "/home/dev/.local/bin/agtermctl"
+    session, pane = binding.get("session"), binding.get("pane")
+    if not session or not pane:
+        raise ValueError("Missing agterm session identity")
+    command(ctl, "session", "type", message, "--target", session, "--pane-id", pane,
+            "--socket", os.environ.get("AGTERM_SOCKET", ""))
 
 
-def check(pending, thread, persist=None):
+def check(pending, binding, persist=None):
     for job in pending.copy():
         try:
             result = status(job)
             if result:
-                notify(thread, f"[background done] GitHub Actions {job} finished with {result}. Inspect the run.")
+                notify(binding, f"[background done] GitHub Actions {job} finished with {result}. Inspect the run.")
             else:
                 continue
         except ERRORS:
@@ -77,10 +88,26 @@ def identity(token):
     return dict(token=token, root=str(ROOT), checkout=[info.st_dev, info.st_ino], runs=runs)
 
 
-def bind(token):
+def caller(token):
     if Path.cwd() != ROOT / "checkout":
         raise ValueError("Register from the handoff checkout")
-    binding = dict(identity(token), thread=str(uuid.UUID(os.environ["CODEX_THREAD_ID"])))
+    value = (os.environ.get("CODEX_THREAD_ID") or os.environ.get("AGY_CONVERSATION_ID")
+             or os.environ.get("AGENT_CONVERSATION_ID") or os.environ.get("AGTERM_SESSION_ID"))
+    if not value:
+        raise ValueError("Missing agent conversation identity")
+    provider = os.environ.get("AGENT_HANDOFF_PROVIDER", "codex")
+    if provider not in {"codex", "agy", "claude", "cursor-agent", "grok", "qwen"}:
+        raise ValueError("Unsupported agent provider")
+    session = os.environ.get("AGTERM_SESSION_ID") if provider != "codex" else None
+    pane = os.environ.get("AGTERM_PANE_ID") if provider != "codex" else None
+    if provider != "codex" and (not session or not pane):
+        raise ValueError("Missing agterm session identity")
+    return dict(identity(token), thread=str(uuid.UUID(value)), provider=provider,
+                session=session, pane=pane)
+
+
+def bind(token):
+    binding = caller(token)
     with (ROOT / "registration/bind.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (ROOT / "registration/binding.json").exists():
@@ -88,13 +115,16 @@ def bind(token):
                 raise ValueError("Already bound to a different conversation")
         else:
             write("registration/binding.json", binding)
-    print("Registered this Codex thread for Firebat handoff.")
+    print("Registered this agent session for Firebat handoff.")
 
 
 def registration(token):
     binding = json.loads((ROOT / "registration/binding.json").read_text())
     thread = str(uuid.UUID(str(binding["thread"])))
-    if binding != dict(identity(token), thread=thread):
+    expected = dict(identity(token), thread=thread,
+                    provider=binding.get("provider", "codex"),
+                    session=binding.get("session"), pane=binding.get("pane"))
+    if binding != expected:
         raise ValueError("Handoff registration changed")
     return binding
 
@@ -144,7 +174,7 @@ def supervise(token):
         generation = uuid.uuid4().hex
         with (ROOT / generation).open("x") as lease:
             fcntl.flock(lease, fcntl.LOCK_EX)
-            notify(thread, "Firebat is monitoring GitHub Actions " + ", ".join(pending) + ". Do not rerun these jobs.")
+            notify(binding, "Firebat is monitoring GitHub Actions " + ", ".join(pending) + ". Do not rerun these jobs.")
 
             def persist():
                 write("monitor.json", dict(binding=binding, generation=generation, pending=pending))
@@ -158,8 +188,55 @@ def supervise(token):
 
 
 def verify(token):
-    if not ready(registration(token)):
+    binding = registration(token)
+    if not ready(binding):
         raise ValueError("Cannot verify active monitor or completed jobs")
+    return binding
+
+
+def authorization(binding):
+    record = json.loads((ROOT / "release.json").read_text())
+    if record["binding"] != binding or not re.fullmatch("[0-9a-f]{32}", record["nonce"]):
+        raise ValueError("Mismatched release")
+    return record
+
+
+def release(token):
+    with (ROOT / "registration/bind.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        binding = verify(token)
+        if not (ROOT / "release.json").exists():
+            write("release.json", dict(binding=binding, nonce=uuid.uuid4().hex))
+        record = authorization(binding)
+    receipt = ROOT / "registration/accepted.json"
+    for _ in range(180):
+        if receipt.exists():
+            if receipt.is_symlink() or json.loads(receipt.read_text()) != record or verify(token) != binding:
+                raise ValueError("Invalid takeover receipt")
+            return
+        time.sleep(0.25)
+    raise ValueError("Waiting for acceptance timed out")
+
+
+def accept(token):
+    binding = caller(token)
+    if registration(token) != binding:
+        raise ValueError("Wrong conversation")
+    for _ in range(440):
+        if (ROOT / "release.json").exists():
+            with (ROOT / "registration/bind.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    time.sleep(0.25)
+                    continue
+                if verify(token) != binding or (ROOT / "registration/accepted.json").exists():
+                    raise ValueError("Changed or previously accepted takeover")
+                write("registration/accepted.json", authorization(binding))
+            print("Firebat takeover accepted. Continue the task in this checkout.")
+            return
+        time.sleep(0.25)
+    raise ValueError("Mac authorization timed out")
 
 
 def takeover(token):
@@ -188,6 +265,12 @@ def takeover(token):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        {"bind": bind, "supervise": supervise, "takeover": takeover, "verify": verify}[sys.argv[1]](sys.argv[2])
+        commands = {"bind": bind, "supervise": supervise, "takeover": takeover, "verify": verify,
+                    "release": release, "accept": accept}
+        commands[sys.argv[1]](sys.argv[2])
     except (KeyError, TypeError, IndexError, *ERRORS) as error:
+        if sys.argv[1:2] == ["release"]:
+            sys.exit("Firebat acceptance unconfirmed. Keep the Mac awake and paused. Inspect Firebat before retrying.")
+        if sys.argv[1:2] == ["accept"]:
+            sys.exit("Stop here. Takeover is unconfirmed or already accepted. Do not start or repeat the task.")
         sys.exit(f"Firebat registration failed ({type(error).__name__}). Keep the Mac awake.")

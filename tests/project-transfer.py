@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 import unittest
@@ -28,6 +29,64 @@ class TransferTests(unittest.TestCase):
         self.enterContext(patch.object(transfer, "COMMAND", [sys.executable, "-I", "-c", transfer.BOOT]))
         self.note = self.base / "note"
         self.note.write_text("Continue the test")
+
+    def test_switched_workspace_stops_launch(self):
+        launch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin/devkit-firebat-session"))["main"]
+        tree = {"workspaces": [{"id": "other", "active": True}]}
+        with patch.dict(os.environ, AGT_WINDOW_ID="window", AGT_SOCKET="sock", AGT_WORKSPACE_ID="source"), \
+                patch.dict(launch.__globals__, lookup=lambda _: "/remote/repo"), \
+                patch("subprocess.run") as run:
+            run.return_value.stdout = json.dumps({"result": {"tree": tree}})
+            with self.assertRaisesRegex(core.ProjectError, "workspace"):
+                launch("/pinned")
+            self.assertEqual(run.call_count, 1)
+            tree["workspaces"][0]["id"] = "source"
+            run.return_value.stdout = json.dumps({"result": {"tree": tree}})
+            launch("/pinned")
+            self.assertEqual(run.call_args.args[0][1:7], ["session", "new", "--remote", "dev-blaryx", "--cwd", "/remote/repo"])
+
+    def test_session_uses_development_clone_only(self):
+        self.prepare()
+        home = self.base / "home"
+        self.enterContext(patch.dict(os.environ, HOME=str(home)))
+        installed = home / ".claude/agentic-devkit"
+        development = home / "projects/agentic-devkit"
+        fixtures.git(self.base, "clone", self.remote, installed)
+        self.config.write_text(json.dumps(dict(version=1, projects=[])))
+        with self.assertRaisesRegex(core.ProjectError, "No registered repository"):
+            transfer.remote({"session_origin": str(self.remote)})
+        fixtures.git(self.base, "clone", self.remote, development)
+        for request in ({"session_origin": str(self.remote)}, {"session_path": str(installed)},
+                        {"session_path": str(development)}):
+            self.assertEqual(transfer.remote(request)["root"], str(development))
+
+    def test_move_uses_development_clone_without_services(self):
+        self.prepare()
+        home = self.base / "home"
+        self.enterContext(patch.dict(os.environ, HOME=str(home)))
+        development = home / "projects/agentic-devkit"
+        fixtures.git(self.base, "clone", self.remote, home / ".claude/agentic-devkit")
+        self.config.write_text(json.dumps(dict(version=1, projects=[])))
+        with self.assertRaisesRegex(core.ProjectError, "No registered repository"):
+            transfer.run(self.src)
+        fixtures.git(self.base, "clone", self.remote, development)
+        (self.src / "draft").write_text("unfinished")
+        plan = transfer.run(self.src)
+        self.assertEqual(plan["project"], "agentic-devkit")
+        self.assertTrue(plan["checkout_only"])
+        result = transfer.run(self.src, plan["handoff_id"], self.note)
+        root = Path(result["root"])
+        self.assertEqual((root / "draft").read_text(), "unfinished")
+        self.assertIn(str(root), fixtures.git(development, "worktree", "list", "--porcelain"))
+        self.assertFalse((development / "draft").exists())
+
+    def test_session_lookup_only(self):
+        self.prepare()
+        result = transfer.remote({"session_origin": str(self.remote)})
+        self.assertEqual(result["root"], str(self.repo))
+        self.assertFalse((self.base / "remote state/agentic-devkit/projects/handoffs").exists())
+        with self.assertRaisesRegex(core.ProjectError, "No registered repository"):
+            transfer.remote({"session_origin": "https://example.org/different/repo"})
 
     def test_round_trip(self):
         self.prepare()

@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,6 +39,43 @@ fi
                                 env=dict(PATH=str(self.root), CODEX_THREAD_ID=thread or self.thread),
                                 cwd=cwd or self.checkout, start_new_session=True, timeout=8, capture_output=True)
         self.assertEqual(result.returncode == 0, success, (action, result.stderr))
+
+    def test_release_and_single_acceptance(self):
+        (self.root / "runs.json").write_text("[]")
+        self.cli("bind")
+        with ThreadPoolExecutor(2) as pool:
+            accepting = pool.submit(self.cli, "accept")
+            time.sleep(0.2)
+            self.assertFalse(accepting.done())
+            self.assertFalse((self.root / "registration/accepted.json").exists())
+            self.cli("release", cwd=self.root)
+            accepting.result()
+        self.cli("release", cwd=self.root)
+        self.cli("accept", False)
+
+    def test_release_requires_monitor(self):
+        self.cli("bind")
+        self.cli("release", False)
+        self.assertFalse((self.root / "release.json").exists())
+
+    def test_accept_requires_identity_and_authorization(self):
+        (self.root / "runs.json").write_text("[]")
+        self.cli("bind")
+        self.cli("accept", False, cwd=self.root)
+        self.cli("accept", False, thread="1" * 32)
+        self.cli("accept", False, token="1" * 32)
+        with patch.object(follow, "ROOT", self.root), patch.object(follow.time, "sleep"):
+            with patch.object(Path, "cwd", return_value=self.checkout), patch.dict(os.environ, CODEX_THREAD_ID=self.thread):
+                with self.assertRaisesRegex(ValueError, "authorization"):
+                    follow.accept(self.token)
+            self.assertFalse((self.root / "registration/accepted.json").exists())
+            with self.assertRaisesRegex(ValueError, "acceptance"):
+                follow.release(self.token)
+        self.cli("accept", False, thread="1" * 32)
+        self.cli("accept")
+        self.cli("release")
+        (self.root / "registration/accepted.json").write_text("{}")
+        self.cli("release", False)
 
     def test_detached_worker(self):
         self.cli("bind")

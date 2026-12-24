@@ -34,38 +34,60 @@ def hud(target, message):
     agterm("session", "hud", "open", "--target", target, "--hide-after", "10", message)
 
 
-def confirm(source, path, plan):
-    message = [
-        f"{path} → dev-blaryx / {plan['project']}",
-        f"{plan['branch']} at {plan['head'][:12]} from {plan['base_branch']}",
-        f"{plan['commits']} commits beyond the base. Review changes for embedded credentials.",
-    ]
-    if plan.get("template_history"):
-        message.append("Includes committed .env.example history. Confirm only after reviewing it for secrets.")
-    if plan["checkout_only"]:
-        message.append("Code only. This project has no Firebat service template.")
-    if "case_count" in plan:
-        message.append(f"Copy {plan['case_count']} completed benchmark cases. Review remote setup before resuming.")
-    if plan["runs"]:
-        message.append("Reattach GitHub runs " + ", ".join(plan["runs"]) +
-                       ". Retire these Mac watchers only after remote confirmation.")
-    for key in ("included", "excluded"):
-        files = plan[key]
-        names = json.dumps(files[:8], ensure_ascii=False)
-        message.append(f"{len(files)} {key} {names[:320]}" + (" …" if len(files) > 8 or len(names) > 320 else ""))
-    message.extend(["Pause local edits first. This leaves the local agent running.",
-                    "Start a new Codex conversation with the summary below. Omit secrets."])
-    approve = "Include .env.example history and launch" if plan.get("template_history") else "Copy and launch"
-    reply = json.loads(agterm("ask", "open", "Move task to Firebat", "--target", source,
-                              "--pane-id", os.environ["AGT_PANE_ID"], "--message", "\n".join(message),
-                              "--input", "multiline", "--placeholder", "Goal, progress, remaining steps and checks",
-                              "--button", "move=" + approve, "--button", "cancel=Cancel", "--cancel", "cancel"))
-    if reply.get("result") != "answered" or reply.get("id") != "move":
+def ask(source, title, message, *options):
+    reply = json.loads(agterm("ask", "open", title, "--target", source, "--pane-id", os.environ["AGT_PANE_ID"],
+                              "--message", message, *options, "--button", "cancel=Cancel", "--cancel", "cancel"))
+    if reply.get("result") != "answered" or reply.get("id") == "cancel":
         sys.exit(0)
-    summary = reply["text"].strip()
-    if not summary:
-        raise RuntimeError("Enter a task summary to continue.")
-    return summary
+    return reply
+
+
+def confirm(source, path, plan, summary):
+    count = len(plan["included"])
+    runs = plan["runs"]
+    message = [f"{plan['project']} · {plan['branch']} → dev-blaryx",
+               f"{count} changed file{'s' if count != 1 else ''} · {len(runs)} GitHub watchers",
+               "New Codex thread with a summary. Keep local edits paused."]
+    if "case_count" in plan:
+        message.append(f"{plan['case_count']} benchmark results. Run stays paused.")
+    approve = "Move to Firebat"
+    if plan.get("template_history"):
+        message.append("Review committed .env.example history for secrets before including it.")
+        approve = "Include template history and move"
+    details = False
+    while True:
+        lines = list(message)
+        if details:
+            lines.extend([f"{path} · {plan['head'][:12]} · {plan['commits']} local commits",
+                          "Services start separately.", summary])
+            if runs:
+                lines.append("Reattach " + ", ".join(runs))
+            for key in ("included", "excluded"):
+                names = json.dumps(plan[key][:12], ensure_ascii=False)
+                lines.append(f"{len(plan[key])} {key} {names[:480]}" +
+                             (" …" if len(names) > 480 or len(plan[key]) > 12 else ""))
+        reply = ask(source, "Move task to Firebat", "\n".join(lines),
+                    "--button", "move=" + approve, "--button", "details=" + ("Back" if details else "Details"),
+                    "--button", "edit=Edit summary")
+        if reply.get("id") == "move":
+            return summary
+        if reply.get("id") == "details":
+            details = not details
+        elif reply.get("id") == "edit":
+            summary = manual_summary(source, summary)
+        else:
+            sys.exit(0)
+
+
+def manual_summary(source, current=""):
+    reply = ask(source, "Handoff summary", "Edit the summary without secrets." if current else
+                "Automatic summary unavailable. Pause the local agent first. Add a short note or cancel.",
+                "--input", "multiline", "--value", current, "--placeholder", "Goal and next step",
+                "--button", "use=Use summary")
+    text = reply.get("text", "").strip()
+    if reply.get("id") != "use" or not text:
+        sys.exit(0)
+    return text
 
 
 def ssh(command):
@@ -93,7 +115,9 @@ done
 echo 'Could not verify the launched Codex process in its worktree.' >&2
 exit 1
 """
-    check = shlex.join(["sh", "-c", probe, "check-agent", state["result"]["root"], state["token"]])
+    provider = state.get("agent", {}).get("provider", "codex")
+    executable = {"cursor-agent": "agent"}.get(provider, provider)
+    check = shlex.join(["sh", "-c", probe, "check-agent", state["result"]["root"], state["token"], executable])
     ssh(check + " && " + helper(state, "verify"))
 
 
@@ -102,12 +126,26 @@ def launch(state, save):
     if state.get("launching") and not state.get("session"):
         raise RuntimeError("Previous launch is uncertain. Inspect Firebat sessions before forgetting this handoff.")
     if not state.get("session"):
-        prompt = (f"Read {result['document']} from this checkout. Before starting work run "
-                  f"{helper(state, 'bind')} in this Codex thread. If registration fails, stop and "
-                  "report it. Once registered, continue the handoff task in this checkout.")
+        prompt = (f"Before reading the task or acting, run this single command in this checkout and wait for success: "
+                  f"{helper(state, 'bind')} && {helper(state, 'accept')}\n"
+                  f"If it fails, stop and report it. Only after success read {result['document']} and continue "
+                  "the task here. Never rerun a deployment. Leave copied benchmarks paused until separately approved. "
+                  "Use devkit-projects for local services if needed.")
         registration = str(Path(result["document"]).with_name("registration"))
-        command = ("cd " + shlex.quote(result["root"]) + " && codex login status && exec " +
-                   shlex.join(["codex", "--add-dir", registration, prompt]))
+        provider = state.get("agent", {}).get("provider", "codex")
+        commands = {
+            "codex": ["codex", "--add-dir", registration, prompt],
+            "agy": ["agy", "--add-dir", registration, "--prompt-interactive", prompt],
+            "claude": ["claude", "--add-dir", registration, prompt],
+            "cursor-agent": ["cursor-agent", "--add-dir", registration, "--print", prompt],
+            "grok": ["grok", "--add-dir", registration, "--prompt", prompt],
+            "qwen": ["qwen", "--add-dir", registration, "--prompt-interactive", prompt],
+        }
+        if provider not in commands:
+            raise RuntimeError(f"Unsupported source agent {provider}")
+        prefix = "codex login status && exec " if provider == "codex" else ""
+        command = ("cd " + shlex.quote(result["root"]) + " && AGENT_HANDOFF_PROVIDER=" +
+                   shlex.quote(provider) + " exec " + prefix + shlex.join(commands[provider]))
         state["launching"] = True
         save(state)
         session = agterm("session", "new", "--remote", "dev-blaryx", "--cwd", result["root"], "--command", command)
@@ -174,12 +212,30 @@ def prepare_checkpoint(source, pane, path, jobs):
 
 
 def prepare(source, pane, path):
-    jobs = watchers.inventory(source, pane)
-    if any(job.get("log") for job in jobs):
-        root = Path(handoff._git(path, "rev-parse", "--show-toplevel")).resolve()
-        for job in jobs:
-            if job.get("log") and Path(job["log"]).resolve().is_relative_to(root):
-                raise RuntimeError("Watcher log inside checkout. Keep logs outside the repository.")
+    agent = move.source_agent(source, pane, path)
+    summary = None
+    if agent:
+        hud(source, "Waiting for the agent to pause and prepare a handoff. Keep the Mac awake.")
+        summary = move.request_summary(agent, Path(__file__).resolve())
+    if not summary:
+        summary = manual_summary(source)
+    if agent and move.source_agent(source, pane, path) != agent:
+        raise RuntimeError("Local Codex changed. Request a new handoff.")
+    while True:
+        jobs = watchers.inventory(source, pane)
+        if any(job.get("log") for job in jobs):
+            root = Path(handoff._git(path, "rev-parse", "--show-toplevel")).resolve()
+            for job in jobs:
+                if job.get("log") and Path(job["log"]).resolve().is_relative_to(root):
+                    raise RuntimeError("Watcher log inside checkout. Keep logs outside the repository.")
+        if all(j["kind"] == "github" or watchers.benchmark_pid(j) for j in jobs):
+            break
+        labels = ", ".join(str(j.get("target", j["pid"])) for j in jobs if j["kind"] != "github")
+        reply = ask(source, "Local work still running",
+                    f"Processes {labels} remain on the Mac. Wait for completion or stop them locally. "
+                    "Cancel stops only the move.", "--button", "check=Check again")
+        if reply.get("id") != "check":
+            raise RuntimeError(f"Local work {labels} still active.")
     benchmark = prepare_checkpoint(source, pane, path, jobs)
     runs = [f"{job['repo']}/{job['run']}" for job in jobs]
     hud(source, "Checking the project and transfer set on Firebat…")
@@ -199,42 +255,51 @@ def prepare(source, pane, path):
             benchmark = selected
             plan = transfer.run(path, watches=runs, benchmark=benchmark)
     plan["runs"] = runs
-    summary = confirm(source, path, plan)
+    summary = confirm(source, path, plan, summary)
     unchanged(source, pane, jobs)
-    return dict(path=path, jobs=jobs, summary=summary, id=plan["handoff_id"], token=uuid.uuid4().hex,
+    return dict(path=path, jobs=jobs, summary=summary, agent=agent, gated=True, id=plan["handoff_id"], token=uuid.uuid4().hex,
                 benchmark=benchmark, runs=runs, templates=plan.get("template_history", False))
 
 
 def execute(source, pane, state, save):
     key, path, jobs = state["id"], state["path"], state["jobs"]
-    if "result" not in state:
+    def check_local():
         unchanged(source, pane, jobs)
+        if state.get("agent") and move.source_agent(source, pane, path) != state["agent"]:
+            raise RuntimeError("Local Codex changed. Inspect the source before continuing.")
+
+    if "result" not in state:
+        check_local()
         hud(source, f"Copying and verifying handoff {key}…")
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "summary"
             note.write_text(state["summary"], encoding="utf-8")
             result = transfer.run(path, key, note, watches=state["runs"], benchmark=state["benchmark"],
                                   allow_template_history=state["templates"],
-                                  before_upload=lambda: unchanged(source, pane, jobs))
+                                  before_upload=check_local)
         state["result"] = {k: result[k] for k in ("root", "document")}
         del state["summary"]
         save(state)
     transfer.verify_source(path, key)
-    unchanged(source, pane, jobs)
+    check_local()
     launch(state, save)
     while True:
         transfer.verify_source(path, key)
         verify_remote(state)
-        unchanged(source, pane, jobs)
+        check_local()
         if not jobs:
             break
         if not watchers.cancel_github(source, pane, jobs[0]):
             raise RuntimeError("Could not confirm watcher exit. Inspect both sessions.")
         jobs.pop(0)
         save(state)
+    if state.get("gated"):
+        state["releasing"] = True
+        save(state)
+        ssh(helper(state, "release"))
     state["complete"] = True
     save(state)
-    message = "Firebat Codex acknowledged the task. Local agent unchanged."
+    message = "Firebat Codex accepted the handoff. Leave the Mac agent paused."
     if state["benchmark"]:
         message += " Benchmark checkpoint copied. Execution remains paused."
     hud(state["session"], message)
@@ -270,12 +335,16 @@ def main():
         try:
             execute(source, pane, state, save)
         except (core.ProjectError, RuntimeError, OSError, KeyError, ValueError) as error:
-            raise RuntimeError(f"Handoff {state['id']}. Keep the Mac awake. {error}") from error
+            warning = "Firebat may be working. Do not restart locally. " if state.get("releasing") else ""
+            raise RuntimeError(f"Handoff {state['id']}. {warning}Keep the Mac awake. {error}") from error
 
 
 if __name__ == "__main__":
     try:
-        main()
+        if len(sys.argv) == 3 and sys.argv[1] == "--submit":
+            move.submit(sys.argv[2], sys.stdin.read(16385))
+        else:
+            main()
     except (core.ProjectError, RuntimeError, OSError, KeyError, ValueError) as error:
         details = " ".join(str(error).splitlines())[:800]
         sys.exit(f"Firebat handoff failed. {details}")

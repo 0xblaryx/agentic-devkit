@@ -9,8 +9,11 @@ through the project manager.
 ## Configure agterm
 
 Use a Mac checkout with `bin/devkit-transfer`, a working SSH and agterm
-connection to `dev-blaryx`, and an authenticated remote Codex CLI. The remote
-project registry must match the Git origin. The client sends a temporary
+connection to `dev-blaryx`, and an authenticated remote Codex, AgY, Claude, Cursor, Grok or Qwen CLI. The Git origin must uniquely
+match a registered Firebat project or a development clone directly under
+`~/projects`. Both the new-session shortcut and the move action use this lookup.
+Unregistered clones support checkout-only transfers. The installed toolkit
+under `~/.claude` stays separate from `~/projects/agentic-devkit`. The client sends a temporary
 copy of the project manager over SSH, using the Firebat registry and state.
 Projects without service templates receive checkout-only worktrees. These
 are visible in Git and have no project-manager service controls.
@@ -84,6 +87,8 @@ The workflow itself keeps running. Only the repository, run ID and outcome
 are used for remote monitoring. Keep logs outside the checkout. Review
 arbitrary filenames and commits for secrets before approving the Git copy.
 Include any follow-up instructions in your summary.
+
+The source agent is preserved when native history cannot be transferred. Codex receives the request through its queue. AgY, Claude, Cursor, Grok and Qwen receive the request through their active agterm pane. Each provider submits the same bounded summary format. Manual entry remains available when an agent does not acknowledge.
 
 If registration times out or a trust prompt remains open, keep the Mac
 awake. Resolve it and resume verification from the original pane. Monitoring

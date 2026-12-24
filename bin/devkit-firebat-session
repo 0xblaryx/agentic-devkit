@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from project_manager import core, handoff, transfer
+
+
+def lookup(pinned):
+    host = os.environ.get("AGT_SESSION_HOST")
+    path = Path(os.environ.get("AGT_SESSION_PWD", ""))
+    if host == "dev-blaryx":
+        return transfer.remote(dict(session_path=str(path)))["root"]
+    if host:
+        raise core.ProjectError("Open this shortcut from a Mac or Firebat session.")
+    if not path.is_absolute() or not any((p / ".git").exists() for p in (path, *path.parents)):
+        path = Path(pinned)
+    origin = handoff._origin(path)
+    if not origin or origin.startswith("/"):
+        raise core.ProjectError("No shared Git origin in this repository or workspace.")
+    return transfer.remote(dict(session_origin=origin))["root"]
+
+
+def main(pinned):
+    root = lookup(pinned)
+    ctl = shutil.which("agtermctl") or "/Applications/agterm.app/Contents/MacOS/agtermctl"
+    target = ["--socket", os.environ["AGT_SOCKET"], "--window", os.environ["AGT_WINDOW_ID"]]
+    workspace = os.environ.get("AGT_WORKSPACE_ID")
+    if workspace and workspace != "root":
+        reply = subprocess.run([ctl, "tree", "--json", *target], stdout=subprocess.PIPE, check=True)
+        tree = json.loads(reply.stdout)["result"]["tree"]
+        if not any(w["active"] and w["id"] == workspace for w in tree["workspaces"]):
+            raise core.ProjectError("Active workspace changed. Retry from the original workspace.")
+    subprocess.run([ctl, "session", "new", "--remote", "dev-blaryx", "--cwd", root, *target], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1])
+    except (core.ProjectError, OSError, KeyError, ValueError) as error:
+        sys.exit(f"Firebat session failed. {error}")
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

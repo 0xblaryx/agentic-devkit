@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_manager import core, transfer
+from project_manager import core, move, transfer
 
 
 action = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin/devkit-move-task"))["main"]
@@ -31,6 +31,8 @@ class ActionTests(unittest.TestCase):
         self.copy = self.enterContext(patch.object(transfer, "run", side_effect=self.transfer))
         self.enterContext(patch.object(transfer, "verify_source"))
         self.failure = None
+        self.agent = self.enterContext(patch.object(move, "source_agent", return_value={"thread": "primary", "provider": "codex"}, create=True))
+        self.summary = self.enterContext(patch.object(move, "request_summary", return_value="Continue tests", create=True))
 
     def transfer(self, path, handoff_id=None, summary_file=None, **kwargs):
         if handoff_id:
@@ -63,7 +65,7 @@ class ActionTests(unittest.TestCase):
             row = dict(id="dst", presentation=dict(state="connected"))
             return json.dumps(dict(result=dict(tree=dict(workspaces=[dict(sessions=[row])]))))
         if args[0] == "ssh":
-            self.event(next((k for k in ("takeover", "verify") if " " + k + " " in args[-1]), "process"))
+            self.event(next((k for k in ("takeover", "verify", "release") if " " + k + " " in args[-1]), "process"))
         return ""
 
     def test_single_session(self):
@@ -78,6 +80,25 @@ class ActionTests(unittest.TestCase):
         self.assertNotIn("--add-dir /tmp/task ", command)
         self.assertIn("takeover", self.events)
         self.assertIn("verify", self.events)
+
+    def test_automatic_summary_and_release(self):
+        action()
+        ask = next(c for c in self.calls if c[1] == "ask")
+        self.assertNotIn("--input", ask)
+        self.assertIn("details=Details", ask)
+        self.summary.assert_called_once()
+        self.assertLess(self.events.index("verify"), self.events.index("release"))
+        self.assertIn(" accept ", next(c[c.index("--command")+1] for c in self.calls if "--command" in c))
+
+    def test_release_retry(self):
+        self.failure = "release"
+        with self.assertRaisesRegex(RuntimeError, "failed release"):
+            action()
+        self.failure = None
+        self.reply["id"] = "resume"
+        action()
+        self.assertEqual(self.events.count("launch"), 1)
+        self.assertEqual(self.events.count("release"), 2)
 
     def test_block_mac_pid(self):
         self.jobs.return_value = [dict(kind="pid", pid=120, target=123)]

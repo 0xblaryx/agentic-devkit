@@ -29,14 +29,37 @@ COMMAND = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "dev-b
 MODULES = ("__init__", "resources", "core", "handoff", "payload", "destination", "transfer", "follow", "checkpoint")
 
 
+def firebat_projects(projects):
+    identifiers = {project["id"] for project in projects}
+    registered = {source["root"] for project in projects for source in handoff._sources(project)}
+    directory = Path.home() / "projects"
+    extras = directory.iterdir() if directory.is_dir() else ()
+    candidates = [dict(id=path.name, root=str(path)) for path in extras
+                  if path.name not in identifiers and str(path) not in registered
+                  and not path.is_symlink() and not (path / ".git").is_symlink() and (path / ".git").is_dir()]
+    return projects + candidates
+
+
 def serve(archive):
     from . import destination
 
     try:
-        projects = core.load_config()
+        projects = firebat_projects(core.load_config())
         with zipfile.ZipFile(archive) as packet:
             request = json.loads(packet.read("request.json"))
-            if "manifest" not in request:
+            if request.keys() == {"session_origin"}:
+                result = dict(root=handoff.match(projects, origin=request["session_origin"])["root"])
+            elif request.keys() == {"session_path"}:
+                path = Path(request["session_path"])
+                if not path.is_absolute() or not path.is_dir():
+                    raise core.ProjectError("Firebat working directory unavailable")
+                root = handoff._git(path, "rev-parse", "--show-toplevel")
+                if Path(root) == Path.home() / ".claude/agentic-devkit":
+                    root = handoff.match(projects, origin=handoff._origin(root))["root"]
+                else:
+                    root = handoff.match(projects, path=root)["root"]
+                result = dict(root=root)
+            elif "manifest" not in request:
                 result = destination.preview(projects, **request)
             else:
                 directory = archive.parent / "payload"
