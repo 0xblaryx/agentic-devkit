@@ -959,6 +959,14 @@ try:
     assert not chat.cursor_owns_followup(("Chat…",), long_message)
     assert not chat.cursor_owns_followup((long_message, "another message"), long_message)
     assert not chat.cursor_owns_followup(("Chat from another agent: wrong message",), long_message)
+    coord_with_id = "Delivery coordination from Codex 44444444/left: [msg:a1b2c3d4] own run 51663489064"
+    clipped_label_only = "Delivery coordination from Codex 44444444/left:…"
+    clipped_wrong_id = "Delivery coordination from Codex 44444444/left: [msg:deadbeef]…"
+    clipped_same_id = "Delivery coordination from Codex 44444444/left: [msg:a1b2c3d4] own…"
+    assert not chat.cursor_owns_followup((clipped_label_only,), coord_with_id)
+    assert not chat.cursor_owns_followup((clipped_wrong_id,), coord_with_id)
+    assert chat.cursor_owns_followup((clipped_same_id,), coord_with_id)
+    assert chat.parse_args(["--to", "agy", "--max-wait", "15", "--stdin"]).max_wait == 15.0
 
     original_run_main = chat.run_main
     try:

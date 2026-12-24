@@ -211,14 +211,14 @@ For an explanatory question, answer the question first; do not infer a requested
    Local verification, green test jobs, a push, or an older successful deployment do not satisfy this gate. Apply it to
    existing fixes too; reuse remote results only when they cover the claimed fixes on the confirmed deployed revision.
    Monitor only a queued, pending, or in-progress deployment that actually contains your task's fix (never attach
-   watchers to another peer's unrelated run while your task is unimplemented); always pass `--interval 30` (minimum 20s)
-   to `gh run watch` so parallel sessions do not exhaust the shared GitHub API rate limit, keep progress in the user
-   conversation, and run remote checks or post only after it succeeds. When an agreed peer owns the combined rollout
-   for your batched commit, let that owner monitor the run and wake you with the completion receipt instead of
-   attaching duplicate watchers or foreground sleep loops; when monitoring your own run with an auto-waking detached
-   watcher or timer, end the turn rather than polling in a foreground sleep loop. If polling hits HTTP 403 rate
-   limiting, stop repeated `gh` calls and check reset time or alternative status sources instead of treating the exit
-   as a workflow failure.
+   watchers to another peer's unrelated run while your task is unimplemented). Use `delivery-coord.py submit` /
+   `guard-dispatch` / `guard-rerun` per `plugins/core/skills/git/references/coordination.md`: when `owner`, run one
+   locked monitor (`delivery-coord.py monitor --daemon --interval 30`); when `passenger`, record `intent_id` and wait
+   idle for the `[delivery coord]` wakeup (plus at most one 15–20m fallback timer) instead of attaching duplicate
+   `gh run watch` tasks or foreground sleep loops, and reload state via `delivery-coord.py resume --intent <id>` on
+   wakeup or compaction. Any manual `gh run watch` must pass `--interval 30` (minimum 20s). Run remote checks or post
+   only after the deployment succeeds. If polling hits HTTP 403 rate limiting, stop repeated `gh` calls and check reset
+   time or alternative status sources instead of treating the exit as a workflow failure.
    If a scenario still cannot be exercised because the feature is hidden, disabled, shows an empty state with no data
    that can be safely prepared, or requires unavailable access or setup, treat the remote check as unmet: withhold the
    tracker reply (never post a comment with an "empty list / not reproduced / not checked on staging" disclaimer to

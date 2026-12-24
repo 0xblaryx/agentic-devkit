@@ -55,6 +55,8 @@ run_hook 2 "blocks gh workflow run" on 300 \
   "$(make_payload s2 run_terminal_command command 'gh workflow run deploy-prod.yml --ref master')"
 run_hook 2 "blocks gh run rerun" on 300 \
   "$(make_payload s2 exec_command cmd 'gh run rerun 48068127728 --failed')"
+run_hook 2 "blocks gh run cancel" on 300 \
+  "$(make_payload s2 exec_command cmd 'gh run cancel 48068127728')"
 run_hook 2 "blocks nested bash -c git push" on 300 \
   "$(make_payload s2 Bash command 'bash -c "git push origin master"')"
 run_hook 2 "blocks eval git push" on 300 \
@@ -152,5 +154,26 @@ run_hook 0 "allows gh run watch --help" on 300 \
   "$(make_payload s7 Bash command 'gh run watch --help')"
 run_hook 0 "allows codex-notify-on-exit --watch-pid without --" on 300 \
   "$(make_payload s7 exec_command cmd "codex-notify-on-exit --watch-pid 12345 --label 'wait'")"
+
+# 9. Scoped SQLite decisions from delivery-coord.py unlock only the matching operation/run_id.
+LEDGER_DIR="$TMPDIR_TEST/ledger"
+COORD="$ROOT/plugins/core/skills/git/scripts/delivery-coord.py"
+DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" python3 "$COORD" guard-rerun \
+  --remote github.com/org/repo --branch master --run-id 777 \
+  --gh-run-json '{"databaseId":777,"workflowName":"Build","headBranch":"master","headSha":"sha777","status":"completed","conclusion":"failure"}' \
+  --gh-runs-json '[{"databaseId":777,"headSha":"sha777","status":"completed","conclusion":"failure"}]' \
+  --remote-tip sha777 --session s_scoped >/dev/null
+rc=0
+TMPDIR="$TMPDIR_TEST" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" AGTERM_ENABLED=1 AGTERM_SOCKET="" DEVKIT_DELIVERY_GATE_TTL=300 \
+  sh "$HOOK" <<< "$(make_payload s_scoped Bash command 'gh run rerun 777 --failed')" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 0 ] || fail "scoped guard-rerun decision must allow matching run_id 777 (got $rc)"
+rc=0
+TMPDIR="$TMPDIR_TEST" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" AGTERM_ENABLED=1 AGTERM_SOCKET="" DEVKIT_DELIVERY_GATE_TTL=300 \
+  sh "$HOOK" <<< "$(make_payload s_scoped Bash command 'gh run rerun 888 --failed')" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "scoped guard-rerun decision for 777 must block unrelated run_id 888 (got $rc)"
+rc=0
+TMPDIR="$TMPDIR_TEST" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" AGTERM_ENABLED=1 AGTERM_SOCKET="" DEVKIT_DELIVERY_GATE_TTL=300 \
+  sh "$HOOK" <<< "$(make_payload s_scoped Bash command 'gh workflow run deploy-prod.yml')" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "scoped guard-rerun decision must not unlock gh workflow run (got $rc)"
 
 echo "delivery-coord-gate: all checks passed"

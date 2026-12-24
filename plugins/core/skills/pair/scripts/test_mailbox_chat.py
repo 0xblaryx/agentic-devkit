@@ -1632,6 +1632,17 @@ class AgyTest(StateTest):
         with open(self.agy.log_path, encoding="utf-8") as f:
             self.assertIn("hook failed: boom", f.read())
 
+    def test_send_to_delivery_label_cross_session_and_render(self):
+        self.assertEqual(mc.render({"body": "[delivery coord] run 123 green", "from": "s1:p1"}),
+                         "[delivery coord] run 123 green")
+        self.register(endpoint=ENDPOINT)
+        out = mc.send_to(SID, RIGHT, "run 123 green", label="delivery")
+        self.assertEqual(out["receiver"], "agy")
+        self.assertEqual(out["target"], f"{SID}:{RIGHT}")
+        self.assertEqual(out["agy"], {"doorbell": "rang"})
+        sent = self.fake.mailboxes[f"{SID}:{RIGHT}"]
+        self.assertEqual(sent[-1]["body"], "[delivery coord] run 123 green")
+
 
 if __name__ == "__main__":
     unittest.main()

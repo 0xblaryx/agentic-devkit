@@ -68,13 +68,16 @@ def git_identity(cwd):
     root = git("rev-parse", "--show-toplevel", cwd=cwd)
     common = git("rev-parse", "--git-common-dir", cwd=cwd)
     if root.returncode or common.returncode:
+        combined = f"{root.stderr}\n{common.stderr}".lower()
+        if "not a git repository" in combined:
+            return {"not_git_repo": True}
         return None
     root_path = Path(root.stdout.strip()).resolve()
     common_path = Path(common.stdout.strip())
     if not common_path.is_absolute():
         common_path = Path(cwd) / common_path
     common_path = common_path.resolve()
-    remote = git("remote", "get-url", "origin", cwd=cwd)
+    remote = git("remote", "get-url", "--push", "origin", cwd=cwd)
     return {"root": str(root_path), "common_dir": str(common_path), "remote": clean_remote(remote.stdout) if remote.returncode == 0 else ""}
 
 
@@ -182,7 +185,7 @@ def main(argv=None):
         self_session = args.self_session if args.self_session is not None else os.environ.get("AGTERM_SESSION_ID")
         self_pane = args.self_pane_id if args.self_pane_id is not None else os.environ.get("AGTERM_PANE_ID")
         repo = git_identity(args.repo)
-        if not repo:
+        if not repo or repo.get("not_git_repo"):
             repo = {"root": str(Path(args.repo).resolve()), "common_dir": "", "remote": ""}
             errors.append("repository identity unavailable")
     reply_harness, reply_prefix, reply_pane = args.reply_to or (None, None, None)
@@ -249,10 +252,18 @@ def main(argv=None):
                     if cwd and cwd not in identities:
                         identities[cwd] = git_identity(cwd)
                     repo_id = identities.get(cwd) if cwd else None
-                    same_repo = bool(repo_id and (
+                    if repo_id is None:
+                        if harness:
+                            stable_pane = isinstance(pane_id, str) and bool(UUID.fullmatch(pane_id))
+                            endpoint_value = endpoint(window, sid if stable_session else None, pane, pane_id if stable_pane else None, command, harness, session)
+                            unresolved.append({**endpoint_value, "reason": "unreadable repository checkout"})
+                        continue
+                    if repo_id.get("not_git_repo"):
+                        continue
+                    same_repo = bool(
                         repo_id["common_dir"] and repo["common_dir"] and repo_id["common_dir"] == repo["common_dir"]
                         or repo_id["remote"] and repo["remote"] and repo_id["remote"] == repo["remote"]
-                    ))
+                    )
                     if not same_repo:
                         continue
                 stable_pane = isinstance(pane_id, str) and bool(UUID.fullmatch(pane_id))

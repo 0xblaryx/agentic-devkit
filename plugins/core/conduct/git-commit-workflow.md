@@ -35,8 +35,9 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
 
 ## 4. Scope discipline
 
-- Run the executable discovery and guarded cross-session transport in the owning Git skill's
-  [delivery coordination procedure](../skills/git/references/coordination.md) when its delivery gate applies.
+- Run the transactional coordinator and delivery gate in the owning Git skill's
+  [delivery coordination procedure](../skills/git/references/coordination.md) (`delivery-coord.py submit` /
+  `guard-rerun` / `guard-dispatch` / `guard-cancel`) when its delivery gate applies.
 - Treat every path staged before the current task as foreign work unless the user explicitly includes it.
 - Keep scope isolation limited to uncommitted and pre-staged working-tree paths. Any commit already committed on the
   target release/default branch (such as `master` or `main` — whether already on `origin/<branch>` or committed locally
@@ -124,9 +125,12 @@ EOF
 - Apply this gate before **every** authorized deployment dispatch, build rerun tied to that destination, retry,
   cancellation, or replacement — including standalone deploy requests where `wrapup` was not invoked, and again after
   waiting on a CI build or monitor. A commit/push request does not authorize deployment or peer messages about deployment.
-- Follow the [delivery coordination procedure](../skills/git/references/coordination.md) to discover candidates,
-  verify eligibility, contact independent owners and obtain their acknowledgments. The authorized deployment workflow
-  includes that bounded contact; the transport mode itself grants no deployment or supervisory authority.
+- Follow the [delivery coordination procedure](../skills/git/references/coordination.md) (`delivery-coord.py submit`,
+  `guard-dispatch`, `guard-rerun`, `guard-cancel`, `monitor --daemon`, and `resume --intent`) to atomically claim
+  ownership or join as a passenger, pin exact release SHAs, and avoid duplicate watchers or obsolete reruns. Fall back
+  to `peers.py` + `peer-chat.py --coordination` only when a target lacks ledger/mailbox support. The authorized
+  deployment workflow includes that bounded coordination; the transport itself grants no deployment or supervisory
+  authority.
 - Pin the repository, publishing account, destination environment, tenant/brand or service, and intended immutable
   revision. Different source branches or commit SHAs can still collide at that destination.
 - Inspect queued/running deployment records and recent same-host session output read-only. Match the destination,

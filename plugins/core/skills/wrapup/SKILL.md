@@ -75,12 +75,20 @@ Commit the `session` bucket plus any `related` paths the user approved. Split in
 
 ## Step 5 — Push
 
-- Run the delivery coordination gate in `plugins/core/conduct/git-commit-workflow.md` §4 before pushing.
-  Follow `plugins/core/skills/git/references/coordination.md` for discovery, pinned cross-session contact and
-  acknowledged ownership. Re-run discovery before every subsequent push, and apply `git-commit-workflow.md` §6 before
-  any separately authorized deployment dispatch or build rerun. This user-invoked workflow authorizes bounded contact with
-  eligible publishers; manual pair selection is not required.
-  Treat incomplete discovery or a queued proposal as unresolved, not as no peers.
+- Run the delivery coordination gate in `plugins/core/conduct/git-commit-workflow.md` §4 (`delivery-coord.py submit` per
+  `plugins/core/skills/git/references/coordination.md`) before pushing, and apply `git-commit-workflow.md` §6
+  (`guard-dispatch` / `guard-rerun`) before any separately authorized deployment dispatch or build rerun. This
+  user-invoked workflow authorizes bounded delivery coordination; manual pair selection is not required.
+  Act on the returned decision:
+  - **`already_delivered`**: verify the target ref/revision and proceed to Step 6–7 without a redundant push.
+  - **`coalesce_wait`**: wait the short coalescing window (`wait_seconds`) so concurrent ready commits batch into one
+    push, then re-run `submit`.
+  - **`passenger`**: record `intent_id`, the active `owner`, and the tracked run/SHA in Step 7 and exit cleanly without
+    pushing a duplicate or attaching a duplicate `gh run watch` (resume via `delivery-coord.py resume --intent <id>` if
+    post-deploy verification is also requested).
+  - **`owner`**: proceed with the push below and start one locked monitor (`delivery-coord.py monitor --daemon`) if
+    watching CI/deploy.
+  - **`blocked`**: resolve the conflict before pushing; treat incomplete discovery or an unresolved conflict as blocked.
 - **Ship commits already on the target branch together.** Other sessions' commits already committed on the target branch (`master` / `main` / deploy branch, local or pushed) push and deploy with this task — never cherry-pick, isolate your single commit, or block the push/deploy to exclude them. If local `<branch>` diverged from `origin/<branch>`, reconcile all commits on `<branch>` with `origin/<branch>` per `git-commit-workflow.md` §4 (merge `origin/<branch>` in place when clean, or in a temporary detached worktree at `<branch>` pushing `HEAD:refs/heads/<branch>` when uncommitted changes exist, then remove the temp worktree). Only an unresolved merge conflict or failing required check blocks pushing.
 - Push the current branch. With no upstream, push with `-u` (`git push -u origin HEAD`) so the tracking ref exists; then verify `git rev-parse HEAD` equals `git rev-parse @{u}` (or verify `origin/<branch>` includes your commit SHA when pushed via a temporary detached worktree from a dirty checkout).
 - Never open a PR/MR unless the user asked. Push to the branch directly.

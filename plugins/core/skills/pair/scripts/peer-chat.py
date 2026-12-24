@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from functools import partial
@@ -1551,11 +1553,17 @@ def cursor_followup_state(text: str) -> tuple[tuple[str, ...], str] | None:
     return None
 
 
+CURSOR_MSG_ID_RE = re.compile(r"\[(?:msg|event):[0-9a-zA-Z_-]{4,24}\]")
+
+
 def cursor_owns_followup(entries: tuple[str, ...], typed: str) -> bool:
     if len(entries) != 1:
         return False
     shown = entries[0].removesuffix(" · steering")
     expected = "".join(typed.split())
+    msg_id = CURSOR_MSG_ID_RE.search(typed)
+    if msg_id is not None and msg_id.group(0) not in shown:
+        return False
     if shown.endswith("…"):
         prefix = "".join(shown[:-1].split())
         return len(prefix) >= 32 and expected.startswith(prefix)
@@ -1902,38 +1910,68 @@ def send(
                 )
 
 
+def recipient_lock_path(sid: str, profile: Profile) -> Path:
+    fd = private_spool_fd(create=True)
+    os.close(fd)
+    key = (
+        profile.coordination_target.paneID
+        if profile.coordination_target is not None
+        else f"{sid}-{profile.pane}"
+    )
+    safe = re.sub(r"[^0-9A-Za-z._-]", "_", key)
+    return MESSAGE_SPOOL / f"lock-{safe}.lock"
+
+
 def send_with_retry(
     sid: str,
     profile: Profile,
     message: str,
     window: str | None = None,
     progress: DeliveryProgress | None = None,
+    max_wait: float | None = None,
 ) -> int:
     """Retry only a pre-write occupied-composer refusal."""
     delivery = progress if progress is not None else DeliveryProgress()
+    if (
+        profile.coordination_target is not None
+        and profile.agent == "cursor"
+        and profile.delivery == "steer"
+        and CURSOR_MSG_ID_RE.search(message) is None
+    ):
+        message = f"[msg:{uuid.uuid4().hex[:8]}] {message}"
     try:
         prepared = normalize(profile, message)
     except KeyboardInterrupt as err:
         raise KeyboardInterrupt(
             "interrupted during message normalisation; nothing was typed"
         ) from err
+    deadline = (time.monotonic() + max_wait) if max_wait is not None else None
+    lock_file = recipient_lock_path(sid, profile)
     try:
-        for attempt in range(1, RETRY_ATTEMPTS + 1):
-            try:
-                return send(sid, profile, message, window, prepared, delivery)
-            except PromptBlocked as err:
-                if attempt == RETRY_ATTEMPTS:
-                    raise PromptBlocked(
-                        f"{err} after {RETRY_ATTEMPTS} attempts"
-                    ) from err
-                print(
-                    f"peer-chat: attempt {attempt}/{RETRY_ATTEMPTS} blocked; "
-                    f"retrying in {RETRY_DELAY:g}s: {err}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                time.sleep(RETRY_DELAY)
-        raise AssertionError("unreachable")
+        with open(lock_file, "a", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            for attempt in range(1, RETRY_ATTEMPTS + 1):
+                try:
+                    return send(sid, profile, message, window, prepared, delivery)
+                except PromptBlocked as err:
+                    unit = "attempt" if attempt == 1 else "attempts"
+                    if attempt == RETRY_ATTEMPTS or (deadline is not None and time.monotonic() >= deadline):
+                        raise PromptBlocked(
+                            f"{err} after {attempt} {unit}"
+                        ) from err
+                    sleep_for = RETRY_DELAY if deadline is None else min(RETRY_DELAY, max(0.0, deadline - time.monotonic()))
+                    if sleep_for <= 0:
+                        raise PromptBlocked(
+                            f"{err} after {attempt} {unit}"
+                        ) from err
+                    print(
+                        f"peer-chat: attempt {attempt}/{RETRY_ATTEMPTS} blocked; "
+                        f"retrying in {sleep_for:g}s: {err}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    time.sleep(sleep_for)
+            raise AssertionError("unreachable")
     except KeyboardInterrupt as wait_err:
         if delivery.phase == "not_started":
             raise KeyboardInterrupt(
@@ -2107,6 +2145,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="agterm window id or prefix (defaults to AGTERM_WINDOW_ID)",
     )
     parser.add_argument(
+        "--max-wait",
+        type=float,
+        default=None,
+        help="optional total pre-write retry budget in seconds",
+    )
+    parser.add_argument(
         "--target-command", "--command",
         type=command_name,
         metavar="NAME",
@@ -2195,7 +2239,10 @@ def run_main(progress: DeliveryProgress) -> int:
         window, sid = resolve_target(args.session, args.window, profile)
         profile = with_sender_label(sid, profile, window, args.sender, args.sender_command)
     message = read_message(args.stdin, args.message_file)
-    sent = send_with_retry(sid, profile, message, window, progress)
+    if args.max_wait is not None:
+        sent = send_with_retry(sid, profile, message, window, progress, max_wait=args.max_wait)
+    else:
+        sent = send_with_retry(sid, profile, message, window, progress)
     progress.phase = "confirmed"
     report_success(sent, progress.outcome, profile)
     return 0
@@ -2218,6 +2265,14 @@ def main() -> int:
         detail = f": {detail_text}" if detail_text else ""
         print(f"peer-chat: interrupted{detail}", file=sys.stderr)
         return 130
+    except PromptBlocked as err:
+        print(json.dumps({"delivery": "blocked_before_write"}), flush=True)
+        print(f"peer-chat: {err}", file=sys.stderr)
+        return 1
+    except ComposerDirty as err:
+        print(json.dumps({"delivery": "body_dirty"}), flush=True)
+        print(f"peer-chat: {err}", file=sys.stderr)
+        return 1
     except DeliveryAmbiguous as err:
         print(json.dumps({"delivery": "ambiguous"}), flush=True)
         print(f"peer-chat: {err}", file=sys.stderr)

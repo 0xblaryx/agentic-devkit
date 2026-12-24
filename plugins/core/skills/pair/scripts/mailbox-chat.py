@@ -34,6 +34,7 @@ AGTERMCTL = os.environ.get("AGTERMCTL") or "agtermctl"
 STATE_DIR = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library", "Application Support", "agterm-mailbox-chat")
 BODY_LIMIT = 64 * 1024
 LABEL = "[peer chat]"
+DELIVERY_LABEL = "[delivery coord]"
 REPLY_LINE = "If you answer, use mailbox-chat.py say; do not reply only to acknowledge."
 WAIT_ROUND_SECONDS = 30
 # how often a waiter checks that its Claude Code still reads it, so a successor never waits long for the lock
@@ -168,10 +169,24 @@ def pid_alive(pid: Any) -> bool:
 def render(message: dict[str, Any]) -> str:
     """the text an agent receives: chat mail as sent, any other mail marked with its bus sender."""
     body = str(message.get("body", "")).rstrip()
-    if body.startswith(LABEL):
+    if body.startswith(LABEL) or body.startswith(DELIVERY_LABEL):
         return body
     return "[agterm mailbox, not a peer chat message] from {}:\n{}".format(
         message.get("from") or "outside agterm", body)
+
+
+def compose_delivery(text: str) -> str:
+    body = text.strip()
+    if body.startswith(DELIVERY_LABEL):
+        body = body[len(DELIVERY_LABEL):].lstrip()
+    if not body:
+        raise ChatError("message is empty")
+    message = f"{DELIVERY_LABEL} {body}"
+    size = len(message.encode("utf-8"))
+    if size > BODY_LIMIT:
+        raise ChatError(f"message is {size} bytes, over agterm's {BODY_LIMIT}-byte limit; put the long part in a file "
+                        "and name its path")
+    return message
 
 
 def compose(text: str) -> str:
@@ -1011,6 +1026,21 @@ def say(text: str) -> dict[str, Any]:
     return {"sent": len(message.encode("utf-8")), **state}
 
 
+def send_to(target_sid: str, target_pane: str, text: str, label: str = "delivery") -> dict[str, Any]:
+    if not target_sid or not target_pane:
+        raise ChatError("both --session and --pane-id are required")
+    message = compose_delivery(text) if label == "delivery" else compose(text)
+    served = receiver(target_sid, target_pane)
+    state = peer_state(target_sid, target_pane, {"receiver": served}) if served != "agy" else {"receiver": served}
+    agtermctl("msg", "send", "--stdin", "--to", f"{target_sid}:{target_pane}", "--json", stdin=message)
+    if served == "agy":
+        try:
+            state["agy"] = Agy(target_sid, target_pane).doorbell()
+        except (ChatError, OSError, ValueError, subprocess.SubprocessError) as e:
+            state["agy"] = {"error": f"doorbell to agy failed, the mail waits in its mailbox: {e}"}
+    return {"sent": len(message.encode("utf-8")), "target": f"{target_sid}:{target_pane}", **state}
+
+
 def status() -> dict[str, Any]:
     sid, pane = own_identity()
     peer = other_pane(sid, pane)
@@ -1211,6 +1241,13 @@ def main(argv: list[str] | None = None) -> int:
     say_input = say_cmd.add_mutually_exclusive_group(required=True)
     say_input.add_argument("--stdin", action="store_true", help="read the message from stdin")
     say_input.add_argument("--file", metavar="PATH", help="read the message from a file, which is kept")
+    send_to_cmd = sub.add_parser("send-to", help="send a cross-session message to an explicit session:pane-id")
+    send_to_cmd.add_argument("--session", required=True, help="target session UUID")
+    send_to_cmd.add_argument("--pane-id", required=True, help="target pane UUID")
+    send_to_cmd.add_argument("--label", choices=("delivery", "chat"), default="delivery")
+    send_to_input = send_to_cmd.add_mutually_exclusive_group(required=True)
+    send_to_input.add_argument("--stdin", action="store_true")
+    send_to_input.add_argument("--file", metavar="PATH")
     sub.add_parser("status", help="the other pane and which receiver serves it")
     deliver_cmd = sub.add_parser("deliver", help="hand a codex pane's waiting mail to its thread, or ring an agy "
                                                  "pane's doorbell")
@@ -1253,6 +1290,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "say":
             result = say(read_message_file(args.file) if args.file is not None else sys.stdin.read())
+        elif args.cmd == "send-to":
+            body = read_message_file(args.file) if args.file is not None else sys.stdin.read()
+            result = send_to(args.session, args.pane_id, body, label=args.label)
         elif args.cmd == "status":
             result = status()
         elif args.cmd == "agy-register":

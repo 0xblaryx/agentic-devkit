@@ -1,8 +1,10 @@
 import json
 import math
 import os
+import pwd
 import re
 import shlex
+import sqlite3
 import sys
 import tempfile
 import time
@@ -170,9 +172,9 @@ def is_git_push(args):
     return True
 
 
-def is_gh_delivery(args):
+def gh_delivery_op(args):
     if any(tok in {"-h", "--help", "--version"} for tok in args):
-        return False
+        return None, ""
     pos = []
     skip = False
     for tok in args:
@@ -185,7 +187,18 @@ def is_gh_delivery(args):
         if tok.startswith("-"):
             continue
         pos.append(tok)
-    return pos[:2] in (["workflow", "run"], ["run", "rerun"])
+    if pos[:2] == ["workflow", "run"]:
+        return "dispatch", pos[2] if len(pos) > 2 else ""
+    if pos[:2] == ["run", "rerun"]:
+        return "rerun", pos[2] if len(pos) > 2 else ""
+    if pos[:2] == ["run", "cancel"]:
+        return "cancel", pos[2] if len(pos) > 2 else ""
+    return None, ""
+
+
+def is_gh_delivery(args):
+    op, _ = gh_delivery_op(args)
+    return op is not None
 
 
 def is_fast_gh_run_watch(args):
@@ -265,7 +278,7 @@ def is_coord_followup(tokens):
 
 
 def inspect_command(command, depth=0):
-    flags = {"delivery": False, "discovery": False, "followup": False, "fast_watch": False}
+    flags = {"delivery": False, "delivery_ops": [], "discovery": False, "followup": False, "fast_watch": False}
     if depth > 8:
         return flags
     try:
@@ -287,21 +300,26 @@ def inspect_command(command, depth=0):
             eval_args = args[1:] if args[0] == "--" else args
             if eval_args:
                 sub = inspect_command(" ".join(eval_args), depth + 1)
-                for key in flags:
+                for key in ("delivery", "discovery", "followup", "fast_watch"):
                     flags[key] = flags[key] or sub[key]
+                flags["delivery_ops"].extend(sub["delivery_ops"])
             continue
         if name in {"sh", "bash", "zsh", "fish"}:
             for idx, tok in enumerate(args):
                 if tok.startswith("-") and "c" in tok and idx + 1 < len(args):
                     sub = inspect_command(args[idx + 1], depth + 1)
-                    for key in flags:
+                    for key in ("delivery", "discovery", "followup", "fast_watch"):
                         flags[key] = flags[key] or sub[key]
+                    flags["delivery_ops"].extend(sub["delivery_ops"])
                     break
             continue
         if name == "git" and is_git_push(args):
             flags["delivery"] = True
+            flags["delivery_ops"].append(("push", ""))
         elif name == "gh" and is_gh_delivery(args):
+            op, target = gh_delivery_op(args)
             flags["delivery"] = True
+            flags["delivery_ops"].append((op, target))
         elif name == "gh" and is_fast_gh_run_watch(args):
             flags["fast_watch"] = True
         elif is_peers_discovery(cleaned):
@@ -331,13 +349,48 @@ def write_timestamp(path, now):
         pass
 
 
+def ledger_db_path():
+    override = os.environ.get("DEVKIT_DELIVERY_STATE_DIR", "").strip()
+    if override:
+        return Path(override) / "ledger.db"
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "Application Support" / "agterm-delivery-coord" / "ledger.db"
+
+
+def has_scoped_decision(sid, delivery_ops, now):
+    db = ledger_db_path()
+    if not db.is_file() or not delivery_ops:
+        return False
+    try:
+        conn = sqlite3.connect(str(db), timeout=2.0)
+        try:
+            for op, target in delivery_ops:
+                if op in {"rerun", "cancel"} and target:
+                    row = conn.execute(
+                        "SELECT 1 FROM decisions WHERE session_id = ? AND operation = ? AND run_id = ? AND expires_at >= ? LIMIT 1",
+                        (sid, op, target, now),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT 1 FROM decisions WHERE session_id = ? AND operation = ? AND expires_at >= ? LIMIT 1",
+                        (sid, op, now),
+                    ).fetchone()
+                if row is None:
+                    return False
+            return True
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+
+
 def denial_message():
+    coord_script = ROOT / "plugins/core/skills/git/scripts/delivery-coord.py"
     peers_script = ROOT / "plugins/core/skills/git/scripts/peers.py"
     coord_doc = ROOT / "plugins/core/skills/git/references/coordination.md"
     return (
-        "devkit: run fresh delivery coordination discovery before git push, gh workflow run, or gh run rerun.\n\n"
-        "Run peer discovery in its own command first, then inspect recent pane text for EVERY same-repo peer\n"
-        "(including peers whose agterm status is `completed` or idle — agents waiting on CI/deploy monitors stay idle between wakes):\n\n"
+        "devkit: obtain a delivery coordination decision before git push, gh workflow run, gh run rerun, or gh run cancel.\n\n"
+        "Use the transactional coordinator (preferred) or run fresh peer discovery first:\n\n"
+        f"  python3 {coord_script} submit|guard-rerun|guard-dispatch|guard-cancel ...\n"
         f"  python3 {peers_script} --repo <checkout>\n\n"
         f"Procedure: {coord_doc}"
     )
@@ -379,6 +432,8 @@ def check_payload(payload, now=None):
         ttl = DEFAULT_TTL
     marker = marker_path(sid)
     if flags["delivery"]:
+        if has_scoped_decision(sid, flags["delivery_ops"], current):
+            return None
         recorded = read_timestamp(marker)
         if recorded is None or (current - recorded) > ttl:
             return denial_message()

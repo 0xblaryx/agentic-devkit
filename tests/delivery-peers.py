@@ -88,11 +88,13 @@ with tempfile.TemporaryDirectory() as tmp:
             return result(fixture["trees"][args[-1]])
         if "rev-parse" in args:
             cwd = Path(args[args.index("-C") + 1])
+            if cwd.name == "nonexistent-unreadable-checkout":
+                return SimpleNamespace(returncode=128, stdout="", stderr="fatal: cannot change to directory: No such file or directory")
             if "--show-toplevel" in args:
                 return result_text(str(repo if cwd in (worktree, repo) else clone if cwd == clone else unrelated))
             common = Path("/git/common/repo.git") if cwd in (worktree, repo) else Path("/git/common/clone.git") if cwd == clone else Path("/git/common/unrelated.git")
             return result_text(str(common))
-        if args[-3:] == ["remote", "get-url", "origin"]:
+        if args[-3:] == ["remote", "get-url", "origin"] or args[-4:] == ["remote", "get-url", "--push", "origin"]:
             cwd = Path(args[args.index("-C") + 1])
             if cwd == clone:
                 remote = "git@github.com:org/repo.git?noise=hidden#fragment"
@@ -128,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def ctl_args(args):
         return args[1:-2] if args[-2:-1] == ["--socket"] else args[1:]
     assert all(ctl_args(args)[:3] == ["window", "list", "--json"] or ctl_args(args)[:2] == ["tree", "--json"] for args in ctl_calls)
-    assert all(args[0] == "git" and ("rev-parse" in args or args[-3:] == ["remote", "get-url", "origin"]) for args, _ in calls if args[0] == "git")
+    assert all(args[0] == "git" and ("rev-parse" in args or args[-4:] == ["remote", "get-url", "--push", "origin"]) for args, _ in calls if args[0] == "git")
     assert all("--window" in args for args in ctl_calls if "tree" in ctl_args(args))
     assert all(args[-2:] == ["--socket", "/tmp/test.sock"] for args in ctl_calls)
 
@@ -290,3 +292,37 @@ with tempfile.TemporaryDirectory() as tmp:
     assert code == 0 and shell_report["complete"], (code, shell_report, stderr)
     assert shell_report["unresolved"] == [], shell_report["unresolved"]
     assert len(shell_report["peers"]) == 1 and shell_report["peers"][0]["harness"] == "agy"
+
+    # A recognized agent with an unreadable checkout is reported in unresolved instead of complete=true.
+    missing_cwd_fixture = {
+        "windows": [{"id": UUIDS["window"]}],
+        "trees": {
+            UUIDS["window"]: {"result": {"tree": {"workspaces": [{"sessions": [
+                {
+                    "id": UUIDS["self_session"], "cwd": str(worktree),
+                    "foreground": ["agy"],
+                    "surfaces": [{"paneID": UUIDS["self_pane"], "kind": "left"}],
+                },
+                {
+                    "id": UUIDS["peer_session"], "cwd": str(worktree / "nonexistent-unreadable-checkout"),
+                    "foreground": ["codex"],
+                    "surfaces": [{"paneID": UUIDS["peer_pane"], "kind": "left"}],
+                },
+            ]}]}}},
+        },
+    }
+    def mocked_missing_cwd(args, **kwargs):
+        if args[0] == "agtermctl":
+            if args[1:4] == ["window", "list", "--json"]:
+                return result({"result": {"windows": missing_cwd_fixture["windows"]}})
+            if args[1:3] == ["tree", "--json"]:
+                return result(missing_cwd_fixture["trees"][args[-1]])
+        return mocked_run(args, **kwargs)
+    code, stdout, _ = run_cli(
+        ["--repo", str(worktree), "--self-session", UUIDS["self_session"], "--self-pane-id", UUIDS["self_pane"]],
+        {},
+        mocked_missing_cwd,
+    )
+    missing_report = json.loads(stdout)
+    assert code != 0 and not missing_report["complete"], missing_report
+    assert any("unreadable repository checkout" in item["reason"] for item in missing_report["unresolved"]), missing_report
