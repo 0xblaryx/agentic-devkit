@@ -1218,6 +1218,89 @@ try:
             "splitForeground": ["cursor-agent"],
         }
         assert chat.has_target(wrong_peer, claude), "a known non-Codex peer must not invalidate the target"
+
+        # Canonical pane lock shares one lock file across pair and coordination modes and bounds wait by --max-wait.
+        import fcntl as _fcntl
+        pane_uuid = "11111111-2222-3333-4444-555555555555"
+        class LockTree:
+            def ctl(self, *args, input_text=None):
+                if args[:2] == ("tree", "--json"):
+                    return json.dumps({"sessions": [{
+                        "id": "lock-session",
+                        "hasSplit": True,
+                        "foreground": ["claude"],
+                        "splitForeground": ["codex"],
+                        "surfaces": [
+                            {"kind": "left", "paneID": pane_uuid},
+                            {"kind": "right", "paneID": "99999999-8888-7777-6666-555555555555"},
+                        ],
+                    }]})
+                raise AssertionError(args)
+
+        chat.ctl = LockTree().ctl
+        with tempfile.TemporaryDirectory() as lock_dir:
+            chat.MESSAGE_SPOOL = Path(lock_dir) / "spool"
+            from dataclasses import replace as _replace
+            pair_profile = chat.target_profile("claude", None, pane="left")
+            coord_target = chat.PaneIdentity(session="lock-session", window="w1", pane="left", paneID=pane_uuid.upper(), command="claude")
+            coord_profile = _replace(pair_profile, coordination_target=coord_target)
+            pair_lock = chat.recipient_lock_path("lock-session", pair_profile, "w1")
+            coord_lock = chat.recipient_lock_path("lock-session", coord_profile, "w1")
+            assert pair_lock == coord_lock, (pair_lock, coord_lock)
+            assert pane_uuid in pair_lock.name
+
+            with open(pair_lock, "a", encoding="utf-8") as held:
+                _fcntl.flock(held.fileno(), _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+                try:
+                    chat.send_with_retry = original_send_with_retry
+                    try:
+                        chat.send_with_retry("lock-session", pair_profile, "hello", "w1", max_wait=0.1)
+                    except chat.PromptBlocked as err:
+                        assert "recipient lock busy" in str(err), err
+                    else:
+                        raise AssertionError("held recipient lock must time out under max_wait")
+                finally:
+                    _fcntl.flock(held.fileno(), _fcntl.LOCK_UN)
+
+            # Already-expired deadline must fail before calling send().
+            send_calls = []
+            orig_send = chat.send
+            try:
+                def fail_if_called(*args, **kwargs):
+                    send_calls.append(args)
+                    return 1
+                chat.send = fail_if_called
+                try:
+                    chat.send_with_retry("lock-session", pair_profile, "hello", "w1", max_wait=0.0)
+                except chat.PromptBlocked:
+                    pass
+                else:
+                    raise AssertionError("zero max_wait must refuse before send")
+                assert not send_calls, send_calls
+
+                # Cursor steering coordination keeps [msg:...] at the start of the normalized prepared text even for JSON-enveloped paths/mentions.
+                captured_typed = []
+                def capture_cursor_send(sid, profile, message, window, prepared, delivery, deadline=None):
+                    captured_typed.append(prepared)
+                    return len(message)
+                chat.send = capture_cursor_send
+                cursor_coord = _replace(
+                    chat.target_profile("cursor", None, pane="left", queue=False),
+                    coordination_target=chat.PaneIdentity(session="lock-session", window="w1", pane="left", paneID=pane_uuid, command="cursor-agent"),
+                )
+                long_body = ("check /tmp/deploy.log with @reviewer " * 4) + "[event:deadbeef]"
+                chat.send_with_retry("lock-session", cursor_coord, long_body, "w1", max_wait=1.0)
+                assert len(captured_typed) == 1
+                typed = captured_typed[0]
+                prefix_after_label = typed[len(cursor_coord.label):]
+                assert prefix_after_label.startswith("[msg:"), prefix_after_label
+                assert chat.CURSOR_JSON_PREFIX in typed, typed
+                clipped = typed[:70] + "…"
+                assert chat.cursor_owns_followup((clipped,), typed), clipped
+                wrong_msg = typed.replace(prefix_after_label[:14], "[msg:00000000]")[:70] + "…"
+                assert not chat.cursor_owns_followup((wrong_msg,), typed)
+            finally:
+                chat.send = orig_send
     finally:
         chat.MESSAGE_SPOOL = original_spool
         chat.send_with_retry = original_send_with_retry

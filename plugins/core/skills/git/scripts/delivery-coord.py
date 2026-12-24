@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import fnmatch
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[5]
 MAILBOX_SCRIPT = ROOT / "plugins/core/skills/pair/scripts/mailbox-chat.py"
 PEER_CHAT_SCRIPT = ROOT / "plugins/core/skills/pair/scripts/peer-chat.py"
 DEFAULT_LEASE_TTL = 1200.0
@@ -28,6 +29,7 @@ DEFAULT_BATCH_WINDOW = 45.0
 DEFAULT_MAX_BATCH_WAIT = 90.0
 MIN_WATCH_INTERVAL = 20
 ACTIVE_RUN_STATUSES = {"queued", "pending", "in_progress", "waiting", "requested"}
+RESERVED_DISPATCH_FIELDS = {"branch", "expected_sha", "build_run_id"}
 
 
 def state_dir() -> Path:
@@ -79,6 +81,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
             active_run_id TEXT NOT NULL DEFAULT '',
             active_run_attempt INTEGER NOT NULL DEFAULT 0,
             active_head_sha TEXT NOT NULL DEFAULT '',
+            pinned_sha TEXT NOT NULL DEFAULT '',
             green_run_id TEXT NOT NULL DEFAULT '',
             green_head_sha TEXT NOT NULL DEFAULT '',
             batch_window_until REAL NOT NULL DEFAULT 0,
@@ -114,12 +117,19 @@ def init_schema(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS decisions (
             decision_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
+            agterm_session_id TEXT NOT NULL DEFAULT '',
+            agterm_pane_id TEXT NOT NULL DEFAULT '',
             resource_key TEXT NOT NULL,
             repo_remote TEXT NOT NULL DEFAULT '',
             branch TEXT NOT NULL DEFAULT '',
             destination TEXT NOT NULL DEFAULT '',
+            workflow TEXT NOT NULL DEFAULT '',
             operation TEXT NOT NULL,
+            operation_id TEXT NOT NULL DEFAULT '',
+            artifact_scope TEXT NOT NULL DEFAULT '',
             run_id TEXT NOT NULL DEFAULT '',
+            build_run_id TEXT NOT NULL DEFAULT '',
+            run_attempt INTEGER NOT NULL DEFAULT 0,
             expected_sha TEXT NOT NULL DEFAULT '',
             generation INTEGER NOT NULL DEFAULT 0,
             expires_at REAL NOT NULL,
@@ -151,6 +161,35 @@ def init_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_notifications_intent ON notifications(intent_id, status);
         """
     )
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        dec_cols = {r["name"] for r in conn.execute("PRAGMA table_info(decisions)").fetchall()}
+        for col, ddl in (
+            ("agterm_session_id", "TEXT NOT NULL DEFAULT ''"),
+            ("agterm_pane_id", "TEXT NOT NULL DEFAULT ''"),
+            ("workflow", "TEXT NOT NULL DEFAULT ''"),
+            ("operation_id", "TEXT NOT NULL DEFAULT ''"),
+            ("artifact_scope", "TEXT NOT NULL DEFAULT ''"),
+            ("build_run_id", "TEXT NOT NULL DEFAULT ''"),
+            ("run_attempt", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in dec_cols:
+                try:
+                    conn.execute(f"ALTER TABLE decisions ADD COLUMN {col} {ddl}")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
+        res_cols = {r["name"] for r in conn.execute("PRAGMA table_info(resources)").fetchall()}
+        if "pinned_sha" not in res_cols:
+            try:
+                conn.execute("ALTER TABLE resources ADD COLUMN pinned_sha TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def run_cmd(argv: list[str], cwd: str | None = None, timeout: float = 30.0, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -206,9 +245,7 @@ def repo_remote(repo_path: str) -> str:
 
 
 def github_slug(remote: str) -> str:
-    if remote.startswith("github.com/"):
-        return remote[len("github.com/"):]
-    return ""
+    return remote[len("github.com/"):] if remote.startswith("github.com/") else ""
 
 
 def git_is_ancestor(repo_path: str, ancestor: str, descendant: str) -> bool | None:
@@ -238,6 +275,20 @@ def git_remote_tip(repo_path: str, branch: str) -> str:
     return ""
 
 
+def scope_tokens(scope: str) -> set[str]:
+    return {item.strip().lower() for item in scope.split(",") if item.strip()}
+
+
+def scope_covers(deployed_scope: str, required_scope: str) -> bool:
+    dep = scope_tokens(deployed_scope or "all")
+    req = scope_tokens(required_scope or "all")
+    if "all" in dep:
+        return True
+    if not req or "all" in req:
+        return False
+    return req.issubset(dep)
+
+
 def make_resource_key(remote: str, branch: str, destination: str, kind: str) -> str:
     if destination:
         return f"dest:{destination}"
@@ -248,16 +299,42 @@ def row_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
+def resolve_session_ids(explicit_session: str) -> tuple[str, str]:
+    agterm_sid = os.environ.get("AGTERM_SESSION_ID", "").strip()
+    session_id = explicit_session.strip() or agterm_sid or f"local-{os.getpid()}"
+    return session_id, agterm_sid
+
+
+def infer_harness_and_command(explicit_harness: str, explicit_command: str) -> tuple[str, str]:
+    harness = (explicit_harness or os.environ.get("AGTERM_HARNESS", "")).strip().lower()
+    if not harness:
+        if os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+            harness = "agy"
+        elif os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+            harness = "claude"
+        elif os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_CI"):
+            harness = "codex"
+    command = (explicit_command or os.environ.get("AGTERM_COMMAND", "") or harness).strip()
+    return harness, command
+
+
 def issue_decision(
     conn: sqlite3.Connection,
     *,
     session_id: str,
+    agterm_session_id: str = "",
+    agterm_pane_id: str = "",
     resource_key: str,
     repo_remote_val: str,
     branch: str,
     destination: str,
+    workflow: str = "",
     operation: str,
+    operation_id: str = "",
+    artifact_scope: str = "",
     run_id: str = "",
+    build_run_id: str = "",
+    run_attempt: int = 0,
     expected_sha: str = "",
     generation: int = 0,
     ttl: float = DEFAULT_DECISION_TTL,
@@ -268,13 +345,13 @@ def issue_decision(
     conn.execute(
         """
         INSERT INTO decisions(
-            decision_id, session_id, resource_key, repo_remote, branch, destination,
-            operation, run_id, expected_sha, generation, expires_at, consumed_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+            decision_id, session_id, agterm_session_id, agterm_pane_id, resource_key, repo_remote, branch, destination,
+            workflow, operation, operation_id, artifact_scope, run_id, build_run_id, run_attempt, expected_sha, generation, expires_at, consumed_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
         """,
         (
-            decision_id, session_id, resource_key, repo_remote_val, branch, destination,
-            operation, run_id, expected_sha, generation, ts + ttl, ts,
+            decision_id, session_id, agterm_session_id, agterm_pane_id.strip().lower(), resource_key, repo_remote_val, branch, destination,
+            workflow, operation, operation_id, artifact_scope, run_id, build_run_id, int(run_attempt or 0), expected_sha, generation, ts + ttl, ts,
         ),
     )
     return decision_id
@@ -298,16 +375,32 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
     remote = args.remote or repo_remote(args.repo)
     kind = "deploy_dest" if args.destination else "git_ref"
     res_key = args.resource or make_resource_key(remote, args.branch, args.destination or "", kind)
-    session_id = args.session or os.environ.get("AGTERM_SESSION_ID", "") or f"local-{os.getpid()}"
+    session_id, agterm_sid = resolve_session_ids(args.session)
     pane_id = args.pane_id or os.environ.get("AGTERM_PANE_ID", "")
     window_id = args.window or os.environ.get("AGTERM_WINDOW_ID", "")
     pane = args.pane or os.environ.get("AGTERM_PANE", "") or "left"
-    intent_id = args.intent_id or f"int-{uuid.uuid4().hex[:12]}"
+    harness, command = infer_harness_and_command(args.harness, args.command)
+    args.harness = harness
+    args.command = command
 
     conn = connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (res_key,)).fetchone()
+        prior_intent = None
+        if args.intent_id:
+            prior_intent = conn.execute("SELECT * FROM intents WHERE intent_id = ?", (args.intent_id,)).fetchone()
+        else:
+            prior_intent = conn.execute(
+                """
+                SELECT * FROM intents
+                WHERE resource_key = ? AND session_id = ? AND pane_id = ? AND required_sha = ? AND artifact_scope = ?
+                  AND status NOT IN ('delivered', 'failed')
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (res_key, session_id, pane_id, args.required_sha, args.artifact_scope),
+            ).fetchone()
+        intent_id = args.intent_id or (prior_intent["intent_id"] if prior_intent is not None else f"int-{uuid.uuid4().hex[:12]}")
 
         if args.already_deployed_sha:
             included = git_is_ancestor(args.repo, args.required_sha, args.already_deployed_sha)
@@ -368,12 +461,12 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
         if args.runner_busy and not green_ready and not owner_active and args.batch_window > 0:
             oldest = float(existing["oldest_intent_at"]) or now
             window_until = float(existing["batch_window_until"])
-            target_until = min(now + args.batch_window, oldest + args.max_wait)
-            if window_until <= 0:
-                window_until = target_until
-            else:
-                window_until = min(max(window_until, target_until), oldest + args.max_wait)
-            if now < window_until:
+            is_retry_same_intent = prior_intent is not None
+            if window_until <= 0 and not is_retry_same_intent:
+                window_until = min(now + args.batch_window, oldest + args.max_wait)
+            elif not is_retry_same_intent and now < window_until:
+                window_until = min(max(window_until, now + args.batch_window), oldest + args.max_wait)
+            if window_until > now:
                 conn.execute(
                     """
                     UPDATE resources
@@ -393,7 +486,9 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                     (
                         intent_id, res_key, args.repo, remote, args.branch, args.destination or "",
                         args.required_sha, args.artifact_scope, session_id, pane_id, window_id, pane,
-                        args.harness, args.command, now, now,
+                        args.harness, args.command,
+                        float(prior_intent["created_at"]) if prior_intent is not None else now,
+                        now,
                     ),
                 )
                 conn.execute("COMMIT")
@@ -417,7 +512,9 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                 (
                     intent_id, res_key, args.repo, remote, args.branch, args.destination or "",
                     args.required_sha, args.artifact_scope, session_id, pane_id, window_id, pane,
-                    args.harness, args.command, now, now,
+                    args.harness, args.command,
+                    float(prior_intent["created_at"]) if prior_intent is not None else now,
+                    now,
                 ),
             )
             conn.execute("COMMIT")
@@ -446,7 +543,10 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
         active_sha = args.active_head_sha or existing["active_head_sha"] or args.required_sha
         green_run = args.green_run_id or existing["green_run_id"]
         green_sha = args.green_sha or existing["green_head_sha"]
-        new_state = "ready_to_deploy" if green_ready else ("building" if active_run else "claimed")
+        if existing["operation_id"] and existing["state"] in {"deploying", "reconcile_needed"}:
+            new_state = existing["state"]
+        else:
+            new_state = "ready_to_deploy" if green_ready else ("building" if active_run else "claimed")
         conn.execute(
             """
             UPDATE resources
@@ -473,23 +573,28 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
             (
                 intent_id, res_key, args.repo, remote, args.branch, args.destination or "",
                 args.required_sha, args.artifact_scope, session_id, pane_id, window_id, pane,
-                args.harness, args.command, "building" if active_run else "ready", now, now,
+                args.harness, args.command, "building" if active_run else "ready",
+                float(prior_intent["created_at"]) if prior_intent is not None else now,
+                now,
             ),
         )
-        op = "dispatch" if args.destination else "push"
-        decision_id = issue_decision(
-            conn,
-            session_id=session_id,
-            resource_key=res_key,
-            repo_remote_val=remote,
-            branch=args.branch,
-            destination=args.destination or "",
-            operation=op,
-            run_id=green_run if green_ready else active_run,
-            expected_sha=green_sha if green_ready else args.required_sha,
-            generation=generation,
-            now=now,
-        )
+        decision_id = ""
+        if not args.destination:
+            decision_id = issue_decision(
+                conn,
+                session_id=session_id,
+                agterm_session_id=agterm_sid,
+                agterm_pane_id=pane_id,
+                resource_key=res_key,
+                repo_remote_val=remote,
+                branch=args.branch,
+                destination="",
+                operation="push",
+                run_id=active_run,
+                expected_sha=args.required_sha,
+                generation=generation,
+                now=now,
+            )
         passengers = [
             dict(r)
             for r in conn.execute(
@@ -502,17 +607,21 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
             ).fetchall()
         ]
         conn.execute("COMMIT")
-        return {
+        out: dict[str, Any] = {
             "decision": "owner",
             "intent_id": intent_id,
             "resource_key": res_key,
             "generation": generation,
-            "decision_id": decision_id,
             "green_ready": green_ready,
             "green_run_id": green_run,
             "green_head_sha": green_sha,
             "passengers": passengers,
         }
+        if decision_id:
+            out["decision_id"] = decision_id
+        else:
+            out["next_step"] = "run guard-dispatch to reserve and authorize deployment dispatch"
+        return out
     except Exception:
         conn.execute("ROLLBACK")
         raise
@@ -537,13 +646,19 @@ def cmd_resume(args: argparse.Namespace) -> dict[str, Any]:
                 ).fetchall()
             ]
             lease_expired = res is None or float(res["lease_expires_at"]) <= now
+            is_live_owner = (
+                res is not None
+                and not lease_expired
+                and res["owner_session"] == intent["session_id"]
+                and (not res["owner_pane_id"] or not intent["pane_id"] or res["owner_pane_id"] == intent["pane_id"])
+            )
             if intent["status"] == "delivered":
                 next_action = "verify_live"
             elif intent["status"] == "failed":
                 next_action = "triage_failure"
             elif res is not None and res["state"] == "coalescing" and float(res["batch_window_until"]) > now:
                 next_action = "coalesce_wait"
-            elif intent["role"] == "owner":
+            elif is_live_owner:
                 next_action = "own_rollout"
             elif lease_expired:
                 next_action = "takeover_eligible"
@@ -554,12 +669,11 @@ def cmd_resume(args: argparse.Namespace) -> dict[str, Any]:
                 "intent": dict(intent),
                 "resource": row_dict(res),
                 "notifications": notifs,
+                "is_live_owner": is_live_owner,
                 "next_action": next_action,
             }
 
-        session_id = args.session or os.environ.get("AGTERM_SESSION_ID", "")
-        if not session_id:
-            return {"found": False, "error": "provide --intent or --session"}
+        session_id, _ = resolve_session_ids(args.session)
         rows = [
             dict(r)
             for r in conn.execute(
@@ -574,10 +688,11 @@ def cmd_resume(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_claim(args: argparse.Namespace) -> dict[str, Any]:
     now = time.time()
-    session_id = args.session or os.environ.get("AGTERM_SESSION_ID", "") or f"local-{os.getpid()}"
+    session_id, _ = resolve_session_ids(args.session)
     pane_id = args.pane_id or os.environ.get("AGTERM_PANE_ID", "")
     window_id = args.window or os.environ.get("AGTERM_WINDOW_ID", "")
     pane = args.pane or os.environ.get("AGTERM_PANE", "") or "left"
+    harness, command = infer_harness_and_command(args.harness, args.command)
 
     conn = connect()
     try:
@@ -588,7 +703,7 @@ def cmd_claim(args: argparse.Namespace) -> dict[str, Any]:
             return {"claimed": False, "reason": "resource_not_found"}
         current_gen = int(res["generation"])
         same_owner = res["owner_session"] == session_id and (
-            not res["owner_pane_id"] or not pane_id or res["owner_pane_id"] == pane_id
+            not res["owner_pane_id"] or not pane_id or res["owner_pane_id"].lower() == pane_id.lower()
         )
         expired = float(res["lease_expires_at"]) <= now
         if args.expected_generation is not None and current_gen != args.expected_generation:
@@ -604,15 +719,25 @@ def cmd_claim(args: argparse.Namespace) -> dict[str, Any]:
                 "current_generation": current_gen,
             }
         new_gen = current_gen if same_owner else current_gen + 1
+        if not harness or not command:
+            prior = conn.execute(
+                "SELECT harness, command, window_id FROM intents WHERE resource_key = ? AND session_id = ? ORDER BY updated_at DESC LIMIT 1",
+                (args.resource, session_id),
+            ).fetchone()
+            if prior is not None:
+                harness = harness or prior["harness"]
+                command = command or prior["command"]
+                window_id = window_id or prior["window_id"]
         conn.execute(
             """
             UPDATE resources
             SET owner_session = ?, owner_pane_id = ?, owner_window = ?, owner_pane = ?,
-                owner_harness = ?, owner_command = ?, generation = ?, lease_expires_at = ?, updated_at = ?
+                owner_harness = ?, owner_command = ?, generation = ?, lease_expires_at = ?,
+                updated_at = ?
             WHERE resource_key = ?
             """,
             (
-                session_id, pane_id, window_id, pane, args.harness, args.command,
+                session_id, pane_id, window_id, pane, harness, command,
                 new_gen, now + args.lease_ttl, now, args.resource,
             ),
         )
@@ -622,6 +747,108 @@ def cmd_claim(args: argparse.Namespace) -> dict[str, Any]:
             "resource_key": args.resource,
             "generation": new_gen,
             "lease_expires_at": now + args.lease_ttl,
+            "state": res["state"],
+            "pending_operation_id": res["operation_id"],
+        }
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
+    now = time.time()
+    session_id, _ = resolve_session_ids(args.session)
+    pane_id = (args.pane_id or os.environ.get("AGTERM_PANE_ID", "")).strip()
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        res = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (args.resource,)).fetchone()
+        if res is None:
+            conn.execute("ROLLBACK")
+            return {"released": False, "reason": "resource_not_found"}
+        if args.generation is not None and int(res["generation"]) != args.generation:
+            conn.execute("ROLLBACK")
+            return {"released": False, "reason": "stale_generation", "current_generation": int(res["generation"])}
+        owner_pane = str(res["owner_pane_id"] or "").strip()
+        pane_matches = not owner_pane or (bool(pane_id) and owner_pane.lower() == pane_id.lower())
+        if (
+            not args.force
+            and res["owner_session"]
+            and float(res["lease_expires_at"]) > now
+            and (res["owner_session"] != session_id or not pane_matches)
+        ):
+            conn.execute("ROLLBACK")
+            return {"released": False, "reason": "not_owner", "owner_session": res["owner_session"], "owner_pane_id": owner_pane}
+        if not args.force and res["operation_id"] and args.reconcile_op != res["operation_id"]:
+            conn.execute("ROLLBACK")
+            return {
+                "released": False,
+                "reason": "pending_operation_requires_reconciliation",
+                "operation_id": res["operation_id"],
+            }
+        sender = sender_from_resource(res)
+        delivered_count = 0
+        requeued_count = 0
+        intents = conn.execute(
+            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
+            (args.resource,),
+        ).fetchall()
+        for intent in intents:
+            if args.delivered_sha:
+                anc = True if args.assume_descendants else git_is_ancestor(args.repo or intent["repo_root"], intent["required_sha"], args.delivered_sha)
+                if (anc is True or intent["required_sha"] == args.delivered_sha) and scope_covers(args.deployed_scope, intent["artifact_scope"]):
+                    conn.execute(
+                        "UPDATE intents SET status = 'delivered', delivered_sha = ?, delivered_run_id = ?, updated_at = ? WHERE intent_id = ?",
+                        (args.delivered_sha, args.run_id or "", now, intent["intent_id"]),
+                    )
+                    iid = intent["intent_id"]
+                    event_id = f"evt-{hashlib.sha256(f'{iid}:{args.delivered_sha}:release'.encode()).hexdigest()[:12]}"
+                    payload = {
+                        "type": "delivery_completed",
+                        "summary": f"Delivered {args.delivered_sha[:12]} on {args.resource}",
+                        "run_id": args.run_id or "",
+                        "sha": args.delivered_sha,
+                        "scope": args.deployed_scope,
+                        "resource_key": args.resource,
+                    }
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO notifications(
+                            event_id, intent_id, session_id, pane_id, window_id, pane, harness, command,
+                            payload_json, status, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                        """,
+                        (
+                            event_id, iid, intent["session_id"], intent["pane_id"],
+                            intent["window_id"], intent["pane"], intent["harness"], intent["command"],
+                            json.dumps(payload, sort_keys=True), now, now,
+                        ),
+                    )
+                    delivered_count += 1
+                    continue
+            conn.execute(
+                "UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?",
+                (now, intent["intent_id"]),
+            )
+            requeued_count += 1
+        conn.execute(
+            """
+            UPDATE resources
+            SET lease_expires_at = 0, operation_id = '', state = ?, updated_at = ?
+            WHERE resource_key = ?
+            """,
+            ("deployed" if args.delivered_sha else "idle", now, args.resource),
+        )
+        conn.execute("COMMIT")
+        notifications = drain_pending_notifications(conn, args.resource, sender) if (delivered_count and not args.no_notify) else []
+        return {
+            "released": True,
+            "resource_key": args.resource,
+            "delivered_intents": delivered_count,
+            "requeued_intents": requeued_count,
+            "notifications": notifications,
         }
     except Exception:
         conn.execute("ROLLBACK")
@@ -664,10 +891,101 @@ def load_gh_run(repo_path: str, remote: str, run_id: str, run_json: str | None) 
     return parsed if isinstance(parsed, dict) else {}
 
 
+def resolve_workflow_path(repo_path: str, workflow_file: str) -> Path | None:
+    if not workflow_file:
+        return None
+    wf = Path(workflow_file)
+    if wf.is_absolute():
+        return wf if wf.is_file() else None
+    if not repo_path:
+        return None
+    direct = Path(repo_path) / wf
+    if direct.is_file():
+        return direct
+    under_wf = Path(repo_path) / ".github" / "workflows" / wf
+    return under_wf if under_wf.is_file() else None
+
+
+def workflow_has_push_trigger(repo_path: str, workflow_file: str) -> bool | None:
+    wf = resolve_workflow_path(repo_path, workflow_file)
+    if wf is None:
+        return None
+    text = wf.read_text(encoding="utf-8", errors="ignore")
+    return bool(re.search(r"^\s*push\s*:", text, re.MULTILINE))
+
+
+def workflow_push_paths(repo_path: str, workflow_file: str) -> list[str] | None:
+    wf = resolve_workflow_path(repo_path, workflow_file)
+    if wf is None:
+        return None
+    text = wf.read_text(encoding="utf-8", errors="ignore")
+    paths: list[str] = []
+    in_paths = False
+    base_indent = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if not in_paths:
+            if stripped == "paths:":
+                in_paths = True
+                base_indent = indent
+            continue
+        if indent <= base_indent:
+            break
+        if stripped.startswith("- "):
+            val = stripped[2:].strip().strip("'\"")
+            if val:
+                paths.append(val)
+    return paths or None
+
+
+def diff_triggers_workflow(repo_path: str, base_sha: str, tip_sha: str, workflow_file: str) -> bool | None:
+    patterns = workflow_push_paths(repo_path, workflow_file)
+    if not patterns or not repo_path or not base_sha or not tip_sha:
+        return None
+    res = run_cmd(["git", "-C", repo_path, "diff", "--name-only", f"{base_sha}..{tip_sha}"], timeout=8.0)
+    if res.returncode != 0:
+        return None
+    changed = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    if not changed:
+        return False
+    for file_path in changed:
+        for pat in patterns:
+            if pat.endswith("/**") and file_path.startswith(pat[:-3]):
+                return True
+            if fnmatch.fnmatch(file_path, pat):
+                return True
+    return False
+
+
+def find_workflow_file(repo_path: str, workflow_name: str, explicit_file: str) -> str:
+    if explicit_file:
+        return explicit_file
+    if not repo_path or not workflow_name:
+        return ""
+    wf_dir = Path(repo_path) / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return ""
+    direct = wf_dir / workflow_name
+    if direct.is_file():
+        return str(direct)
+    target = workflow_name.strip().casefold()
+    for path in sorted(wf_dir.glob("*.y*ml")):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for line in text.splitlines()[:20]:
+            m = re.match(r"^\s*name\s*:\s*(.+?)\s*$", line)
+            if m and m.group(1).strip().strip("'\"").casefold() == target:
+                return str(path)
+    return ""
+
+
 def cmd_guard_rerun(args: argparse.Namespace) -> dict[str, Any]:
     now = time.time()
     remote = args.remote or repo_remote(args.repo)
-    session_id = args.session or os.environ.get("AGTERM_SESSION_ID", "") or f"local-{os.getpid()}"
+    session_id, agterm_sid = resolve_session_ids(args.session)
+    pane_id = (args.pane_id or os.environ.get("AGTERM_PANE_ID", "")).strip()
     run_info = load_gh_run(args.repo, remote, args.run_id, args.gh_run_json)
     run_sha = str(run_info.get("headSha") or "")
     workflow_name = args.workflow or str(run_info.get("workflowName") or "")
@@ -679,12 +997,12 @@ def cmd_guard_rerun(args: argparse.Namespace) -> dict[str, Any]:
     remote_tip = args.remote_tip if args.remote_tip is not None else git_remote_tip(args.repo, branch)
 
     def covers(candidate_sha: str) -> bool:
-        if not candidate_sha:
+        if not candidate_sha or not required_sha:
             return False
-        if candidate_sha == required_sha or candidate_sha == run_sha:
+        if candidate_sha == required_sha:
             return True
         if args.assume_descendants:
-            return True
+            return candidate_sha != run_sha or required_sha == run_sha
         anc = git_is_ancestor(args.repo, required_sha, candidate_sha)
         return anc is True
 
@@ -717,8 +1035,22 @@ def cmd_guard_rerun(args: argparse.Namespace) -> dict[str, Any]:
             }
 
     if remote_tip and run_sha and remote_tip != run_sha:
-        anc = True if args.assume_descendants else git_is_ancestor(args.repo, run_sha, remote_tip)
-        if anc is not False:
+        tip_already_ran = any(str(item.get("headSha") or "") == remote_tip for item in runs)
+        anc = True if args.assume_descendants else git_is_ancestor(args.repo, required_sha, remote_tip)
+        wf_file = find_workflow_file(args.repo, workflow_name, args.workflow_file)
+        has_push = workflow_has_push_trigger(args.repo, wf_file) if wf_file else None
+        has_path_filter = bool(workflow_push_paths(args.repo, wf_file)) if wf_file else False
+        triggers = diff_triggers_workflow(args.repo, run_sha, remote_tip, wf_file) if has_path_filter else None
+        should_wait = (
+            not tip_already_ran
+            and anc is True
+            and has_push is not False
+            and (
+                (has_path_filter and triggers is True)
+                or (not has_path_filter and (has_push is True or args.assume_descendants))
+            )
+        )
+        if should_wait:
             conn = connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -744,24 +1076,38 @@ def cmd_guard_rerun(args: argparse.Namespace) -> dict[str, Any]:
                 "stale_head_sha": run_sha,
             }
 
-    conn = connect()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        decision_id = issue_decision(
-            conn,
-            session_id=session_id,
-            resource_key=res_key,
-            repo_remote_val=remote,
-            branch=branch,
-            destination="",
-            operation="rerun",
-            run_id=str(args.run_id),
-            expected_sha=run_sha,
-            now=now,
-        )
-        conn.execute("COMMIT")
-    finally:
-        conn.close()
+    if args.required_sha and not covers(run_sha):
+        return {
+            "decision": "blocked",
+            "reason": "run_does_not_cover_required_sha",
+            "run_id": str(args.run_id),
+            "run_sha": run_sha,
+            "required_sha": args.required_sha,
+        }
+
+    decision_id = ""
+    if not args.execute:
+        conn = connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            decision_id = issue_decision(
+                conn,
+                session_id=session_id,
+                agterm_session_id=agterm_sid,
+                agterm_pane_id=pane_id,
+                resource_key=res_key,
+                repo_remote_val=remote,
+                branch=branch,
+                destination="",
+                workflow=workflow_name,
+                operation="rerun",
+                run_id=str(args.run_id),
+                expected_sha=run_sha,
+                now=now,
+            )
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
 
     result: dict[str, Any] = {
         "decision": "allow_rerun",
@@ -783,34 +1129,45 @@ def cmd_guard_rerun(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def validate_dispatch_fields(fields: list[str]) -> list[tuple[str, str]]:
+    parsed: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in fields:
+        if "=" not in raw:
+            raise ValueError(f"invalid --field {raw!r}; expected KEY=VALUE")
+        key, val = raw.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ValueError(f"empty key in --field {raw!r}")
+        if key in RESERVED_DISPATCH_FIELDS:
+            raise ValueError(f"--field cannot override coordinator-owned key {key!r}")
+        if key in seen:
+            raise ValueError(f"duplicate --field key {key!r}")
+        seen.add(key)
+        parsed.append((key, val))
+    return parsed
+
+
 def cmd_guard_dispatch(args: argparse.Namespace) -> dict[str, Any]:
     now = time.time()
+    validated_fields = validate_dispatch_fields(args.field)
     remote = args.remote or repo_remote(args.repo)
     res_key = args.resource or make_resource_key(remote, args.branch, args.destination, "deploy_dest")
-    session_id = args.session or os.environ.get("AGTERM_SESSION_ID", "") or f"local-{os.getpid()}"
+    session_id, agterm_sid = resolve_session_ids(args.session)
     pane_id = args.pane_id or os.environ.get("AGTERM_PANE_ID", "")
     op_id = args.operation_id or f"op-{uuid.uuid4().hex[:12]}"
 
-    runs = load_gh_runs(args.repo, remote, args.branch, args.workflow, args.gh_runs_json)
-    for item in runs:
-        if item.get("status") in ACTIVE_RUN_STATUSES:
-            return {
-                "decision": "already_in_flight",
-                "reason": "matching deployment workflow already queued or running",
-                "run_id": str(item.get("databaseId") or ""),
-                "head_sha": str(item.get("headSha") or ""),
-                "resource_key": res_key,
-            }
-
+    prior_pinned_sha = ""
     conn = connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         res = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (res_key,)).fetchone()
         if res is not None:
+            prior_pinned_sha = str(res["pinned_sha"] or "")
             current_gen = int(res["generation"])
             owner_active = bool(res["owner_session"]) and float(res["lease_expires_at"]) > now
             same_owner = owner_active and res["owner_session"] == session_id and (
-                not res["owner_pane_id"] or not pane_id or res["owner_pane_id"] == pane_id
+                not res["owner_pane_id"] or not pane_id or res["owner_pane_id"].lower() == pane_id.lower()
             )
             if args.generation is not None and args.generation < current_gen:
                 conn.execute("ROLLBACK")
@@ -824,15 +1181,27 @@ def cmd_guard_dispatch(args: argparse.Namespace) -> dict[str, Any]:
                     "owner_pane_id": res["owner_pane_id"],
                     "operation_id": res["operation_id"],
                 }
+            if res["operation_id"] and args.reconcile_op != res["operation_id"]:
+                conn.execute("ROLLBACK")
+                return {
+                    "decision": "blocked",
+                    "reason": "pending_operation_requires_reconciliation",
+                    "operation_id": res["operation_id"],
+                    "state": res["state"],
+                }
             new_gen = current_gen if same_owner else current_gen + 1
+            conn.execute(
+                "UPDATE decisions SET consumed_at = ? WHERE resource_key = ? AND operation = 'dispatch' AND consumed_at IS NULL",
+                (now, res_key),
+            )
             conn.execute(
                 """
                 UPDATE resources
                 SET owner_session = ?, owner_pane_id = ?, generation = ?, lease_expires_at = ?,
-                    active_head_sha = ?, operation_id = ?, state = 'deploying', updated_at = ?
+                    active_head_sha = ?, pinned_sha = ?, operation_id = ?, state = 'reconcile_needed', updated_at = ?
                 WHERE resource_key = ?
                 """,
-                (session_id, pane_id, new_gen, now + args.lease_ttl, args.expected_sha, op_id, now, res_key),
+                (session_id, pane_id, new_gen, now + args.lease_ttl, args.expected_sha, args.expected_sha, op_id, now, res_key),
             )
         else:
             new_gen = 1
@@ -841,28 +1210,88 @@ def cmd_guard_dispatch(args: argparse.Namespace) -> dict[str, Any]:
                 INSERT INTO resources(
                     resource_key, kind, repo_remote, branch, destination,
                     owner_session, owner_pane_id, generation, lease_expires_at,
-                    active_head_sha, operation_id, state, updated_at
-                ) VALUES (?, 'deploy_dest', ?, ?, ?, ?, ?, 1, ?, ?, ?, 'deploying', ?)
+                    active_head_sha, pinned_sha, operation_id, state, updated_at
+                ) VALUES (?, 'deploy_dest', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'reconcile_needed', ?)
                 """,
-                (res_key, remote, args.branch, args.destination, session_id, pane_id, now + args.lease_ttl, args.expected_sha, op_id, now),
+                (res_key, remote, args.branch, args.destination, session_id, pane_id, now + args.lease_ttl, args.expected_sha, args.expected_sha, op_id, now),
             )
-        decision_id = issue_decision(
-            conn,
-            session_id=session_id,
-            resource_key=res_key,
-            repo_remote_val=remote,
-            branch=args.branch,
-            destination=args.destination,
-            operation="dispatch",
-            run_id=args.build_run_id or "",
-            expected_sha=args.expected_sha,
-            generation=new_gen,
-            now=now,
-        )
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
+        conn.close()
         raise
+
+    field_map = dict(validated_fields)
+    effective_scope = args.artifact_scope.strip().lower()
+    if not effective_scope:
+        if field_map.get("brand_all", "").strip().lower() == "true":
+            effective_scope = "all"
+        elif field_map.get("brands", "").strip():
+            effective_scope = field_map["brands"].strip().lower()
+        else:
+            checked = [k[len("brand_"):].lower() for k, v in field_map.items() if k.startswith("brand_") and k != "brand_all" and v.strip().lower() == "true"]
+            if checked:
+                effective_scope = ",".join(sorted(checked))
+            elif field_map.get("target", "").strip():
+                effective_scope = field_map["target"].strip().lower()
+
+    try:
+        runs = load_gh_runs(args.repo, remote, args.branch, args.workflow, args.gh_runs_json)
+        for item in runs:
+            if item.get("status") in ACTIVE_RUN_STATUSES:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """
+                    UPDATE resources
+                    SET active_run_id = ?, pinned_sha = ?, state = 'deploying', updated_at = ?
+                    WHERE resource_key = ? AND generation = ? AND operation_id = ?
+                    """,
+                    (str(item.get("databaseId") or ""), prior_pinned_sha, time.time(), res_key, new_gen, op_id),
+                )
+                conn.execute("COMMIT")
+                return {
+                    "decision": "already_in_flight",
+                    "reason": "matching deployment workflow already queued or running",
+                    "run_id": str(item.get("databaseId") or ""),
+                    "head_sha": str(item.get("headSha") or ""),
+                    "resource_key": res_key,
+                }
+
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE resources SET state = 'deploying', updated_at = ? WHERE resource_key = ? AND generation = ? AND operation_id = ?",
+            (time.time(), res_key, new_gen, op_id),
+        )
+        if cur.rowcount != 1:
+            conn.execute("ROLLBACK")
+            return {
+                "decision": "blocked",
+                "reason": "reservation_superseded",
+                "operation_id": op_id,
+                "resource_key": res_key,
+            }
+        decision_id = ""
+        if not args.execute:
+            decision_id = issue_decision(
+                conn,
+                session_id=session_id,
+                agterm_session_id=agterm_sid,
+                agterm_pane_id=pane_id,
+                resource_key=res_key,
+                repo_remote_val=remote,
+                branch=args.branch,
+                destination=args.destination,
+                workflow=args.workflow,
+                operation="dispatch",
+                operation_id=op_id,
+                artifact_scope=effective_scope,
+                run_id=args.build_run_id or "",
+                build_run_id=args.build_run_id or "",
+                expected_sha=args.expected_sha,
+                generation=new_gen,
+                now=time.time(),
+            )
+        conn.execute("COMMIT")
     finally:
         conn.close()
 
@@ -872,23 +1301,35 @@ def cmd_guard_dispatch(args: argparse.Namespace) -> dict[str, Any]:
         "operation_id": op_id,
         "resource_key": res_key,
         "generation": new_gen,
+        "workflow": args.workflow,
         "expected_sha": args.expected_sha,
     }
     if args.execute:
         slug = github_slug(remote)
-        cmd = ["gh", "workflow", "run", args.workflow, "-f", f"branch={args.branch}"]
-        if args.expected_sha and args.pin_expected_sha:
-            cmd.extend(["-f", f"expected_sha={args.expected_sha}"])
-        if args.build_run_id and args.pin_expected_sha:
-            cmd.extend(["-f", f"build_run_id={args.build_run_id}"])
-        for pair in args.field:
-            cmd.extend(["-f", pair])
+        cmd = ["gh", "workflow", "run", args.workflow, "--ref", args.branch, "-f", f"branch={args.branch}"]
+        if not args.no_pin_expected_sha:
+            if args.expected_sha:
+                cmd.extend(["-f", f"expected_sha={args.expected_sha}"])
+            if args.build_run_id:
+                cmd.extend(["-f", f"build_run_id={args.build_run_id}"])
+        for key, val in validated_fields:
+            cmd.extend(["-f", f"{key}={val}"])
         if slug:
             cmd.extend(["-R", slug])
         exec_res = run_cmd(cmd, cwd=args.repo or None, timeout=30.0)
         result["executed"] = exec_res.returncode == 0
         result["exit_code"] = exec_res.returncode
         if exec_res.returncode != 0:
+            c2 = connect()
+            try:
+                c2.execute("BEGIN IMMEDIATE")
+                c2.execute(
+                    "UPDATE resources SET state = 'reconcile_needed', updated_at = ? WHERE resource_key = ? AND generation = ? AND operation_id = ?",
+                    (time.time(), res_key, new_gen, op_id),
+                )
+                c2.execute("COMMIT")
+            finally:
+                c2.close()
             result["reconcile_needed"] = True
             result["error"] = (exec_res.stderr or exec_res.stdout).strip()
     return result
@@ -897,12 +1338,14 @@ def cmd_guard_dispatch(args: argparse.Namespace) -> dict[str, Any]:
 def cmd_guard_cancel(args: argparse.Namespace) -> dict[str, Any]:
     now = time.time()
     remote = args.remote or repo_remote(args.repo)
-    session_id = args.session or os.environ.get("AGTERM_SESSION_ID", "") or f"local-{os.getpid()}"
+    session_id, agterm_sid = resolve_session_ids(args.session)
+    pane_id = (args.pane_id or os.environ.get("AGTERM_PANE_ID", "")).strip()
     run_info = load_gh_run(args.repo, remote, args.run_id, args.gh_run_json)
     status = str(run_info.get("status") or "")
+    run_attempt = int(run_info.get("attempt") or 0)
     jobs = run_info.get("jobs") or []
-    has_failed_job = any(isinstance(j, dict) and j.get("conclusion") == "failure" for j in jobs)
     branch = str(run_info.get("headBranch") or "")
+    workflow_name = str(run_info.get("workflowName") or "")
     res_key = args.resource or make_resource_key(remote, branch, "", "ci")
 
     if status not in ACTIVE_RUN_STATUSES:
@@ -912,32 +1355,53 @@ def cmd_guard_cancel(args: argparse.Namespace) -> dict[str, Any]:
             "decision": "refuse",
             "reason": "cancelling an active healthy run merely because a newer revision exists requires explicit --allow-superseded-cancel authorization under project policy",
         }
-    if args.reason == "failed_gate" and not has_failed_job:
-        return {"decision": "refuse", "reason": "no failed job observed on this run yet"}
+    if args.reason == "failed_gate":
+        if not args.required_job:
+            return {"decision": "refuse", "reason": "failed_gate cancellation requires at least one explicit --required-job name"}
+        matching_failures = []
+        for job in jobs:
+            if not isinstance(job, dict) or job.get("conclusion") != "failure":
+                continue
+            if run_attempt and job.get("attempt") is not None and int(job["attempt"]) != run_attempt:
+                continue
+            name = str(job.get("name") or "").strip()
+            segments = [seg.strip().casefold() for seg in name.split("/")]
+            if any(req.strip().casefold() == name.casefold() or req.strip().casefold() in segments for req in args.required_job):
+                matching_failures.append(name)
+        if not matching_failures:
+            return {"decision": "refuse", "reason": "no matching required gate job failure observed on current run attempt"}
 
-    conn = connect()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        decision_id = issue_decision(
-            conn,
-            session_id=session_id,
-            resource_key=res_key,
-            repo_remote_val=remote,
-            branch=branch,
-            destination="",
-            operation="cancel",
-            run_id=str(args.run_id),
-            expected_sha=str(run_info.get("headSha") or ""),
-            now=now,
-        )
-        conn.execute("COMMIT")
-    finally:
-        conn.close()
+    decision_id = ""
+    if not args.execute:
+        conn = connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            decision_id = issue_decision(
+                conn,
+                session_id=session_id,
+                agterm_session_id=agterm_sid,
+                agterm_pane_id=pane_id,
+                resource_key=res_key,
+                repo_remote_val=remote,
+                branch=branch,
+                destination="",
+                workflow=workflow_name,
+                operation="cancel",
+                run_id=str(args.run_id),
+                run_attempt=run_attempt,
+                expected_sha=str(run_info.get("headSha") or ""),
+                ttl=60.0,
+                now=now,
+            )
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
 
     result: dict[str, Any] = {
         "decision": "allow_cancel",
         "decision_id": decision_id,
         "run_id": str(args.run_id),
+        "run_attempt": run_attempt,
         "reason": args.reason,
     }
     if args.execute:
@@ -953,6 +1417,71 @@ def cmd_guard_cancel(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def cmd_fallback_approve(args: argparse.Namespace) -> dict[str, Any]:
+    now = time.time()
+    remote = args.remote or repo_remote(args.repo)
+    if not remote:
+        raise ValueError("fallback-approve requires --remote or a valid --repo")
+    if args.operation == "push" and not args.branch:
+        raise ValueError("fallback-approve push requires --branch")
+    if args.operation == "dispatch" and not (args.branch and args.workflow and args.expected_sha and args.destination):
+        raise ValueError("fallback-approve dispatch requires --branch, --workflow, --expected-sha, and --destination")
+    if args.operation in {"rerun", "cancel"} and not args.run_id:
+        raise ValueError(f"fallback-approve {args.operation} requires --run-id")
+    session_id, agterm_sid = resolve_session_ids(args.session)
+    pane_id = (args.pane_id or os.environ.get("AGTERM_PANE_ID", "")).strip()
+    kind = "deploy_dest" if args.destination else "git_ref"
+    res_key = args.resource or make_resource_key(remote, args.branch, args.destination or "", kind)
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        res = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (res_key,)).fetchone()
+        bind_gen = 0
+        bind_op = ""
+        if res is not None:
+            owner_active = bool(res["owner_session"]) and float(res["lease_expires_at"]) > now
+            same_owner = owner_active and res["owner_session"] == session_id and (
+                not res["owner_pane_id"] or not pane_id or res["owner_pane_id"].lower() == pane_id.lower()
+            )
+            if owner_active and not same_owner and not args.force:
+                conn.execute("ROLLBACK")
+                raise ValueError(f"resource {res_key} is actively leased by {res['owner_session']}")
+            if res["operation_id"] and not args.force:
+                conn.execute("ROLLBACK")
+                raise ValueError(f"resource {res_key} has unresolved operation {res['operation_id']}; reconcile first")
+            bind_gen = int(res["generation"]) if owner_active else 0
+            bind_op = str(res["operation_id"] or "")
+        decision_id = issue_decision(
+            conn,
+            session_id=session_id,
+            agterm_session_id=agterm_sid,
+            agterm_pane_id=pane_id,
+            resource_key=res_key,
+            repo_remote_val=remote,
+            branch=args.branch,
+            destination=args.destination or "",
+            workflow=args.workflow or "",
+            operation=args.operation,
+            operation_id=bind_op,
+            artifact_scope=args.artifact_scope.strip().lower(),
+            run_id=args.run_id or "",
+            build_run_id=args.build_run_id or "",
+            expected_sha=args.expected_sha or "",
+            generation=bind_gen,
+            ttl=60.0,
+            now=now,
+        )
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    return {
+        "decision": "approved_fallback",
+        "decision_id": decision_id,
+        "operation": args.operation,
+        "resource_key": res_key,
+    }
+
+
 def deliver_notification(notif: dict[str, Any], sender: dict[str, str] | None = None) -> tuple[str, str, str]:
     payload = json.loads(notif["payload_json"])
     text = (
@@ -962,6 +1491,8 @@ def deliver_notification(notif: dict[str, Any], sender: dict[str, str] | None = 
     )
     sid = notif["session_id"]
     pane_id = notif["pane_id"]
+    mailbox_queued = False
+    mailbox_err = ""
     if sid and pane_id and MAILBOX_SCRIPT.is_file():
         res = run_cmd(
             [
@@ -975,13 +1506,21 @@ def deliver_notification(notif: dict[str, Any], sender: dict[str, str] | None = 
         if res.returncode == 0:
             try:
                 out = json.loads(res.stdout)
-                if out.get("receiver") and out.get("receiver") != "none":
+                recv = out.get("receiver")
+                if recv == "agy":
+                    agy_info = out.get("agy") if isinstance(out.get("agy"), dict) else {}
+                    if agy_info.get("doorbell") in ("rang", "busy"):
+                        return "mailbox", "delivered", ""
+                    mailbox_queued = True
+                    mailbox_err = str(agy_info.get("error") or agy_info.get("doorbell") or "agy doorbell unregistered")
+                elif recv in ("codex", "claude"):
                     return "mailbox", "delivered", ""
             except ValueError:
                 pass
 
     if (
         sender
+        and all(sender.get(k) for k in ("session", "window", "pane", "pane_id", "command"))
         and sid
         and pane_id
         and notif.get("window_id")
@@ -1011,9 +1550,85 @@ def deliver_notification(notif: dict[str, Any], sender: dict[str, str] | None = 
         )
         if res.returncode == 0:
             return "peer-chat", "delivered", ""
-        return "peer-chat", "pending", (res.stderr or res.stdout).strip()[:300]
+        err_text = (res.stderr or res.stdout).strip()[:300]
+        if "nothing was typed" in err_text.lower():
+            return "peer-chat", "pending", err_text
+        return "peer-chat", "ambiguous", err_text
 
+    if mailbox_queued:
+        return "mailbox_queued", "delivered_unwoken", mailbox_err
     return "inbox-only", "pending", "no live wakeup receiver; persisted in ledger for resume"
+
+
+def drain_pending_notifications(conn: sqlite3.Connection, resource_key: str | None, sender: dict[str, str] | None) -> list[dict[str, Any]]:
+    results = []
+    sender_cache: dict[str, dict[str, str] | None] = {}
+    while True:
+        now = time.time()
+        conn.execute("BEGIN IMMEDIATE")
+        if resource_key:
+            row = conn.execute(
+                """
+                SELECT n.*, i.resource_key AS res_key FROM notifications n
+                JOIN intents i ON i.intent_id = n.intent_id
+                WHERE i.resource_key = ? AND n.status = 'pending'
+                ORDER BY n.created_at ASC LIMIT 1
+                """,
+                (resource_key,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT n.*, i.resource_key AS res_key FROM notifications n
+                LEFT JOIN intents i ON i.intent_id = n.intent_id
+                WHERE n.status = 'pending'
+                ORDER BY n.created_at ASC LIMIT 1
+                """
+            ).fetchone()
+        if row is None:
+            conn.execute("COMMIT")
+            break
+        cur = conn.execute(
+            "UPDATE notifications SET status = 'sending', updated_at = ? WHERE event_id = ? AND status = 'pending'",
+            (now, row["event_id"]),
+        )
+        conn.execute("COMMIT")
+        if cur.rowcount != 1:
+            continue
+        item = dict(row)
+        row_sender = sender
+        if row_sender is None and item.get("res_key"):
+            rk = item["res_key"]
+            if rk not in sender_cache:
+                rrow = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (rk,)).fetchone()
+                sender_cache[rk] = sender_from_resource(rrow)
+            row_sender = sender_cache[rk]
+        transport, st, err = deliver_notification(item, sender=row_sender)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            UPDATE notifications
+            SET transport = ?, status = ?, attempts = attempts + 1, last_error = ?, updated_at = ?
+            WHERE event_id = ? AND status = 'sending'
+            """,
+            (transport, st, err, time.time(), item["event_id"]),
+        )
+        conn.execute("COMMIT")
+        results.append({"event_id": item["event_id"], "intent_id": item["intent_id"], "transport": transport, "status": st})
+    return results
+
+
+def sender_from_resource(res: sqlite3.Row | None) -> dict[str, str] | None:
+    if res is None:
+        return None
+    candidate = {
+        "session": res["owner_session"],
+        "window": res["owner_window"],
+        "pane": res["owner_pane"] or "left",
+        "pane_id": res["owner_pane_id"],
+        "command": res["owner_command"],
+    }
+    return candidate if all(candidate.values()) else None
 
 
 def monitor_step(
@@ -1025,29 +1640,60 @@ def monitor_step(
     branch: str,
     workflow: str | None,
     run_id: str,
+    expected_generation: int | None,
+    lease_ttl: float,
+    deployed_sha_override: str,
+    deployed_scope: str,
     runs_json: str | None,
+    run_json: str | None,
     assume_descendants: bool,
     dispatch_notifications: bool,
+    sender_override: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     now = time.time()
+    res_row = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (resource_key,)).fetchone()
+    if expected_generation is not None and res_row is not None and int(res_row["generation"]) != expected_generation:
+        return {"terminal": True, "status": "superseded_generation", "current_generation": int(res_row["generation"])}
+
+    sender = sender_override or sender_from_resource(res_row)
     runs = load_gh_runs(repo_path, remote, branch, workflow, runs_json)
     by_id = {str(r.get("databaseId") or ""): r for r in runs}
     current = by_id.get(str(run_id))
-    if current is None and runs:
-        current = runs[0]
-        run_id = str(current.get("databaseId") or run_id)
     if current is None:
-        return {"terminal": False, "status": "not_found", "run_id": run_id}
+        try:
+            direct = load_gh_run(repo_path, remote, str(run_id), run_json)
+            if direct and str(direct.get("databaseId") or "") == str(run_id):
+                wf_ok = not workflow or not direct.get("workflowName") or str(direct.get("workflowName")) == workflow
+                br_ok = not branch or not direct.get("headBranch") or str(direct.get("headBranch")) == branch
+                if wf_ok and br_ok:
+                    current = direct
+        except RuntimeError:
+            current = None
+    if current is None:
+        if dispatch_notifications:
+            drain_pending_notifications(conn, resource_key, sender)
+        return {"terminal": False, "status": "not_found", "run_id": str(run_id)}
 
     status = str(current.get("status") or "")
     conclusion = str(current.get("conclusion") or "")
     head_sha = str(current.get("headSha") or "")
+    current_workflow = workflow or str(current.get("workflowName") or "")
+    current_created = str(current.get("createdAt") or "")
+    current_num = int(run_id) if str(run_id).isdigit() else 0
 
     if status == "completed" and conclusion == "cancelled":
         for candidate in runs:
             cid = str(candidate.get("databaseId") or "")
             csha = str(candidate.get("headSha") or "")
+            cwf = str(candidate.get("workflowName") or "")
+            ccreated = str(candidate.get("createdAt") or "")
             if cid == str(run_id):
+                continue
+            if current_workflow and cwf and cwf != current_workflow:
+                continue
+            cid_num = int(cid) if cid.isdigit() else 0
+            is_newer_run = (cid_num > current_num) if (cid_num and current_num) else (ccreated > current_created if (ccreated and current_created) else False)
+            if not is_newer_run:
                 continue
             if candidate.get("status") in ACTIVE_RUN_STATUSES or (
                 candidate.get("status") == "completed" and candidate.get("conclusion") == "success"
@@ -1055,59 +1701,102 @@ def monitor_step(
                 anc = True if assume_descendants else git_is_ancestor(repo_path, head_sha, csha)
                 if anc is True or csha == head_sha:
                     conn.execute("BEGIN IMMEDIATE")
-                    conn.execute(
-                        "UPDATE resources SET active_run_id = ?, active_head_sha = ?, updated_at = ? WHERE resource_key = ?",
-                        (cid, csha, now, resource_key),
+                    cur = conn.execute(
+                        """
+                        UPDATE resources
+                        SET active_run_id = ?, active_head_sha = ?, lease_expires_at = MAX(lease_expires_at, ?), updated_at = ?
+                        WHERE resource_key = ? AND (? IS NULL OR generation = ?)
+                        """,
+                        (cid, csha, now + lease_ttl, now, resource_key, expected_generation, expected_generation),
                     )
                     conn.execute("COMMIT")
+                    if cur.rowcount == 0 and expected_generation is not None:
+                        return {"terminal": True, "status": "superseded_generation"}
                     return {
                         "terminal": False,
                         "status": "superseded_adopted",
                         "previous_run_id": str(run_id),
                         "run_id": cid,
                         "head_sha": csha,
+                        "clear_deployed_sha": bool(deployed_sha_override and csha != deployed_sha_override),
+                        "clear_deployed_scope": True,
                         "passenger_wakeups": 0,
                     }
 
     if status in ACTIVE_RUN_STATUSES:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            "UPDATE resources SET active_run_id = ?, active_head_sha = ?, state = 'building', updated_at = ? WHERE resource_key = ?",
-            (str(run_id), head_sha, now, resource_key),
+        next_active_state = "deploying" if (res_row is not None and res_row["state"] in {"deploying", "reconcile_needed"}) else "building"
+        cur = conn.execute(
+            """
+            UPDATE resources
+            SET active_run_id = ?, active_head_sha = ?, state = CASE WHEN state = 'reconcile_needed' THEN state ELSE ? END,
+                lease_expires_at = MAX(lease_expires_at, ?), updated_at = ?
+            WHERE resource_key = ? AND (? IS NULL OR generation = ?)
+            """,
+            (str(run_id), head_sha, next_active_state, now + lease_ttl, now, resource_key, expected_generation, expected_generation),
         )
         conn.execute("COMMIT")
+        if cur.rowcount == 0 and expected_generation is not None:
+            return {"terminal": True, "status": "superseded_generation"}
+        if dispatch_notifications:
+            drain_pending_notifications(conn, resource_key, sender)
         return {"terminal": False, "status": status, "run_id": str(run_id), "head_sha": head_sha}
 
     events_created: list[dict[str, Any]] = []
     conn.execute("BEGIN IMMEDIATE")
+    res_now = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (resource_key,)).fetchone()
+    if expected_generation is not None and res_now is not None and int(res_now["generation"]) != expected_generation:
+        conn.execute("ROLLBACK")
+        return {"terminal": True, "status": "superseded_generation", "current_generation": int(res_now["generation"])}
+
     if conclusion == "success":
+        is_deploy_dest = res_now is not None and res_now["kind"] == "deploy_dest"
+        pinned_sha = (res_now["pinned_sha"] or "") if res_now is not None else ""
+        if deployed_sha_override:
+            effective_sha = deployed_sha_override
+        elif is_deploy_dest and pinned_sha and pinned_sha != head_sha:
+            effective_sha = ""
+        else:
+            effective_sha = head_sha
+        effective_scope = deployed_scope.strip()
+        wf_verified = (bool(workflow) and (not current.get("workflowName") or str(current.get("workflowName")) == workflow)) if is_deploy_dest else True
+        scope_verified = (bool(effective_scope) and wf_verified) if is_deploy_dest else True
+
         conn.execute(
             """
             UPDATE resources
             SET active_run_id = ?, active_head_sha = ?, green_run_id = ?, green_head_sha = ?,
-                state = 'deployed', updated_at = ?
+                lease_expires_at = 0, operation_id = '', state = ?, updated_at = ?
             WHERE resource_key = ?
             """,
-            (str(run_id), head_sha, str(run_id), head_sha, now, resource_key),
+            (
+                str(run_id), effective_sha or head_sha, str(run_id), effective_sha or head_sha,
+                "deployed" if (effective_sha and scope_verified) else "reconcile_needed", now, resource_key,
+            ),
         )
         intents = conn.execute(
             "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
             (resource_key,),
         ).fetchall()
         for intent in intents:
-            anc = True if assume_descendants else git_is_ancestor(repo_path, intent["required_sha"], head_sha)
-            if anc is True or intent["required_sha"] == head_sha:
+            covered_sha = bool(effective_sha) and (
+                intent["required_sha"] == effective_sha
+                or (True if assume_descendants else git_is_ancestor(repo_path or intent["repo_root"], intent["required_sha"], effective_sha) is True)
+            )
+            covered_scope = scope_verified and scope_covers(effective_scope or "all", intent["artifact_scope"])
+            if covered_sha and covered_scope:
                 conn.execute(
                     "UPDATE intents SET status = 'delivered', delivered_sha = ?, delivered_run_id = ?, updated_at = ? WHERE intent_id = ?",
-                    (head_sha, str(run_id), now, intent["intent_id"]),
+                    (effective_sha, str(run_id), now, intent["intent_id"]),
                 )
                 iid = intent["intent_id"]
                 event_id = f"evt-{hashlib.sha256(f'{iid}:{run_id}:success'.encode()).hexdigest()[:12]}"
                 payload = {
                     "type": "delivery_completed",
-                    "summary": f"Run {run_id} succeeded on {branch or resource_key}",
+                    "summary": f"Run {run_id} succeeded on {branch or resource_key} (scope={effective_scope or 'all'})",
                     "run_id": str(run_id),
-                    "sha": head_sha,
+                    "sha": effective_sha,
+                    "scope": effective_scope or "all",
                     "resource_key": resource_key,
                 }
                 conn.execute(
@@ -1118,22 +1807,34 @@ def monitor_step(
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
-                        event_id, intent["intent_id"], intent["session_id"], intent["pane_id"],
+                        event_id, iid, intent["session_id"], intent["pane_id"],
                         intent["window_id"], intent["pane"], intent["harness"], intent["command"],
                         json.dumps(payload, sort_keys=True), now, now,
                     ),
                 )
-                events_created.append({"event_id": event_id, "intent_id": intent["intent_id"]})
+                events_created.append({"event_id": event_id, "intent_id": iid})
+            else:
+                conn.execute(
+                    "UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?",
+                    (now, intent["intent_id"]),
+                )
     else:
+        owner_sid = res_now["owner_session"] if res_now is not None else ""
+        owner_pid = str(res_now["owner_pane_id"] or "").strip().lower() if res_now is not None else ""
         conn.execute(
-            "UPDATE resources SET state = 'failed', updated_at = ? WHERE resource_key = ?",
+            "UPDATE resources SET lease_expires_at = 0, operation_id = '', state = 'failed', updated_at = ? WHERE resource_key = ?",
             (now, resource_key),
         )
-        owners = conn.execute(
-            "SELECT * FROM intents WHERE resource_key = ? AND role = 'owner' AND status NOT IN ('delivered', 'failed')",
+        active_intents = conn.execute(
+            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
             (resource_key,),
         ).fetchall()
-        for intent in owners:
+        for intent in active_intents:
+            intent_pid = str(intent["pane_id"] or "").strip().lower()
+            is_current_owner = bool(owner_sid) and intent["session_id"] == owner_sid and (not owner_pid or not intent_pid or intent_pid == owner_pid)
+            if not is_current_owner:
+                conn.execute("UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?", (now, intent["intent_id"]))
+                continue
             conn.execute(
                 "UPDATE intents SET status = 'failed', updated_at = ? WHERE intent_id = ?",
                 (now, intent["intent_id"]),
@@ -1155,40 +1856,28 @@ def monitor_step(
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                 """,
                 (
-                    event_id, intent["intent_id"], intent["session_id"], intent["pane_id"],
+                    event_id, iid, intent["session_id"], intent["pane_id"],
                     intent["window_id"], intent["pane"], intent["harness"], intent["command"],
                     json.dumps(payload, sort_keys=True), now, now,
                 ),
             )
-            events_created.append({"event_id": event_id, "intent_id": intent["intent_id"]})
+            events_created.append({"event_id": event_id, "intent_id": iid})
     conn.execute("COMMIT")
 
-    delivered = []
-    if dispatch_notifications:
-        for ev in events_created:
-            row = conn.execute("SELECT * FROM notifications WHERE event_id = ?", (ev["event_id"],)).fetchone()
-            if row is None or row["status"] == "delivered":
-                continue
-            transport, st, err = deliver_notification(dict(row))
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "UPDATE notifications SET transport = ?, status = ?, attempts = attempts + 1, last_error = ?, updated_at = ? WHERE event_id = ?",
-                (transport, st, err, time.time(), ev["event_id"]),
-            )
-            conn.execute("COMMIT")
-            delivered.append({"event_id": ev["event_id"], "transport": transport, "status": st})
-
+    delivered = drain_pending_notifications(conn, resource_key, sender) if dispatch_notifications else events_created
     return {
         "terminal": True,
         "status": conclusion or status,
         "run_id": str(run_id),
         "head_sha": head_sha,
-        "notifications": delivered if dispatch_notifications else events_created,
+        "notifications": delivered,
     }
 
 
 def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
     interval = max(MIN_WATCH_INTERVAL, args.interval)
+    session_id, _ = resolve_session_ids(args.session)
+    pane_id = (args.pane_id or os.environ.get("AGTERM_PANE_ID", "")).strip()
     if args.daemon:
         cmd = [
             sys.executable, os.path.abspath(__file__), "monitor",
@@ -1197,27 +1886,56 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
             "--branch", args.branch,
             "--run-id", str(args.run_id),
             "--interval", str(interval),
+            "--deployed-scope", args.deployed_scope,
+            "--session", session_id,
         ]
+        if pane_id:
+            cmd.extend(["--pane-id", pane_id])
         if args.workflow:
             cmd.extend(["--workflow", args.workflow])
         if args.remote:
             cmd.extend(["--remote", args.remote])
+        if args.generation is not None:
+            cmd.extend(["--generation", str(args.generation)])
+        if args.deployed_sha:
+            cmd.extend(["--deployed-sha", args.deployed_sha])
         log_path = state_dir() / f"monitor-{hashlib.sha256(args.resource.encode()).hexdigest()[:16]}.log"
         with open(log_path, "a", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         return {"started": True, "pid": proc.pid, "log": str(log_path), "resource_key": args.resource}
 
-    lock_file = state_dir() / f"monitor-{hashlib.sha256(args.resource.encode()).hexdigest()[:16]}.lock"
-    with open(lock_file, "a", encoding="utf-8") as lock:
-        try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return {"status": "already_monitored", "resource_key": args.resource}
+    conn = connect()
+    try:
+        res_row = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (args.resource,)).fetchone()
+        expected_gen = args.generation
+        if res_row is not None:
+            live_gen = int(res_row["generation"])
+            if expected_gen is not None and expected_gen != live_gen:
+                return {"terminal": True, "status": "superseded_generation", "current_generation": live_gen}
+            owner_pane = str(res_row["owner_pane_id"] or "").strip()
+            pane_ok = not owner_pane or (bool(pane_id) and owner_pane.lower() == pane_id.lower())
+            if res_row["owner_session"] and (res_row["owner_session"] != session_id or not pane_ok):
+                return {
+                    "terminal": True,
+                    "status": "not_owner",
+                    "owner_session": res_row["owner_session"],
+                    "current_generation": live_gen,
+                }
+            if expected_gen is None:
+                expected_gen = live_gen
 
-        remote = args.remote or repo_remote(args.repo)
-        run_id = str(args.run_id)
-        conn = connect()
-        try:
+        lock_suffix = f"gen{expected_gen}" if expected_gen is not None else "any"
+        lock_file = state_dir() / f"monitor-{hashlib.sha256(args.resource.encode()).hexdigest()[:16]}-{lock_suffix}.lock"
+        with open(lock_file, "a", encoding="utf-8") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return {"status": "already_monitored", "resource_key": args.resource, "generation": expected_gen}
+
+            remote = args.remote or repo_remote(args.repo)
+            run_id = str(args.run_id)
+            deployed_sha = args.deployed_sha
+            deployed_scope = args.deployed_scope
             while True:
                 step = monitor_step(
                     conn,
@@ -1227,16 +1945,38 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
                     branch=args.branch,
                     workflow=args.workflow,
                     run_id=run_id,
+                    expected_generation=expected_gen,
+                    lease_ttl=args.lease_ttl,
+                    deployed_sha_override=deployed_sha,
+                    deployed_scope=deployed_scope,
                     runs_json=args.gh_runs_json,
+                    run_json=args.gh_run_json,
                     assume_descendants=args.assume_descendants,
                     dispatch_notifications=not args.no_notify,
                 )
                 run_id = str(step.get("run_id") or run_id)
+                if step.get("clear_deployed_sha"):
+                    deployed_sha = ""
+                if step.get("clear_deployed_scope"):
+                    deployed_scope = ""
                 if args.once or step.get("terminal"):
                     return step
                 time.sleep(interval)
-        finally:
-            conn.close()
+    finally:
+        conn.close()
+
+
+def cmd_drain_notifications(args: argparse.Namespace) -> dict[str, Any]:
+    conn = connect()
+    try:
+        sender = None
+        if args.resource:
+            res = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (args.resource,)).fetchone()
+            sender = sender_from_resource(res)
+        drained = drain_pending_notifications(conn, args.resource or None, sender)
+        return {"drained": len(drained), "notifications": drained}
+    finally:
+        conn.close()
 
 
 def cmd_ack(args: argparse.Namespace) -> dict[str, Any]:
@@ -1298,15 +2038,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_clm.add_argument("--expected-generation", type=int)
     p_clm.add_argument("--lease-ttl", type=float, default=DEFAULT_LEASE_TTL)
 
+    p_rel = sub.add_parser("release")
+    p_rel.add_argument("--resource", required=True)
+    p_rel.add_argument("--repo", default="")
+    p_rel.add_argument("--session", default="")
+    p_rel.add_argument("--pane-id", default="")
+    p_rel.add_argument("--generation", type=int)
+    p_rel.add_argument("--reconcile-op", default="")
+    p_rel.add_argument("--delivered-sha", default="")
+    p_rel.add_argument("--deployed-scope", default="all")
+    p_rel.add_argument("--run-id", default="")
+    p_rel.add_argument("--assume-descendants", action="store_true")
+    p_rel.add_argument("--no-notify", action="store_true")
+    p_rel.add_argument("--force", action="store_true")
+
     p_rr = sub.add_parser("guard-rerun")
     p_rr.add_argument("--repo", default="")
     p_rr.add_argument("--remote", default="")
     p_rr.add_argument("--branch", default="")
     p_rr.add_argument("--workflow", default="")
+    p_rr.add_argument("--workflow-file", default="")
     p_rr.add_argument("--resource", default="")
     p_rr.add_argument("--run-id", required=True)
     p_rr.add_argument("--required-sha", default="")
     p_rr.add_argument("--session", default="")
+    p_rr.add_argument("--pane-id", default="")
     p_rr.add_argument("--remote-tip", default=None)
     p_rr.add_argument("--gh-run-json", default=None)
     p_rr.add_argument("--gh-runs-json", default=None)
@@ -1323,12 +2079,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_dp.add_argument("--expected-sha", required=True)
     p_dp.add_argument("--build-run-id", default="")
     p_dp.add_argument("--operation-id", default="")
+    p_dp.add_argument("--reconcile-op", default="")
     p_dp.add_argument("--session", default="")
     p_dp.add_argument("--pane-id", default="")
     p_dp.add_argument("--generation", type=int)
     p_dp.add_argument("--lease-ttl", type=float, default=DEFAULT_LEASE_TTL)
     p_dp.add_argument("--gh-runs-json", default=None)
+    p_dp.add_argument("--artifact-scope", default="")
     p_dp.add_argument("--pin-expected-sha", action="store_true")
+    p_dp.add_argument("--no-pin-expected-sha", action="store_true")
     p_dp.add_argument("--field", action="append", default=[])
     p_dp.add_argument("--execute", action="store_true")
 
@@ -1338,10 +2097,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_cn.add_argument("--resource", default="")
     p_cn.add_argument("--run-id", required=True)
     p_cn.add_argument("--reason", choices=("failed_gate", "superseded"), required=True)
+    p_cn.add_argument("--required-job", action="append", default=[])
     p_cn.add_argument("--allow-superseded-cancel", action="store_true")
     p_cn.add_argument("--session", default="")
+    p_cn.add_argument("--pane-id", default="")
     p_cn.add_argument("--gh-run-json", default=None)
     p_cn.add_argument("--execute", action="store_true")
+
+    p_fb = sub.add_parser("fallback-approve")
+    p_fb.add_argument("--repo", default="")
+    p_fb.add_argument("--remote", default="")
+    p_fb.add_argument("--branch", default="")
+    p_fb.add_argument("--destination", default="")
+    p_fb.add_argument("--workflow", default="")
+    p_fb.add_argument("--resource", default="")
+    p_fb.add_argument("--artifact-scope", default="")
+    p_fb.add_argument("--operation", choices=("push", "dispatch", "rerun", "cancel"), required=True)
+    p_fb.add_argument("--run-id", default="")
+    p_fb.add_argument("--build-run-id", default="")
+    p_fb.add_argument("--expected-sha", default="")
+    p_fb.add_argument("--session", default="")
+    p_fb.add_argument("--pane-id", default="")
+    p_fb.add_argument("--force", action="store_true")
 
     p_mon = sub.add_parser("monitor")
     p_mon.add_argument("--resource", required=True)
@@ -1350,12 +2127,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_mon.add_argument("--branch", default="")
     p_mon.add_argument("--workflow", default="")
     p_mon.add_argument("--run-id", required=True)
+    p_mon.add_argument("--generation", type=int)
+    p_mon.add_argument("--session", default="")
+    p_mon.add_argument("--pane-id", default="")
+    p_mon.add_argument("--lease-ttl", type=float, default=DEFAULT_LEASE_TTL)
+    p_mon.add_argument("--deployed-sha", default="")
+    p_mon.add_argument("--deployed-scope", default="")
     p_mon.add_argument("--interval", type=int, default=30)
     p_mon.add_argument("--once", action="store_true")
     p_mon.add_argument("--daemon", action="store_true")
     p_mon.add_argument("--no-notify", action="store_true")
     p_mon.add_argument("--gh-runs-json", default=None)
+    p_mon.add_argument("--gh-run-json", default=None)
     p_mon.add_argument("--assume-descendants", action="store_true")
+
+    p_drn = sub.add_parser("drain-notifications")
+    p_drn.add_argument("--resource", default="")
 
     p_ack = sub.add_parser("ack")
     p_ack.add_argument("--event", required=True)
@@ -1372,14 +2159,20 @@ def main(argv: list[str] | None = None) -> int:
             out = cmd_resume(args)
         elif args.cmd == "claim":
             out = cmd_claim(args)
+        elif args.cmd == "release":
+            out = cmd_release(args)
         elif args.cmd == "guard-rerun":
             out = cmd_guard_rerun(args)
         elif args.cmd == "guard-dispatch":
             out = cmd_guard_dispatch(args)
         elif args.cmd == "guard-cancel":
             out = cmd_guard_cancel(args)
+        elif args.cmd == "fallback-approve":
+            out = cmd_fallback_approve(args)
         elif args.cmd == "monitor":
             out = cmd_monitor(args)
+        elif args.cmd == "drain-notifications":
+            out = cmd_drain_notifications(args)
         else:
             out = cmd_ack(args)
     except Exception as exc:

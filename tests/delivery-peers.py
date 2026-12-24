@@ -326,3 +326,43 @@ with tempfile.TemporaryDirectory() as tmp:
     missing_report = json.loads(stdout)
     assert code != 0 and not missing_report["complete"], missing_report
     assert any("unreadable repository checkout" in item["reason"] for item in missing_report["unresolved"]), missing_report
+
+    # A broken linked worktree (.git file pointing to a missing gitdir) still prints "not a git repository"
+    # from git rev-parse, so peers.py must classify it as unresolved rather than a non-repo directory.
+    broken_wt = Path(tmp) / "broken-linked-worktree"
+    broken_wt.mkdir()
+    (broken_wt / ".git").write_text("gitdir: /nonexistent/worktrees/dead\n", encoding="utf-8")
+    broken_wt_fixture = {
+        "windows": [{"id": UUIDS["window"]}],
+        "trees": {
+            UUIDS["window"]: {"result": {"tree": {"workspaces": [{"sessions": [
+                {
+                    "id": UUIDS["self_session"], "cwd": str(worktree),
+                    "foreground": ["agy"],
+                    "surfaces": [{"paneID": UUIDS["self_pane"], "kind": "left"}],
+                },
+                {
+                    "id": UUIDS["peer_session"], "cwd": str(broken_wt),
+                    "foreground": ["claude"],
+                    "surfaces": [{"paneID": UUIDS["peer_pane"], "kind": "left"}],
+                },
+            ]}]}}},
+        },
+    }
+    def mocked_broken_wt(args, **kwargs):
+        if args[0] == "agtermctl":
+            if args[1:4] == ["window", "list", "--json"]:
+                return result({"result": {"windows": broken_wt_fixture["windows"]}})
+            if args[1:3] == ["tree", "--json"]:
+                return result(broken_wt_fixture["trees"][args[-1]])
+        if args[0] == "git" and "rev-parse" in args and args[args.index("-C") + 1] == str(broken_wt):
+            return SimpleNamespace(returncode=128, stdout="", stderr="fatal: not a git repository: /nonexistent/worktrees/dead")
+        return mocked_run(args, **kwargs)
+    code, stdout, _ = run_cli(
+        ["--repo", str(worktree), "--self-session", UUIDS["self_session"], "--self-pane-id", UUIDS["self_pane"]],
+        {},
+        mocked_broken_wt,
+    )
+    broken_report = json.loads(stdout)
+    assert code != 0 and not broken_report["complete"], broken_report
+    assert any("unreadable repository checkout" in item["reason"] for item in broken_report["unresolved"]), broken_report

@@ -14,6 +14,7 @@ SCRIPTS=(
   comment-gate.sh
   context-efficiency.sh
   css-routing.sh
+  delivery-coord.sh
   delivery-coord-gate.sh
   delivery-peers.sh
   cursor-adapter.sh

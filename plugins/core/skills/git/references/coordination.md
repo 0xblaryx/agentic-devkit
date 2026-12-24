@@ -23,6 +23,7 @@ CI rerun, cancel, or deployment dispatch:
 python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py submit \
   --repo <checkout> --branch <branch> [--destination <env-key>] \
   --required-sha <commit-sha> [--artifact-scope <all|brands>] \
+  [--harness <harness> --command <cmd>] \
   [--green-run-id <id> --green-sha <sha>] [--runner-busy]
 ```
 
@@ -33,8 +34,8 @@ returned `decision`:
 | Decision | Required action |
 |---|---|
 | `already_delivered` | Required SHA is already served — proceed directly to live verification. |
-| `coalesce_wait` | Shared runner is busy and no green build covers your commit yet. Wait `wait_seconds` (30–60s window, capped at 90s from oldest intent) so concurrent ready commits combine into one push, then re-run `submit`. |
-| `owner` | You hold the single lease (`generation`) for this resource. Fold ready commits onto `<branch>`, push/dispatch through the typed guards below, and launch **one** background monitor (`delivery-coord.py monitor --daemon`). |
+| `coalesce_wait` | Shared runner is busy and no green build covers your commit yet. Wait `wait_seconds` (30–60s window, capped at 90s from oldest intent) so concurrent ready commits combine into one push, then re-run `submit` passing `--intent-id <intent_id>`. |
+| `owner` | You hold the single lease (`generation`) for this resource. Fold ready commits onto `<branch>`, push/dispatch through the typed guards below (`guard-dispatch` is required before deploying), and launch **one** background monitor (`delivery-coord.py monitor --daemon --generation <gen> --deployed-scope <all|brands>`) — or call `delivery-coord.py release --resource <key> --delivered-sha <sha>` after a push-only closeout with no monitor. |
 | `passenger` | Record `intent_id` in your notes and stop idle. Do **not** push duplicates, attach `gh run watch`, or dispatch a second deploy. Wait for the `[delivery coord]` mailbox wakeup (plus at most one 15–20 min fallback timer). |
 | `blocked` | Active conflict or stale lease — reconcile GitHub runs and destination state before acting. |
 
@@ -43,16 +44,17 @@ returned `decision`:
 Never run bare `gh run rerun`, `gh workflow run`, or `gh run cancel` on a shared pipeline; use the atomic guards so
 obsolete reruns and duplicate dispatches are blocked before consuming runner capacity:
 
-- **Rerun:** `delivery-coord.py guard-rerun --repo <checkout> --branch <branch> --run-id <id> [--required-sha <sha>]`
+- **Rerun:** `delivery-coord.py guard-rerun --repo <checkout> --branch <branch> --run-id <id> [--workflow-file <wf.yml>] [--required-sha <sha>]`
   Refuses obsolete reruns when an already-green build (`use_green`), active successor (`adopt_successor`), or newer
-  branch tip (`awaiting_successor`) exists; issues a run-scoped decision token only on `allow_rerun`.
+  branch tip (`awaiting_successor`) exists, and refuses rerunning a SHA that lacks `--required-sha`; issues a run-scoped
+  decision token only on `allow_rerun`.
 - **Deploy dispatch:** `delivery-coord.py guard-dispatch --repo <checkout> --workflow <wf> --branch <branch> --destination <env-key> --expected-sha <sha> [--build-run-id <id>] [--pin-expected-sha] --execute`
   Acquires the destination lock, checks for an already in-flight rollout, persists `operation_id`, rejects stale
   generations, and pins `expected_sha` / `build_run_id` when the workflow supports them. If dispatch times out
   (`reconcile_needed`), inspect GitHub and the target server before retrying.
-- **Cancel:** `delivery-coord.py guard-cancel --repo <checkout> --run-id <id> --reason failed_gate|superseded [--allow-superseded-cancel]`
-  Allows cancelling a doomed run whose required gate job already failed; refuses cancelling an active healthy run merely
-  for a newer revision unless explicitly authorized under project policy.
+- **Cancel:** `delivery-coord.py guard-cancel --repo <checkout> --run-id <id> --reason failed_gate|superseded [--required-job <name>] [--allow-superseded-cancel]`
+  Allows cancelling a doomed run whose named `--required-job` gate already failed on the current attempt; refuses
+  cancelling an active healthy run merely for a newer revision unless explicitly authorized under project policy.
 
 ### 3. Monitor once and wake passengers
 
@@ -60,7 +62,8 @@ Only the `owner` starts the single locked background monitor:
 
 ```bash
 python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py monitor \
-  --resource <resource_key> --repo <checkout> --branch <branch> --run-id <id> --interval 30 --daemon
+  --resource <resource_key> --repo <checkout> --branch <branch> --workflow <wf> --run-id <id> \
+  --generation <gen> --deployed-scope <all|brands> --interval 30 --daemon
 ```
 
 - Enforces one monitor per resource via `flock` and minimum `--interval 20` (default `30s`).

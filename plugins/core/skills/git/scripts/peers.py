@@ -62,6 +62,21 @@ def clean_remote(raw):
     return f"{host}/{path}" if host and path else ""
 
 
+def has_git_marker(cwd):
+    path = Path(cwd)
+    try:
+        current = path.resolve()
+    except OSError:
+        return True
+    for candidate in (current, *current.parents):
+        try:
+            if (candidate / ".git").exists():
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def git_identity(cwd):
     if not cwd:
         return None
@@ -69,7 +84,7 @@ def git_identity(cwd):
     common = git("rev-parse", "--git-common-dir", cwd=cwd)
     if root.returncode or common.returncode:
         combined = f"{root.stderr}\n{common.stderr}".lower()
-        if "not a git repository" in combined:
+        if "not a git repository" in combined and not has_git_marker(cwd):
             return {"not_git_repo": True}
         return None
     root_path = Path(root.stdout.strip()).resolve()

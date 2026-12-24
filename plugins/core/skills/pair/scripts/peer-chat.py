@@ -1667,6 +1667,11 @@ def normalize(profile: Profile, message: str) -> str:
         line = line[len(prefix) :].lstrip(": ").strip()
     if not line:
         raise ValueError("chat message is empty")
+    leading_id = ""
+    if profile.agent == "cursor":
+        match = re.match(r"^(\[msg:[0-9a-zA-Z_-]{4,24}\])\s+(.*)$", line)
+        if match:
+            leading_id, line = match.group(1), match.group(2)
     if profile.agent in {"cursor", "grok", "agy"} and (
         line.startswith(CURSOR_JSON_PREFIX)
         or any(char in line for char in "/@")
@@ -1679,6 +1684,8 @@ def normalize(profile: Profile, message: str) -> str:
     ):
         envelope = json.dumps({"message": line}, ensure_ascii=True)
         line = CURSOR_JSON_PREFIX + envelope.replace("/", r"\u002f").replace("@", r"\u0040")
+    if leading_id:
+        line = f"{leading_id} {line}"
     units = len((profile.label + line).encode("utf-16-le")) // 2
     if profile.agent == "claude" and units > CLAUDE_MAX_MESSAGE_UNITS:
         raise ValueError(
@@ -1725,6 +1732,7 @@ def send(
     window: str | None = None,
     prepared: str | None = None,
     delivery: DeliveryProgress | None = None,
+    deadline: float | None = None,
 ) -> int:
     if delivery is None:
         delivery = DeliveryProgress()
@@ -1795,6 +1803,8 @@ def send(
             f"pre-write check failed; nothing was typed: {err}"
         ) from err
 
+    if deadline is not None and time.monotonic() >= deadline:
+        raise PromptBlocked("pre-write deadline exceeded; nothing was typed")
     initial = (empty_text, profile.empty_cursor_column)
     if delivery is not None:
         delivery.phase = "started"
@@ -1910,16 +1920,44 @@ def send(
                 )
 
 
-def recipient_lock_path(sid: str, profile: Profile) -> Path:
+def canonical_pane_key(sid: str, profile: Profile, window: str | None = None) -> str:
+    if profile.coordination_target is not None:
+        return profile.coordination_target.paneID.lower()
+    try:
+        node = find_node(sid, window)
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as err:
+        raise PromptBlocked(
+            f"unable to resolve canonical pane ID for recipient lock; nothing was typed: {err}"
+        ) from err
+    if isinstance(node, dict):
+        for surface in node.get("surfaces") or []:
+            if isinstance(surface, dict) and surface.get("kind") == profile.pane and surface.get("paneID"):
+                return str(surface["paneID"]).lower()
+    return f"{sid.lower()}-{profile.pane}"
+
+
+def recipient_lock_path(sid: str, profile: Profile, window: str | None = None) -> Path:
     fd = private_spool_fd(create=True)
     os.close(fd)
-    key = (
-        profile.coordination_target.paneID
-        if profile.coordination_target is not None
-        else f"{sid}-{profile.pane}"
-    )
+    key = canonical_pane_key(sid, profile, window)
     safe = re.sub(r"[^0-9A-Za-z._-]", "_", key)
     return MESSAGE_SPOOL / f"lock-{safe}.lock"
+
+
+def acquire_recipient_lock(lock_fd: int, deadline: float | None) -> None:
+    while True:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise PromptBlocked("recipient lock busy; nothing was typed")
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise PromptBlocked("recipient lock busy; nothing was typed") from None
+            sleep_for = 0.05 if deadline is None else min(0.05, max(0.0, deadline - time.monotonic()))
+            if sleep_for <= 0:
+                raise PromptBlocked("recipient lock busy; nothing was typed") from None
+            time.sleep(sleep_for)
 
 
 def send_with_retry(
@@ -1936,7 +1974,7 @@ def send_with_retry(
         profile.coordination_target is not None
         and profile.agent == "cursor"
         and profile.delivery == "steer"
-        and CURSOR_MSG_ID_RE.search(message) is None
+        and not message.lstrip().startswith("[msg:")
     ):
         message = f"[msg:{uuid.uuid4().hex[:8]}] {message}"
     try:
@@ -1946,13 +1984,17 @@ def send_with_retry(
             "interrupted during message normalisation; nothing was typed"
         ) from err
     deadline = (time.monotonic() + max_wait) if max_wait is not None else None
-    lock_file = recipient_lock_path(sid, profile)
+    lock_file = recipient_lock_path(sid, profile, window)
     try:
         with open(lock_file, "a", encoding="utf-8") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            acquire_recipient_lock(lock.fileno(), deadline)
             for attempt in range(1, RETRY_ATTEMPTS + 1):
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise PromptBlocked(
+                        f"pre-write deadline exceeded after {attempt - 1} attempts; nothing was typed"
+                    )
                 try:
-                    return send(sid, profile, message, window, prepared, delivery)
+                    return send(sid, profile, message, window, prepared, delivery, deadline=deadline)
                 except PromptBlocked as err:
                     unit = "attempt" if attempt == 1 else "attempts"
                     if attempt == RETRY_ATTEMPTS or (deadline is not None and time.monotonic() >= deadline):
