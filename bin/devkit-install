@@ -133,7 +133,10 @@ links_to_core_skill() {
     esac
     return 1
   fi
-  return 0
+  case "$target" in
+    "$DEVKIT_HOME"/plugins/core/skills/*|*/agentic-devkit/plugins/core/skills/*) return 0 ;;
+  esac
+  return 1
 }
 
 links_to_retired_relocated_core_skill() {

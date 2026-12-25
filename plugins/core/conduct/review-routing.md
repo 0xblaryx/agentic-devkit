@@ -48,5 +48,5 @@ Run `git diff --name-only <base>` (or scope to the named files/branch) and class
 - **Fast vs full:** only use `devkit-review` local fast mode (compatibility alias: `devkit-reviewer-fast`) when the user signals speed ("quick", "fast", "just regressions"). Fast mode stays local without peer cross-check; default code review runs full mode (both quality and business-logic axes).
 - **Test ≠ review:** classify the target before routing. Use `devkit-browser` for browser behavior and `devkit-verify` for API/worker execution; neither is a static reviewer. Test implementation follows core coding conduct and uses the active stack tester when available.
 - **Reviewers report; repair workflows edit:** return findings after one complete pass for a plain review. Start a separate
-  repair workflow with the coder skill only after an explicit fix/repair request.
+  repair workflow (applying core coding conduct, or `$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md` when needed) only after an explicit fix/repair request.
 - **Repair/recheck loops are finite:** apply `review-findings-format.md`'s completion gate. Blocking/Critical findings fail; Significant findings require impact-based adjudication; Minor findings pass. Explicit repair loops stop after at most 5 complete review passes.
