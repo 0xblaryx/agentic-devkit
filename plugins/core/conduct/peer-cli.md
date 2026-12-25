@@ -29,8 +29,9 @@ DEVKIT_FEEDBACK_WORKER=1 codex exec resume "$peer_id" --skip-git-repo-check \
 ```
 
 Set `-c sandbox_mode='"read-only"'` on every resume. The `resume` subcommand takes its sandbox mode from config.
-Use `-m <model>` on either command when a model is pinned. Local help is `codex exec --help` and
-`codex exec resume --help`.
+Omit `-m` and effort overrides by default so Codex inherits the user's configured `~/.codex/config.toml` default;
+pass `-m <model>` (resolved via `bin/devkit-model <family>`) only when the user or workflow explicitly requested a
+specific model or family. Local help is `codex exec --help` and `codex exec resume --help`.
 
 ## Claude Code
 

@@ -34,7 +34,7 @@ Apply these mechanics from any caller to the selected peer, including another se
 ### Peer selection
 
 1. Use the peer explicitly requested for this task; otherwise use the consuming project's documented preference, then the user's global preference. A task-specific choice overrides an earlier default.
-2. Record the peer's identity, transport, executable or session/thread ID, working directory, output channel and write boundary. The CLI name and the model name are separate choices.
+2. Record the peer's identity, transport, executable or session/thread ID, working directory, output channel and write boundary. The CLI name and the model name are separate choices: selecting a CLI without naming a model (for example `"ask codex"`) keeps that CLI's configured default — do not resolve or pass another family from `model-routing.md`.
 3. Use `devkit-pair` when the user selected an already-running session. Do not replace that session with a subprocess. A CLI workflow requires an explicitly selected CLI or permission to start an independent peer conversation.
 4. Ask for the missing selection when no preference exists or several sessions match; continue independent native work while waiting. The mere presence of `claude`, `cursor-agent`, `grok`, `gemini`, `agy` or `codex` is not a preference.
 5. Keep one peer conversation per task. Another Codex session is a valid peer; never resume the caller's own thread or select a different session merely because its checkout matches.
