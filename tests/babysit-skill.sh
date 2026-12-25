@@ -78,13 +78,25 @@ elif args[:2] == ["session", "type"]:
         write("composer", text if read("caret", "2") == "2" else read("composer") + text)
 PY
 chmod +x "$work/bin/agtermctl"
+cat >"$work/bin/sleep" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_DIR/sleeps"
+SH
+chmod +x "$work/bin/sleep"
 export PATH="$work/bin:$PATH" FAKE_DIR="$work"
 
 reset() {
-  rm -f "$work/typed" "$work/drop" "$work/mode" "$work/fg"
+  rm -f "$work/typed" "$work/drop" "$work/mode" "$work/fg" "$work/sleeps"
   : >"$work/transcript.jsonl"
   printf '%s' "${1:-}" >"$work/composer"
   echo "${2:-2}" >"$work/caret"
+}
+
+assert_sleeps() {
+  local expected="$1"
+  local actual=""
+  [ -f "$work/sleeps" ] && actual="$(cat "$work/sleeps")"
+  [ "$actual" = "$expected" ] || fail "expected sleeps $(printf '%q' "$expected"), got $(printf '%q' "$actual")"
 }
 
 send() {
@@ -99,13 +111,15 @@ send ABCD "$work/transcript.jsonl" $'decide A\nthen B'
 [ "$code" -eq 0 ] || fail "send.sh did not confirm delivery into an empty composer (exit $code)"
 grep -q '\[Supervisor [0-9:]*\] decide A then B' "$work/transcript.jsonl" || fail "message was not tagged, collapsed and submitted"
 [ "$(tail -1 "$work/typed")" = "'\\r'" ] || fail "send.sh did not submit with a separate carriage return"
+assert_sleeps $'1\n5'
 
 reset "ok deploy" 2
 send ABCD "$work/transcript.jsonl" "decide"
 [ "$code" -eq 0 ] || fail "send.sh treated Claude's suggestion placeholder (caret at column 2) as an owner draft"
+assert_sleeps $'1\n5'
 
 refused() {
-  [ "$code" -eq 3 ] && [ ! -s "$work/typed" ] || fail "send.sh typed into: $1"
+  [ "$code" -eq 3 ] && [ ! -s "$work/typed" ] && [ ! -s "$work/sleeps" ] || fail "send.sh typed or slept into: $1"
 }
 reset "merge it to dev" 19; send ABCD "$work/transcript.jsonl" "decide"; refused "an owner draft (caret past the prompt)"
 reset "1. Yes, commit on the branch"; send ABCD "$work/transcript.jsonl" "decide"; refused "a chooser"
@@ -117,17 +131,21 @@ reset; echo 1 >"$work/drop"
 send ABCD "$work/transcript.jsonl" "decide"
 [ "$code" -eq 5 ] || fail "send.sh did not stop when its text never reached the composer (exit $code)"
 ! grep -q "'\\r'" "$work/typed" || fail "send.sh pressed Return on a composer that does not hold its text"
+assert_sleeps '1'
 
 printf 'ABCD label -\n' >"$work/sessions.txt"
 reset; echo "You've hit your limit · resets at 2am" >"$work/composer"
 out="$("$SCRIPTS/waker.sh" --dry-run 02:10 SUPERVISOR "$work/sessions.txt")"
 grep -q 'WOULD WAKE ABCD' <<<"$out" || fail "waker did not recognise a usage-limit screen"
+assert_sleeps ''
 printf 'ABCD label - right codex\n' >"$work/sessions.txt"
 out="$("$SCRIPTS/waker.sh" --dry-run 02:10 SUPERVISOR "$work/sessions.txt")"
 ! grep -q 'WOULD WAKE ABCD' <<<"$out" || fail "Claude waker targeted a selected right-pane agent's unselected left peer"
+assert_sleeps ''
 reset; echo "The rate limiter is saturated; the bucket rate-limits requests" >"$work/composer"
 out="$("$SCRIPTS/waker.sh" --dry-run 02:10 SUPERVISOR "$work/sessions.txt")"
 ! grep -q 'WOULD WAKE' <<<"$out" || fail "waker matched ordinary rate-limit content"
+assert_sleeps ''
 
 cat >"$work/t.jsonl" <<'JSON'
 {"type":"user","timestamp":"2026-01-01T10:00:00Z","message":{"content":"<system-reminder>skip</system-reminder>"}}
