@@ -4,6 +4,7 @@ description: >-
   drive an iterated CLI workflow: emit copy-paste command batches grounded in real output and wait between
   batches. Use when the user runs remote/local shell steps themselves (ops, provisioning, db, deploys,
   secret-bearing setup).
+disable-model-invocation: true
 ---
 
 # CLI loop (iterated shell workflow)

@@ -4,6 +4,7 @@ description: >-
   create or improve agentic-devkit skills so they stay small, specific, discoverable, and useful. Use when
   adding a new devkit skill, porting external Claude/Codex/Cursor skills, reviewing existing skills for bloat, or
   deciding whether an idea belongs in a skill, conduct doc, script, or should be rejected.
+disable-model-invocation: true
 ---
 
 # Skill Creator

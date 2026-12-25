@@ -4,6 +4,7 @@ description: >-
   diagnose errors, build/test failures, performance or integration problems, and unexpected behaviour. Use for
   bug investigations, "it's not working", or an unexplained expectation/behaviour mismatch. Establish the cause
   from evidence before fixing; an investigation-only request does not authorise edits.
+disable-model-invocation: true
 ---
 
 # Root Cause Investigator

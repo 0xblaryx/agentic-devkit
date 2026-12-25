@@ -2,6 +2,7 @@
 name: devkit-feedback
 description: >-
   Triage local Jev tickets in agentic-devkit. Use for "feedback queue", "Jev tickets", or "разбери очередь Jev".
+disable-model-invocation: true
 ---
 
 # Jev feedback queue

@@ -4,6 +4,7 @@ description: >-
   take supplied specs to a pushed branch: peer-CLI implementation, adversarial review/fix, runtime QA, wrapup.
   Manual trigger ONLY when operator names the pipeline: "прогони по процессу", "ship this spec", "work it with
   codex end to end", "/task", or "full pipeline". Bare requests use devkit-core--coder. No deploy/PR.
+disable-model-invocation: true
 ---
 
 # Task Pipeline

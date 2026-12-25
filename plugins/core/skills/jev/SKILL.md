@@ -4,6 +4,7 @@ description: >-
   Use Jev for vague searches in files over 500 lines, ranking bulky grep/log output, bulk classification or
   citation support; invoke on "ask jev". Returns typed decisions. Not for writing, arithmetic, or material
   already in context.
+disable-model-invocation: true
 ---
 
 # Jev

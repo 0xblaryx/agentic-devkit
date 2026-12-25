@@ -5,6 +5,7 @@ description: >-
   ("babysit these sessions", "присмотри за сессиями", "poll these agent sessions every 30 min").
   Do not use for monitoring CI builds, deployments, or rollouts. Use devkit-pair for conversation
   inside one split and devkit-task to drive one spec.
+disable-model-invocation: true
 ---
 
 # Babysit

@@ -3,6 +3,7 @@ name: devkit-quota
 description: >-
   Plan Codex quota, expiring credits and manual resets. Use for "reset strategy", "when to use my reset",
   "стратегия лимитов" or "когда сбросить квоту". Produces dated recommendations; does not redeem resets or buy usage.
+disable-model-invocation: true
 ---
 
 # Quota

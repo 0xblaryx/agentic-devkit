@@ -4,6 +4,7 @@ description: >-
   mine transcript changes read-only. Use when devkit-learn delegates collection; return candidates, never edits.
 claudeSubagent: true
 claudeSubagentTools: Read, Glob, Grep
+disable-model-invocation: true
 ---
 
 # Transcript Miner

@@ -4,6 +4,7 @@ description: >-
   design test cases from requirements. Use when the user asks to design tests or coverage before writing test
   code. Produces structured test-case documents for a later implementation task.
 claudeSubagent: true
+disable-model-invocation: true
 ---
 
 # Test Case Designer

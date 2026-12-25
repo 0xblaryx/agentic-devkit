@@ -4,6 +4,7 @@ description: >-
   collect browser QA evidence with Codex Luna agents. Use when asked for "lunaqa", "gazillion Luna QA",
   "Codex Luna browser QA" or "браузер QA лунами". Opt-in preset over devkit-browser; ordinary browser QA
   keeps its existing harness and model routing.
+disable-model-invocation: true
 ---
 
 # Luna QA

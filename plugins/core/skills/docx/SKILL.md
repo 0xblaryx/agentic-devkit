@@ -4,6 +4,7 @@ description: >-
   create, read, edit, or review Microsoft Word .docx documents on demand. Use for extracting text, generating
   reports/contracts/specs, applying simple edits, preserving comments/tracked changes where possible, or
   converting between docx and markdown.
+disable-model-invocation: true
 ---
 
 # DOCX Documents

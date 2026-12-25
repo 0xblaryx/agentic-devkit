@@ -5,6 +5,7 @@ description: >-
   deploy/rollback scripts, healthchecks; Laravel and Node.js). Use ONLY when creating, hardening, or auditing
   container/deploy setup. Do NOT use for routine releases, promoting/deploying a commit or branch, routine env-value
   changes or container reloads on an existing pipeline, or verifying a rollout.
+disable-model-invocation: true
 ---
 
 # Docker Infrastructure — Setup & Audit

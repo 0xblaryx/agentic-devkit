@@ -4,6 +4,7 @@ description: >-
   run one task natively and in a selected independent peer CLI, then verify and merge both answers. Manual
   trigger ONLY: "crosscheck", "кросс-чек", "ask <agent> too", "second opinion", or "run it in both".
   Not existing-session pair chat or an automatic review cross-check.
+disable-model-invocation: true
 ---
 
 # Cross-Check

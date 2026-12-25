@@ -4,6 +4,7 @@ description: >-
   orchestrate behavioural-completeness and business-rule-correctness review across the active stack. Run
   alongside devkit-reviewer-deep when reviewing code or a whole branch ("поревьюй ветку/изменения", "review the
   branch/code") — the two cover different axes and should both run for a full code review.
+disable-model-invocation: true
 ---
 
 # Business-logic reviewer (orchestrator)

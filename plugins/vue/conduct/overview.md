@@ -17,10 +17,8 @@ This section contains Vue-specific conventions only.
 ## File naming and project structure
 
 - Vue pages and components use `PascalCase` file names matching their component name (`Users/Index.vue`, `Orders/Create.vue`, `UserCard.vue`).
-- Organize files under `resources/js/` by role:
-  - `Pages/` — top-level Inertia page components (one per route)
-  - `Components/` — reusable UI components
-  - `Layouts/` — page layout wrappers
+- **When hosted by Inertia (`devkit-inertia` enabled):** organize files under `resources/js/` (`Pages/` for route pages, `Components/` for reusable UI, `Layouts/` for wrappers).
+- **When hosted by Nuxt (`devkit-nuxt` enabled):** follow `plugins/nuxt/conduct/architecture.md` (`pages/`, `components/`, `layouts/`, `composables/`) rather than `resources/js/`.
 - Group components into subdirectories that mirror their domain or feature.
 
 ## Component design
@@ -41,7 +39,7 @@ This section contains Vue-specific conventions only.
 
 ## Form and async error handling
 
-- Handle failed form submissions through `onError` and display `errors` to the user.
+- Display validation and request errors clearly to the user (via Inertia `onError`/`errors` when `devkit-inertia` is enabled, or the host framework's request/form error state otherwise).
 - Handle Promise rejections from async operations or let them propagate to a top-level error boundary.
 - Disable submit buttons during in-flight requests to prevent duplicate submissions.
 

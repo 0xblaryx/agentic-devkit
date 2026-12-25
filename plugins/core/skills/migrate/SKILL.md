@@ -4,6 +4,7 @@ description: >-
   move production between prepared hosts/providers. Use for “migrate production”, “switch S3 then DB”,
   “перенеси прод”, or “переезд продакшена”. Executes data and traffic cutover; docker-infra owns
   infrastructure setup and deployment audits.
+disable-model-invocation: true
 ---
 
 # Production Migration

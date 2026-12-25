@@ -4,6 +4,7 @@ description: >-
   compatibility entry point for implementation, bugfixes, and refactoring. Routine edits follow the global
   devkit baseline directly; load explicitly when a workflow delegates to devkit-coder or needs the full
   stack-conduct checklist. Do not use for code review, ralphex plan review, or browser QA.
+disable-model-invocation: true
 ---
 
 # Coder (Compatibility Entry Point)

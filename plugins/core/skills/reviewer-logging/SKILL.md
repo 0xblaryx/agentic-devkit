@@ -5,6 +5,7 @@ description: >-
   for a logging or log audit; not as the general code reviewer.
 claudeSubagent: true
 claudeSubagentTools: Read, Glob, Grep, Bash, WebFetch
+disable-model-invocation: true
 ---
 
 # Logging Reviewer

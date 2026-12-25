@@ -4,6 +4,7 @@ description: >-
   reconstruct actual working hours from AI-agent logs, commits, browser/tracker history and calls into a
   per-project text and PDF report. Use for "отчёт по затраченному времени", "сколько часов на каждый проект",
   "timesheet", "часы из нейронки". Does not estimate future work (devkit-estimate).
+disable-model-invocation: true
 ---
 
 # Timesheet

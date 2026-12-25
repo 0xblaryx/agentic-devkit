@@ -4,6 +4,7 @@ description: >-
   orchestrate deep code-quality review across the active stack (architecture, security, data, performance,
   testing/docs). Use when asked to review code, changes, or a branch. Run TOGETHER with
   devkit-reviewer-business-logic for a full review.
+disable-model-invocation: true
 ---
 
 # Deep reviewer (orchestrator)

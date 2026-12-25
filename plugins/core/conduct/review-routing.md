@@ -17,8 +17,8 @@ Run `git diff --name-only <base>` (or scope to the named files/branch) and class
 | "review", "поревьюй", "посмотри изменения" | only files under `docs/plans/**` | `devkit-plan-reviewer` |
 | "review" + the word `ralphex` written explicitly | any plan/spec doc | `devkit-plan-reviewer` |
 | "review", "поревьюй" | other spec/PRD markdown, `ralphex` not written | no skill — review directly |
-| "review the branch/code", "поревьюй ветку/изменения целиком" | code | `devkit-reviewer-deep` **and** `devkit-reviewer-business-logic` (both) |
-| "quick/fast review", "быстро глянь" | code | `devkit-reviewer-fast` |
+| "review the branch/code", "поревьюй ветку/изменения целиком" | code | `devkit-review` (full mode: both quality and business-logic axes; compatibility aliases: `devkit-reviewer-deep` + `devkit-reviewer-business-logic`) |
+| "quick/fast review", "быстро глянь" | code | `devkit-review` (local fast mode; alias: `devkit-reviewer-fast`) |
 | "review the logging", "проверь логи", "log audit" | code | `devkit-reviewer-logging` |
 | "test", "протестируй", "QA", "smoke-test", "прокликай" | running UI or browser flow | `devkit-browser` |
 | "test", "QA", "smoke-test" | API, worker, or backend integration behavior | `devkit-verify` with the project's focused integration/E2E command or runtime probe |

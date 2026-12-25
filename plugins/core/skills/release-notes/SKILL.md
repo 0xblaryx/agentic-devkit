@@ -3,6 +3,7 @@ name: devkit-release-notes
 description: >-
   compose Russian release posts for product chats. Use for "релиз-ноуты", "что вошло в релиз", "мини-релиз",
   or "release notes since <date>". For English or tag-range changelogs use devkit-changelog-generator.
+disable-model-invocation: true
 ---
 
 # Release Notes (RU)

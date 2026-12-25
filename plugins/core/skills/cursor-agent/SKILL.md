@@ -4,6 +4,7 @@ description: >-
   delegate a task to the Cursor CLI (`cursor-agent`) as a working agent that edits the repo, or consult it
   read-only. Use for explicit delegation: "run cursor on X", "ask cursor", "запусти курсор", or "поревьюй
   курсором". Questions about Cursor settings do not delegate work. Existing-session chat uses devkit-pair.
+disable-model-invocation: true
 ---
 
 # Cursor Agent

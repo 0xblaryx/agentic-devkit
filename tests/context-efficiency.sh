@@ -67,6 +67,8 @@ TRIGGER = re.compile(
 )
 
 total = 0
+auto_total = 0
+auto_count = 0
 rows = []
 problems = []
 for path in sorted(root.glob("plugins/core/skills/*/SKILL.md")):
@@ -91,6 +93,9 @@ for path in sorted(root.glob("plugins/core/skills/*/SKILL.md")):
         problems.append(f"{slug}: description has no trigger clause (when to invoke)")
 
     total += size
+    if str(meta.get("disable-model-invocation", "")).lower() != "true":
+        auto_total += size
+        auto_count += 1
     rows.append((size, "skill", slug))
 
     if str(meta.get("claudeSubagent", "")).lower() == "true":
@@ -120,7 +125,7 @@ if total > TOTAL_CAP:
 if total > TOTAL_TARGET:
     print(f"WARN: catalog metadata is {total} chars, target is {TOTAL_TARGET}")
 else:
-    print(f"catalog metadata: {total} chars across {len(rows)} registrations (target {TOTAL_TARGET})")
+    print(f"catalog metadata: {total} chars across {len(rows)} registrations (auto-invocable: {auto_total} chars across {auto_count} skills; target {TOTAL_TARGET})")
 PY
 else
   fail "python3 PyYAML is required to measure the catalog metadata budget"

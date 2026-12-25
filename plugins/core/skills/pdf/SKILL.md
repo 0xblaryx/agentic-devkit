@@ -4,6 +4,7 @@ description: >-
   create, read, inspect, fill, or transform PDF files (text/table extraction, merging, splitting, OCR,
   AcroForms, visual layout review). Use when working with .pdf inputs or deliverables; verifies layout
   visually via pdftoppm.
+disable-model-invocation: true
 ---
 
 # PDF Documents

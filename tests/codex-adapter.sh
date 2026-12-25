@@ -603,4 +603,27 @@ assert_contains "$pipe_proj/AGENTS.md" '- `pnpm run --if-present lint --quiet`'
 assert_contains "$pipe_proj/AGENTS.md" "- \`printf '%s\\n' ok | tee /tmp/lint.log\`"
 assert_not_contains "$pipe_proj/AGENTS.md" 'Edit|MultiEdit|pnpm'
 
+# Narrow <-> full profile reconciliation preserves user symlinks and switches core links idempotently
+profile_home="$TMP_DIR/profile-home"
+mkdir -p "$profile_home/.codex/skills" "$profile_home/.agents/skills"
+ln -s "$ROOT/plugins/core/skills/coder" "$profile_home/.codex/skills/user-kept"
+ln -s "$ROOT/plugins/core/skills/coder" "$profile_home/.agents/skills/user-kept"
+HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_home/.cursor" AGY_HOME="$profile_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
+  bash "$ROOT/bin/devkit-install" --profile=full >/dev/null
+assert_link "$profile_home/.codex/skills/devkit-core--review" "$ROOT/plugins/core/skills/review"
+assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$ROOT/plugins/core/skills/dialectic"
+assert_link "$profile_home/.agents/skills/devkit-dialectic" "$ROOT/plugins/core/skills/dialectic"
+HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_home/.cursor" AGY_HOME="$profile_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
+  bash "$ROOT/bin/devkit-install" --profile=narrow >/dev/null
+assert_link "$profile_home/.codex/skills/devkit-core--review" "$ROOT/plugins/core/skills/review"
+assert_link "$profile_home/.agents/skills/devkit-review" "$ROOT/plugins/core/skills/review"
+assert_absent "$profile_home/.codex/skills/devkit-core--dialectic"
+assert_absent "$profile_home/.agents/skills/devkit-dialectic"
+assert_link "$profile_home/.codex/skills/user-kept" "$ROOT/plugins/core/skills/coder"
+assert_link "$profile_home/.agents/skills/user-kept" "$ROOT/plugins/core/skills/coder"
+HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_home/.cursor" AGY_HOME="$profile_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
+  bash "$ROOT/bin/devkit-install" --profile=full >/dev/null
+assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$ROOT/plugins/core/skills/dialectic"
+assert_link "$profile_home/.agents/skills/devkit-dialectic" "$ROOT/plugins/core/skills/dialectic"
+
 echo "codex adapter tests passed"

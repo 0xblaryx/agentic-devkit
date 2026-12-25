@@ -4,6 +4,7 @@ description: >-
   turn git history into human-facing changelogs or release notes. Use when asked for "what changed", release
   notes, weekly/monthly summaries, or PR/MR summaries. For a Russian chat release post use devkit-release-notes
   instead.
+disable-model-invocation: true
 ---
 
 # Changelog Generator

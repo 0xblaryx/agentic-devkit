@@ -2,6 +2,7 @@
 name: devkit-demo
 description: >-
   Screenshots; use on demo/покажи правки. Not QA.
+disable-model-invocation: true
 ---
 
 # Demo

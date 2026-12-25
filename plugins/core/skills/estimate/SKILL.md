@@ -4,6 +4,7 @@ description: >-
   estimate agent-led development elapsed time through handoff for testing, ready for direct paste. Use for "estimate this
   task", "how long will development take", agent-first, agent-only or vibe-coding estimates. Separate attended developer
   hours when requested. Does not manage sprint workbooks or capacity allocation.
+disable-model-invocation: true
 ---
 
 # Agent-Led Development Estimator

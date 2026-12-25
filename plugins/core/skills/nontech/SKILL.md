@@ -5,6 +5,7 @@ description: >-
   Use on "для менеджера", "для нетехнических сотрудников", "объясни простыми словами", "без технических
   деталей", or "stakeholder update". Always writes the final answer in Russian. A bare invocation rewrites the
   immediately preceding assistant response.
+disable-model-invocation: true
 ---
 
 # Nontech

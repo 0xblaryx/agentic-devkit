@@ -3,6 +3,7 @@ name: devkit-learn
 description: >-
   capture approved project knowledge from sessions or history, honoring placement guidance defined at project or user scope.
   Use for "learn", "save knowledge", "update agents.md/claude.md", or "capture learnings". Mining alone never writes memory.
+disable-model-invocation: true
 ---
 
 # Learn

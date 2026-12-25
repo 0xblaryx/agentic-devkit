@@ -4,6 +4,7 @@ description: >-
   write a product and ralphex dev plan to `{plans_dir}/{product,dev}/` (default `docs/plans/`). Invoke ONLY when
   the user writes "ralphex" ("ralphex plan", "создай ralphex план"). Do NOT invoke for `/plan`
   (EnterPlanMode/ExitPlanMode) or generic "plan a feature" / "design an approach" / "спланируй" requests.
+disable-model-invocation: true
 ---
 
 # Plan Creator

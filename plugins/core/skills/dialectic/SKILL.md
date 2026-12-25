@@ -4,6 +4,7 @@ description: >-
   prove and counter-prove a statement with two opposing analyses run in parallel, then synthesize a conclusion
   verified against the code. Use on "dialectic", "prove/disprove", "stress-test this claim", "is this really
   true", "argue both sides", or when a claim about the codebase needs bias-free analysis.
+disable-model-invocation: true
 ---
 
 # Dialectic Analysis

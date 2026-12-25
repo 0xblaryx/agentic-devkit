@@ -44,6 +44,7 @@ RUN_CLAUDE=0
 RUN_GROK=0
 RUN_AGY=0
 RUN_QWEN=0
+PROFILE="${DEVKIT_PROFILE:-full}"
 PROJECT="$(pwd)"
 for arg in "$@"; do
   case "$arg" in
@@ -53,6 +54,7 @@ for arg in "$@"; do
     --grok)      RUN_GROK=1 ;;
     --agy)       RUN_AGY=1 ;;
     --qwen)      RUN_QWEN=1 ;;
+    --profile=*) PROFILE="${arg#--profile=}" ;;
     --project=*) PROJECT="${arg#--project=}" ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
@@ -61,6 +63,10 @@ for arg in "$@"; do
     *) echo "Unknown option: $arg" >&2; exit 1 ;;
   esac
 done
+case "$PROFILE" in
+  full|narrow) ;;
+  *) echo "ERROR: invalid --profile '$PROFILE' (expected full or narrow)" >&2; exit 1 ;;
+esac
 
 # --- Resolve / bootstrap the global clone ---
 if [ "$SELF_ROOT" = "$TARGET" ]; then
@@ -116,6 +122,16 @@ links_to_core_skill() {
   return 1
 }
 
+core_skill_enabled() {
+  local skill_md="$1"
+  [ -f "$skill_md" ] || return 1
+  [ "$PROFILE" = "full" ] && return 0
+  if devkit_frontmatter "$skill_md" | grep -Eq '^disable-model-invocation:[[:space:]]*true[[:space:]]*$'; then
+    return 1
+  fi
+  return 0
+}
+
 source "$DEVKIT_HOME/adapters/_lib/resolve.sh"
 source "$DEVKIT_HOME/adapters/_lib/hooks.sh"
 source "$DEVKIT_HOME/adapters/_lib/claude_agents.sh"
@@ -160,7 +176,7 @@ for entry in "$CODEX_SKILLS_DEST"/devkit-*--*; do
     devkit-core--*)
       links_to_core_skill "$entry" || continue
       skill_name="${entry_name#devkit-core--}"
-      [ -f "$core_skills_src/$skill_name/SKILL.md" ] || rm -f "$entry"
+      core_skill_enabled "$core_skills_src/$skill_name/SKILL.md" || rm -f "$entry"
       ;;
     *) rm -f "$entry" ;;
   esac
@@ -170,7 +186,7 @@ codex_skill_count=0
 skill_kept=""
 codex_skill_kept=""
 for d in "$core_skills_src"/*/; do
-  [ -f "$d/SKILL.md" ] || continue
+  core_skill_enabled "$d/SKILL.md" || continue
   n=$(basename "$d")
   abs="$(cd "$d" && pwd)"
   claude_skill_dest="$SKILLS_DEST/devkit-core--$n"
@@ -214,12 +230,20 @@ for entry in "$CURSOR_SKILLS_DEST"/*; do
       entry_slug="${entry_target%/}"
       entry_slug="${entry_slug##*/}"
       entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
-      entry_skill_name=""
-      [ -f "$entry_skill_file" ] && entry_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
-      case "$(basename "$entry"):$entry_skill_name" in
-        *:"") rm -f "$entry" ;;
-        devkit-*:*) [ "$entry_skill_name" = "$(basename "$entry")" ] || rm -f "$entry" ;;
-      esac
+      if [ ! -f "$entry_skill_file" ]; then
+        rm -f "$entry"
+      else
+        actual_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+        if [ -z "$actual_skill_name" ]; then
+          rm -f "$entry"
+        elif [ "$(basename "$entry")" = "$actual_skill_name" ]; then
+          core_skill_enabled "$entry_skill_file" || rm -f "$entry"
+        else
+          case "$(basename "$entry")" in
+            devkit-*) rm -f "$entry" ;;
+          esac
+        fi
+      fi
       ;;
     devkit-*--*:*) rm -f "$entry"; cursor_migrated_skill_count=$((cursor_migrated_skill_count + 1)) ;;
   esac
@@ -227,7 +251,7 @@ done
 cursor_skill_count=0
 cursor_skill_kept=""
 for d in "$core_skills_src"/*/; do
-  [ -f "$d/SKILL.md" ] || continue
+  core_skill_enabled "$d/SKILL.md" || continue
   abs="$(cd "$d" && pwd)"
   n=$(devkit_frontmatter "$d/SKILL.md" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
   [ -n "$n" ] || { echo "ERROR: missing skill name in $d/SKILL.md" >&2; exit 1; }
@@ -267,19 +291,27 @@ for entry in "$AGY_SKILLS_DEST"/*; do
       entry_slug="${entry_target%/}"
       entry_slug="${entry_slug##*/}"
       entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
-      entry_skill_name=""
-      [ -f "$entry_skill_file" ] && entry_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
-      case "$(basename "$entry"):$entry_skill_name" in
-        *:"") rm -f "$entry" ;;
-        devkit-*:*) [ "$entry_skill_name" = "$(basename "$entry")" ] || rm -f "$entry" ;;
-      esac
+      if [ ! -f "$entry_skill_file" ]; then
+        rm -f "$entry"
+      else
+        actual_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+        if [ -z "$actual_skill_name" ]; then
+          rm -f "$entry"
+        elif [ "$(basename "$entry")" = "$actual_skill_name" ]; then
+          core_skill_enabled "$entry_skill_file" || rm -f "$entry"
+        else
+          case "$(basename "$entry")" in
+            devkit-*) rm -f "$entry" ;;
+          esac
+        fi
+      fi
       ;;
   esac
 done
 agy_skill_count=0
 agy_skill_kept=""
 for d in "$core_skills_src"/*/; do
-  [ -f "$d/SKILL.md" ] || continue
+  core_skill_enabled "$d/SKILL.md" || continue
   abs="$(cd "$d" && pwd)"
   n=$(devkit_frontmatter "$d/SKILL.md" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
   [ -n "$n" ] || { echo "ERROR: missing skill name in $d/SKILL.md" >&2; exit 1; }
