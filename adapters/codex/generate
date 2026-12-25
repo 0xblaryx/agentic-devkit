@@ -110,12 +110,12 @@ while IFS= read -r name; do
   plugin_basename=$(basename "$plugin_dir")
   rel_plugin="$DEVKIT_REF/plugins/$plugin_basename"
 
-  has_conduct=$(echo "$plugin_data" | jq 'has("paths") and (.paths | has("conduct"))')
+  conduct_sub=$(echo "$plugin_data" | jq -r '.paths.conduct // empty' | sed 's|^\./||;s|/$||')
 
   # --- Collect conduct references ---
-  if [ "$has_conduct" = "true" ]; then
-    conduct_abs="$plugin_dir/conduct"
-    conduct_rel="$rel_plugin/conduct"
+  if [ -n "$conduct_sub" ]; then
+    conduct_abs="$plugin_dir/$conduct_sub"
+    conduct_rel="$rel_plugin/$conduct_sub"
     if [ -d "$conduct_abs" ]; then
       conduct_lines="${conduct_lines}"$'\n'"### ${name}"$'\n'
       if [ -f "$conduct_abs/overview.md" ]; then

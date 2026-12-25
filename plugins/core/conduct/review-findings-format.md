@@ -64,13 +64,13 @@ State one line in the final outcome: `Significant gate: pass — <reason>` or
 Reviewers are read-only. A plain review request runs one complete pass, returns findings and the outcome, and stops.
 Require an explicit request to fix or repair findings before editing files. Phrases such as "review until satisfied" or "review until clean" describe review scope and leave the reviewer read-only.
 
-Return issues and the review outcome from a review execution. Keep the reviewer read-only; invoke the coder skill, edit files, or start a repair loop only in a separate workflow after an explicit repair request.
+Return issues and the review outcome from a review execution. Keep the reviewer read-only; edit files or start a repair loop only in a separate workflow after an explicit repair request.
 
 ### Explicit repair/recheck mode
 
 Only an explicit request to fix, repair, or implement review findings authorizes a separate repair workflow. The reviewer
-itself remains read-only; that workflow must activate the coder skill, repair the authorized severity set, verify, and then
-start a fresh complete review pass.
+itself remains read-only; that workflow applies core coding conduct (`$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md` when needed), repairs the authorized severity set, verifies, and then
+starts a fresh complete review pass.
 
 Unless the user defines a different threshold:
 

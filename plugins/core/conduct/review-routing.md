@@ -19,7 +19,7 @@ Run `git diff --name-only <base>` (or scope to the named files/branch) and class
 | "review", "поревьюй" | other spec/PRD markdown, `ralphex` not written | no skill — review directly |
 | "review the branch/code", "поревьюй ветку/изменения целиком" | code | `devkit-review` (full mode: both quality and business-logic axes; compatibility aliases: `devkit-reviewer-deep` + `devkit-reviewer-business-logic`) |
 | "quick/fast review", "быстро глянь" | code | `devkit-review` (local fast mode; alias: `devkit-reviewer-fast`) |
-| "review the logging", "проверь логи", "log audit" | code | `devkit-reviewer-logging` |
+| "review the logging", "проверь логи", "log audit" | code | `devkit-reviewer-logging` (or `$DEVKIT_HOME/plugins/core/skills/reviewer-logging/SKILL.md` directly if absent from the active catalog) |
 | "test", "протестируй", "QA", "smoke-test", "прокликай" | running UI or browser flow | `devkit-browser` |
 | "test", "QA", "smoke-test" | API, worker, or backend integration behavior | `devkit-verify` with the project's focused integration/E2E command or runtime probe |
 | "write/add tests" | test implementation | apply core coding conduct (`plugins/core/skills/coder/SKILL.md` if needed), then resolve the active plugin's tester by its declared skill scope; follow project testcase/test policy |

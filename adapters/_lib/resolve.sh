@@ -219,7 +219,7 @@ resolve_capabilities() {
         conduct_indexes: (
           reduce $names[] as $n ({};
             ($index[$n]._dir) as $dir |
-            ($index[$n].paths.conduct? // empty) as $conduct |
+            ($index[$n].paths.conduct? // "") as $conduct |
             if ($conduct | type) == "string" and ($conduct | length) > 0 then
               ($conduct | sub("^\\./"; "") | sub("/$"; "")) as $rel |
               .[$n] = "\($dir)/\($rel)/overview.md"

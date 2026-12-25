@@ -242,9 +242,10 @@ DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INST
 grep -Fq 'Activate the smallest relevant skill set' "$DEDUP_PROJECT/.agents/rules/devkit-project-index.md" \
   || fail "project devkit-project-index.md did not restore fallback after global policy removal"
 
-# Narrow profile filters disable-model-invocation core subagents in project .agents/agents
-DEVKIT_PROFILE=narrow DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
-  bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy narrow generate failed"
+# Narrow profile via bin/devkit-install --agy --profile=narrow must override conflicting DEVKIT_PROFILE=full
+DEVKIT_PROFILE=full HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" DEVKIT_HOME_DIR="$CLONE" \
+  bash "$CLONE/bin/devkit-install" --agy --profile=narrow --project="$DEDUP_PROJECT" > "$out" 2>&1 \
+  || fail "devkit-install --agy --profile=narrow failed: $(tail -5 "$out")"
 [ -f "$DEDUP_PROJECT/.agents/agents/devkit-verify.md" ] || fail "agy narrow profile lost devkit-verify subagent"
 [ -f "$DEDUP_PROJECT/.agents/agents/devkit-plan-reviewer.md" ] || fail "agy narrow profile lost devkit-plan-reviewer subagent"
 [ ! -e "$DEDUP_PROJECT/.agents/agents/devkit-mine.md" ] || fail "agy narrow profile must skip devkit-mine subagent"

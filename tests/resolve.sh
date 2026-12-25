@@ -87,15 +87,31 @@ grep -q "no .devkit/toolkit.json at $TMP_DIR/caps-configless" "$TMP_DIR/err" \
 CUSTOM_CLONE="$TMP_DIR/custom-conduct-clone"
 mkdir -p "$CUSTOM_CLONE"
 tar -cf - --exclude .git -C "$ROOT" . | tar -xf - -C "$CUSTOM_CLONE"
+mkdir -p "$CUSTOM_CLONE/plugins/skillsonly/skills/ping"
+printf -- '---\nname: devkit-skillsonly-ping\ndescription: skills only fixture\n---\n' > "$CUSTOM_CLONE/plugins/skillsonly/skills/ping/SKILL.md"
+jq -n '{name:"devkit-skillsonly",version:"1.0.0",description:"no conduct fixture",layer:"stack",defaultEnabled:false,dependencies:[],paths:{skills:"./skills"}}' \
+  > "$CUSTOM_CLONE/plugins/skillsonly/plugin.json"
 mkdir -p "$CUSTOM_CLONE/plugins/customc/docs/rules"
 printf '# Custom conduct\n' > "$CUSTOM_CLONE/plugins/customc/docs/rules/overview.md"
-jq -n '{name:"devkit-customc",version:"1.0.0",description:"custom conduct fixture",layer:"stack",defaultEnabled:false,dependencies:[],paths:{conduct:"./docs/rules"}}' \
+jq -n '{name:"devkit-customc",version:"1.0.0",description:"custom conduct fixture",layer:"framework",defaultEnabled:false,dependencies:[],paths:{conduct:"./docs/rules"}}' \
   > "$CUSTOM_CLONE/plugins/customc/plugin.json"
-custom_proj=$(mkproject customc '{"version":1,"enabled":["devkit-customc"]}')
+custom_proj=$(mkproject customc '{"version":1,"enabled":["devkit-skillsonly","devkit-customc"]}')
+git -C "$custom_proj" init -q
 caps_custom=$(bash "$CUSTOM_CLONE/bin/devkit-resolve" --capabilities --project="$custom_proj") || fail "--capabilities custom conduct failed"
 printf '%s\n' "$caps_custom" | jq -e '
-  .roots[0].conduct_indexes["devkit-customc"] | endswith("/plugins/customc/docs/rules/overview.md")
-' >/dev/null || fail "--capabilities ignored custom paths.conduct: $caps_custom"
+  (.roots[0].conduct_indexes | type == "object") and
+  (.roots[0].conduct_indexes["devkit-core"] | endswith("/plugins/core/conduct/overview.md")) and
+  (.roots[0].conduct_indexes | has("devkit-skillsonly") | not) and
+  (.roots[0].conduct_indexes["devkit-customc"] | endswith("/plugins/customc/docs/rules/overview.md"))
+' >/dev/null || fail "--capabilities dropped earlier conduct_indexes or ignored custom paths.conduct: $caps_custom"
+HOME="$TMP_DIR/custom-home" DEVKIT_PROJECT_ROOT="$custom_proj" bash "$CUSTOM_CLONE/adapters/codex/generate" >/dev/null \
+  || fail "codex adapter failed on custom paths.conduct"
+grep -Fq 'plugins/customc/docs/rules/overview.md' "$custom_proj/AGENTS.md" \
+  || fail "codex adapter hardcoded /conduct instead of paths.conduct"
+HOME="$TMP_DIR/custom-home" DEVKIT_PROJECT_ROOT="$custom_proj" bash "$CUSTOM_CLONE/adapters/agy/generate" >/dev/null \
+  || fail "agy adapter failed on custom paths.conduct"
+grep -Fq 'plugins/customc/docs/rules/overview.md' "$custom_proj/.agents/rules/devkit-project-index.md" \
+  || fail "agy adapter hardcoded /conduct instead of paths.conduct"
 
 # _collect_enabled de-duplicates before resolution. Asserted directly, because the
 # resolver's own keyed accumulator would mask a duplicate in the merged array.

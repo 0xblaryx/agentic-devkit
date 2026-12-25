@@ -138,14 +138,21 @@ links_to_core_skill() {
 
 links_to_retired_relocated_core_skill() {
   [ -L "$1" ] || return 1
-  local target slug
+  local base target slug
+  base="$(basename "$1")"
   target="$(readlink "$1")"
   case "$target" in
     */agentic-devkit/plugins/core/skills/*)
       slug="${target%/}"
       slug="${slug##*/}"
-      [ ! -f "$DEVKIT_HOME/plugins/core/skills/$slug/SKILL.md" ]
-      return $?
+      case "$slug" in
+        wrong|clarify|git-review|sprint|docker-deploy)
+          [ ! -f "$DEVKIT_HOME/plugins/core/skills/$slug/SKILL.md" ] || return 1
+          case "$base" in
+            "devkit-core--$slug"|"devkit-$slug") return 0 ;;
+          esac
+          ;;
+      esac
       ;;
   esac
   return 1
@@ -1072,27 +1079,27 @@ fi
 # --- Optional per-project adapters ---
 if [ "$RUN_CURSOR" -eq 1 ]; then
   echo ""
-  DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/cursor/generate"
+  DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/cursor/generate"
 fi
 if [ "$RUN_CODEX" -eq 1 ]; then
   echo ""
-  DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/codex/generate"
+  DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/codex/generate"
 fi
 if [ "$RUN_CLAUDE" -eq 1 ]; then
   echo ""
-  DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/claude/generate"
+  DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/claude/generate"
 fi
 if [ "$RUN_GROK" -eq 1 ]; then
   echo ""
-  DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/grok/generate"
+  DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/grok/generate"
 fi
 if [ "$RUN_AGY" -eq 1 ]; then
   echo ""
-  DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/agy/generate"
+  DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/agy/generate"
 fi
 if [ "$RUN_QWEN" -eq 1 ]; then
   echo ""
-  DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/qwen/generate"
+  DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/qwen/generate"
 fi
 
 echo ""

@@ -192,12 +192,12 @@ while IFS= read -r name; do
   plugin_basename=$(basename "$plugin_dir")
   rel_plugin="$DEVKIT_REF/plugins/$plugin_basename"
 
-  has_conduct=$(echo "$plugin_data" | jq 'has("paths") and (.paths | has("conduct"))')
+  conduct_sub=$(echo "$plugin_data" | jq -r '.paths.conduct // empty' | sed 's|^\./||;s|/$||')
 
   # --- Generate .mdc rule ---
-  if [ "$has_conduct" = "true" ]; then
-    conduct_rel="$rel_plugin/conduct"
-    conduct_abs="$plugin_dir/conduct"
+  if [ -n "$conduct_sub" ]; then
+    conduct_rel="$rel_plugin/$conduct_sub"
+    conduct_abs="$plugin_dir/$conduct_sub"
 
     globs=$(declare_globs "$name")
     desc=$(echo "$plugin_data" | jq -r '.description')
