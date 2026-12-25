@@ -68,11 +68,34 @@ printf '%s\n' "$out" | grep -qx devkit-nuxt || fail "union lost devkit-nuxt"
 caps=$(resolve --capabilities --project="$back" --project="$front") || fail "--capabilities failed"
 printf '%s\n' "$caps" | jq -e --arg b "$back" --arg f "$front" '
   (.roots | length) == 2 and
+  (.skipped_roots | length) == 0 and
   .roots[0].root == $b and (.roots[0].plugins | index("devkit-laravel") != null) and (.roots[0].plugins | index("devkit-nuxt") == null) and
   .roots[1].root == $f and (.roots[1].plugins | index("devkit-nuxt") != null) and
   (.roots[0].conduct_indexes["devkit-laravel"] | endswith("/plugins/laravel/conduct/overview.md")) and
   (.union_plugins | index("devkit-nuxt") != null) and (.union_plugins | index("devkit-laravel") != null)
 ' >/dev/null || fail "--capabilities payload invalid: $caps"
+
+# --capabilities records configless roots in skipped_roots (with warning) and honors custom paths.conduct.
+mkdir -p "$TMP_DIR/caps-configless"
+caps_skip=$(resolve --capabilities --project="$back" --project="$TMP_DIR/caps-configless") || fail "--capabilities failed with skipped root"
+printf '%s\n' "$caps_skip" | jq -e --arg s "$TMP_DIR/caps-configless" '
+  (.roots | length) == 1 and .skipped_roots == [$s]
+' >/dev/null || fail "--capabilities did not report skipped_roots: $caps_skip"
+grep -q "no .devkit/toolkit.json at $TMP_DIR/caps-configless" "$TMP_DIR/err" \
+  || fail "--capabilities did not warn about skipped root"
+
+CUSTOM_CLONE="$TMP_DIR/custom-conduct-clone"
+mkdir -p "$CUSTOM_CLONE"
+tar -cf - --exclude .git -C "$ROOT" . | tar -xf - -C "$CUSTOM_CLONE"
+mkdir -p "$CUSTOM_CLONE/plugins/customc/docs/rules"
+printf '# Custom conduct\n' > "$CUSTOM_CLONE/plugins/customc/docs/rules/overview.md"
+jq -n '{name:"devkit-customc",version:"1.0.0",description:"custom conduct fixture",layer:"stack",defaultEnabled:false,dependencies:[],paths:{conduct:"./docs/rules"}}' \
+  > "$CUSTOM_CLONE/plugins/customc/plugin.json"
+custom_proj=$(mkproject customc '{"version":1,"enabled":["devkit-customc"]}')
+caps_custom=$(bash "$CUSTOM_CLONE/bin/devkit-resolve" --capabilities --project="$custom_proj") || fail "--capabilities custom conduct failed"
+printf '%s\n' "$caps_custom" | jq -e '
+  .roots[0].conduct_indexes["devkit-customc"] | endswith("/plugins/customc/docs/rules/overview.md")
+' >/dev/null || fail "--capabilities ignored custom paths.conduct: $caps_custom"
 
 # _collect_enabled de-duplicates before resolution. Asserted directly, because the
 # resolver's own keyed accumulator would mask a duplicate in the merged array.

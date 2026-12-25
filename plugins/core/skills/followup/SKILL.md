@@ -26,8 +26,14 @@ fallback instructions when a connector is unavailable; keep credentials out of o
 
 ## Estimation follow-up
 
-For estimation or re-estimation requests (including misspellings such as `estimage` / `reestimage`), load and follow
-[references/estimation.md](references/estimation.md) and stop there (skipping the implementation/deployment workflow below).
+Plain read-only estimation requests (e.g., `"estimate TASK-123"`, `"how long will development take"`) without an
+explicit request to publish or update the tracker belong to read-only `devkit-estimate`
+(`plugins/core/skills/estimate/SKILL.md`) with **zero tracker writes**.
+
+Only when the user explicitly requests a tracker estimation follow-up, re-estimation update, or publication (including
+misspellings such as `estimage` / `reestimage` in a followup request, `"followup estimate"`, `"переоцени задачу"`,
+`"оцени и обнови задачу"`), load and follow [references/estimation.md](references/estimation.md) and stop there
+(skipping the implementation/deployment workflow below).
 
 ## Implementation workflow
 
@@ -82,7 +88,7 @@ For an explanatory question, answer the question first; do not infer a requested
    implement `reject` or `clarify` items without explicit approval. Compare the full text of each selected QA remark,
    anchored comment, or description requirement with the associated implementation, relevant development-session evidence,
    and resulting behavior. When a selected remark or requirement has no existing implementation yet (no commit, branch, or local fix),
-   implement it in this step with `devkit-coder` and complete step 5 local checks before entering step 6 — missing
+   implement it in this step following core coding conduct (`plugins/core/skills/coder/SKILL.md` when needed) and complete step 5 local checks before entering step 6 — missing
    implementation is unfinished work, never a blocker to stop on or report back, even when the prompt also says
    "deploy to production" or "deploy and followup". Never deploy an unrelated commit that lacks the task's fix, and
    never coordinate on or attach watchers to another peer's unrelated CI/deploy run before your own fix is implemented
@@ -92,11 +98,11 @@ For an explanatory question, answer the question first; do not infer a requested
    making redundant edits or repeating adequate checks. Treat verified, unreported existing fixes as eligible for the
    reply even when this invocation makes no code changes. Apply the same reconciliation to completed description requirements.
    Pass the selected report source and development-session scope to `devkit-comment`.
-   Use `devkit-coder` for every open implementation gap. Make the smallest complete change that addresses the
+   Implement every open gap following core coding conduct (`plugins/core/skills/coder/SKILL.md` when needed). Make the smallest complete change that addresses the
    reproduced cause; preserve the project's conventions and existing tests. Do not broaden the task to unrelated cleanup.
    Keep staging configuration, credentials, deploy failures, and application defects as distinct findings: diagnose and
    report environment/deployment problems without disguising them as code fixes or implying that a local fix deployed.
-5. **Verify locally.** Use `devkit-verify` for requested verification and `devkit-lunaqa` by default for local
+5. **Verify locally.** Use `devkit-verify` for requested verification and the Luna QA preset (`devkit-lunaqa` / `plugins/core/skills/lunaqa/SKILL.md`, falling back to `devkit-browser` if unavailable) by default for local
    browser/runtime retests of user-visible findings. Prefer native APIs, fixtures, or CLI tools for setup and data
    preparation; use the browser for behavior that needs runtime/UI evidence. Pin the checkout, origin, tenant, and
    application variant through runtime evidence before dispatching dependent checks; a listening port or HTTP 200 alone

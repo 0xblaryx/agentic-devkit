@@ -603,27 +603,73 @@ assert_contains "$pipe_proj/AGENTS.md" '- `pnpm run --if-present lint --quiet`'
 assert_contains "$pipe_proj/AGENTS.md" "- \`printf '%s\\n' ok | tee /tmp/lint.log\`"
 assert_not_contains "$pipe_proj/AGENTS.md" 'Edit|MultiEdit|pnpm'
 
-# Narrow <-> full profile reconciliation preserves user symlinks and switches core links idempotently
+# Narrow <-> full profile reconciliation preserves user symlinks AND separate-fork symlinks,
+# filters core subagents consistently, and keeps read-only estimate auto-invocable.
 profile_home="$TMP_DIR/profile-home"
-mkdir -p "$profile_home/.codex/skills" "$profile_home/.agents/skills"
+other_fork="$TMP_DIR/other-fork/plugins/core/skills/dialectic"
+mkdir -p "$other_fork" "$profile_home/.claude/skills" "$profile_home/.codex/skills" "$profile_home/.cursor/skills" "$profile_home/.agents/skills"
+printf -- '---\nname: devkit-dialectic\ndescription: user fork dialectic\n---\n' > "$other_fork/SKILL.md"
 ln -s "$ROOT/plugins/core/skills/coder" "$profile_home/.codex/skills/user-kept"
 ln -s "$ROOT/plugins/core/skills/coder" "$profile_home/.agents/skills/user-kept"
+ln -s "$other_fork" "$profile_home/.claude/skills/devkit-core--dialectic"
+ln -s "$other_fork" "$profile_home/.codex/skills/devkit-core--dialectic"
+ln -s "$other_fork" "$profile_home/.cursor/skills/devkit-dialectic"
+ln -s "$other_fork" "$profile_home/.agents/skills/devkit-dialectic"
+
 HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_home/.cursor" AGY_HOME="$profile_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
   bash "$ROOT/bin/devkit-install" --profile=full >/dev/null
 assert_link "$profile_home/.codex/skills/devkit-core--review" "$ROOT/plugins/core/skills/review"
-assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$ROOT/plugins/core/skills/dialectic"
-assert_link "$profile_home/.agents/skills/devkit-dialectic" "$ROOT/plugins/core/skills/dialectic"
+assert_link "$profile_home/.codex/skills/devkit-core--estimate" "$ROOT/plugins/core/skills/estimate"
+assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$other_fork"
+assert_link "$profile_home/.agents/skills/devkit-dialectic" "$other_fork"
+assert_link "$profile_home/.cursor/skills/devkit-dialectic" "$other_fork"
+assert_link "$profile_home/.claude/skills/devkit-core--dialectic" "$other_fork"
+[ -f "$profile_home/.claude/agents/devkit-mine.md" ] || fail "full profile must generate devkit-mine subagent"
+[ -f "$profile_home/.claude/agents/devkit-verify.md" ] || fail "full profile must generate devkit-verify subagent"
+
 HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_home/.cursor" AGY_HOME="$profile_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
   bash "$ROOT/bin/devkit-install" --profile=narrow >/dev/null
 assert_link "$profile_home/.codex/skills/devkit-core--review" "$ROOT/plugins/core/skills/review"
 assert_link "$profile_home/.agents/skills/devkit-review" "$ROOT/plugins/core/skills/review"
-assert_absent "$profile_home/.codex/skills/devkit-core--dialectic"
-assert_absent "$profile_home/.agents/skills/devkit-dialectic"
+assert_link "$profile_home/.codex/skills/devkit-core--estimate" "$ROOT/plugins/core/skills/estimate"
+assert_link "$profile_home/.agents/skills/devkit-estimate" "$ROOT/plugins/core/skills/estimate"
+assert_absent "$profile_home/.codex/skills/devkit-core--crosscheck"
+assert_absent "$profile_home/.agents/skills/devkit-crosscheck"
+assert_link "$profile_home/.claude/skills/devkit-core--dialectic" "$other_fork"
+assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$other_fork"
+assert_link "$profile_home/.cursor/skills/devkit-dialectic" "$other_fork"
+assert_link "$profile_home/.agents/skills/devkit-dialectic" "$other_fork"
 assert_link "$profile_home/.codex/skills/user-kept" "$ROOT/plugins/core/skills/coder"
 assert_link "$profile_home/.agents/skills/user-kept" "$ROOT/plugins/core/skills/coder"
+assert_absent "$profile_home/.claude/agents/devkit-mine.md"
+assert_absent "$profile_home/.claude/agents/devkit-test-case-creator.md"
+assert_absent "$profile_home/.cursor/agents/devkit-mine.md"
+[ -f "$profile_home/.claude/agents/devkit-verify.md" ] || fail "narrow profile lost devkit-verify subagent"
+[ -f "$profile_home/.claude/agents/devkit-plan-reviewer.md" ] || fail "narrow profile lost devkit-plan-reviewer subagent"
+
 HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_home/.cursor" AGY_HOME="$profile_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
   bash "$ROOT/bin/devkit-install" --profile=full >/dev/null
-assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$ROOT/plugins/core/skills/dialectic"
-assert_link "$profile_home/.agents/skills/devkit-dialectic" "$ROOT/plugins/core/skills/dialectic"
+assert_link "$profile_home/.codex/skills/devkit-core--crosscheck" "$ROOT/plugins/core/skills/crosscheck"
+assert_link "$profile_home/.agents/skills/devkit-crosscheck" "$ROOT/plugins/core/skills/crosscheck"
+assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$other_fork"
+[ -f "$profile_home/.claude/agents/devkit-mine.md" ] || fail "full profile did not restore devkit-mine subagent"
+
+# Preflight: stale read-only ~/.codex/config.toml aborts BEFORE mutating Claude/Cursor/Agy/Codex skills
+ro_home="$TMP_DIR/ro-preflight-home"
+mkdir -p "$ro_home/.codex"
+printf '# devkit-hooks:start\n# stale hooks\n# devkit-hooks:end\n' > "$ro_home/.codex/config.toml"
+chmod 444 "$ro_home/.codex/config.toml"
+set +e
+ro_out=$(HOME="$ro_home" CODEX_HOME="$ro_home/.codex" CURSOR_HOME="$ro_home/.cursor" AGY_HOME="$ro_home/.agents" DEVKIT_HOME_DIR="$ROOT" \
+  bash "$ROOT/bin/devkit-install" 2>&1)
+ro_rc=$?
+set -e
+chmod 644 "$ro_home/.codex/config.toml"
+[ "$ro_rc" -ne 0 ] || fail "stale read-only Codex config must abort devkit-install"
+printf '%s\n' "$ro_out" | grep -Fq "owning host" || fail "stale read-only Codex preflight error missing guidance: $ro_out"
+[ ! -e "$ro_home/.claude" ] || fail "preflight failure still mutated ~/.claude"
+[ ! -e "$ro_home/.cursor" ] || fail "preflight failure still mutated ~/.cursor"
+[ ! -e "$ro_home/.agents" ] || fail "preflight failure still mutated ~/.agents"
+[ ! -e "$ro_home/.codex/skills" ] || fail "preflight failure still mutated ~/.codex/skills"
 
 echo "codex adapter tests passed"

@@ -200,14 +200,16 @@ resolve_capabilities() {
   union_names=$(resolve_plugins) || return 1
 
   local root_entries="[]"
-  local root_dir config enabled_json root_resolved root_obj
+  local skipped_roots="[]"
+  local root_dir config root_resolved root_obj
   while IFS= read -r root_dir; do
     [ -n "$root_dir" ] || continue
     config="$root_dir/.devkit/toolkit.json"
     if [ ! -f "$config" ]; then
+      echo "WARN: no .devkit/toolkit.json at $root_dir (skipping)" >&2
+      skipped_roots=$(jq -n --argjson arr "$skipped_roots" --arg root "$root_dir" '$arr + [$root]')
       continue
     fi
-    enabled_json=$(jq -c '.enabled // []' "$config")
     root_resolved=$(PROJECT_ROOT="$root_dir" DEVKIT_PROJECT_ROOTS="$root_dir" resolve_plugins) || return 1
     root_obj=$(printf '%s\n' "$root_resolved" | jq -R . | jq -s --arg root "$root_dir" --argjson index "$plugin_index" '
       . as $names |
@@ -217,8 +219,10 @@ resolve_capabilities() {
         conduct_indexes: (
           reduce $names[] as $n ({};
             ($index[$n]._dir) as $dir |
-            if ($index[$n].paths.conduct? != null) then
-              .[$n] = "\($dir)/conduct/overview.md"
+            ($index[$n].paths.conduct? // empty) as $conduct |
+            if ($conduct | type) == "string" and ($conduct | length) > 0 then
+              ($conduct | sub("^\\./"; "") | sub("/$"; "")) as $rel |
+              .[$n] = "\($dir)/\($rel)/overview.md"
             else . end
           )
         )
@@ -227,8 +231,8 @@ resolve_capabilities() {
     root_entries=$(jq -n --argjson arr "$root_entries" --argjson item "$root_obj" '$arr + [$item]')
   done < <(_project_roots)
 
-  printf '%s\n' "$union_names" | jq -R . | jq -s --argjson roots "$root_entries" '
-    {roots: $roots, union_plugins: .}
+  printf '%s\n' "$union_names" | jq -R . | jq -s --argjson roots "$root_entries" --argjson skipped "$skipped_roots" '
+    {roots: $roots, skipped_roots: $skipped, union_plugins: .}
   '
 }
 

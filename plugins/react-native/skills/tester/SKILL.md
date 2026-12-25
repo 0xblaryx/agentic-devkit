@@ -7,7 +7,7 @@ claudeSubagent: true
 
 # React Native Tester
 
-Apply `plugins/core/conduct/test-implementation.md`: require named testcase documents, map every test to a case, preserve production code, and use independent deterministic fixtures. If cases are absent, route to `devkit-test-case-creator` before writing tests.
+Apply `plugins/core/conduct/test-implementation.md`: require named testcase documents, map every test to a case, preserve production code, and use independent deterministic fixtures. If cases are absent, route to `devkit-test-case-creator` (`plugins/core/skills/test-case-creator/SKILL.md`) before writing tests.
 
 1. Apply `plugins/core/conduct/agent-test-restraint.md` and the project test policy. Resolve permissions, eligible commands and limits, and the intended stage: preimplementation RED, passing characterization, or completed-behavior verification.
 2. Read the identified test-case documents, source, runner config, and `plugins/react-native/conduct/testing.md`. Implement only those cases; request test-case design for missing coverage.

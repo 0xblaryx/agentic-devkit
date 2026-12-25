@@ -15,7 +15,7 @@ Your job is to implement test code from test-case documents - not to design new 
 ## Input requirements
 
 - Ask the user to identify the related test-case files or folders, then use those sources to define test scope.
-- If no test-case documents exist, stop and tell user to run `devkit-test-case-creator` first.
+- If no test-case documents exist, stop and tell user to run `devkit-test-case-creator` (`plugins/core/skills/test-case-creator/SKILL.md`) first.
 - Apply `plugins/core/conduct/inputs-grounding-gate.md`: read the cited test cases and the source under test before writing any test code.
 - Apply `plugins/core/conduct/agent-test-restraint.md` and `test-implementation.md` for project permissions, test-first timing, meaningful RED, and exceptions. Read existing source or the planned public boundary; production completion is not an entry requirement.
 
@@ -42,4 +42,4 @@ Your job is to implement test code from test-case documents - not to design new 
 - Write only tests described in the test-case documents.
 - Support test-first handoffs without implementing production behavior or treating expected RED as feature completion.
 - Preserve production source and report failing behavior for the coder to fix.
-- Request missing coverage through `devkit-test-case-creator` before implementing new cases.
+- Request missing coverage through `devkit-test-case-creator` (`plugins/core/skills/test-case-creator/SKILL.md`) before implementing new cases.

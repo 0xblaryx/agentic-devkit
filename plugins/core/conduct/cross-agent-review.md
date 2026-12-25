@@ -9,7 +9,7 @@ Run the review cross-check whenever its gate holds. A small change or a clean na
 
 ## When this applies
 
-Apply in any review skill (deep, fast, business-logic, logging, plan) after it has produced its own findings. The cross-check runs whenever **all** of these hold:
+Apply in full or specialist review skills (`devkit-review` full/single-axis, deep, business-logic, logging, plan) after producing native findings. Local fast reviews (`devkit-review` fast mode / `devkit-reviewer-fast`) skip peer cross-check unless the user explicitly asks for a peer pass. The cross-check runs whenever **all** of these hold:
 
 1. You are the **top-level review invocation** — the skill the user (or a non-review caller) invoked directly. A dispatched reviewer or subprocess worker returns findings to its owner without another peer pass. `DEVKIT_FEEDBACK_WORKER=1` marks a subprocess worker.
 2. An independent peer is selected under [Peer selection](#peer-selection), its executable is available, and its review write boundary is established. The caller and peer may use the same harness or model; they must have separate conversations.

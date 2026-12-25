@@ -4,7 +4,7 @@ Use this document for tester workflows together with the project test policy and
 
 ## Scope and traceability
 
-- Require identified test-case documents for tester implementation. When cases are missing, route to `devkit-test-case-creator`; do not silently invent scenarios from vague acceptance criteria inside the tester.
+- Require identified test-case documents for tester implementation. When cases are missing, route to `devkit-test-case-creator` (`plugins/core/skills/test-case-creator/SKILL.md`); do not silently invent scenarios from vague acceptance criteria inside the tester.
 - Map each implemented test to a case ID or named case and public behavior. Report omitted, blocked, or failing cases with expected/actual results and evidence; write tests only, preserving production code.
 - Select the lowest level that establishes the contract: unit for isolated logic, integration for real middleware/transaction/IPC/native wiring, E2E for critical user paths. Avoid duplicate scenarios unless a different boundary risk justifies both levels.
 - Use scenario-oriented names and Arrange/Act/Assert. Keep one behavior per test; multiple assertions may describe that outcome. Use parameterized cases rather than branching, error suppression, or unrelated flow loops inside tests.

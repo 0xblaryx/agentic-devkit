@@ -35,6 +35,7 @@ command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$hooks")
 [[ "$command" == *"--require-server-config"* ]] || fail "managed runtime requirement was not pinned"
 grep -Fq 'User Grok guidance.' "$HOME_DIR/.grok/AGENTS.md" || fail "user guidance was overwritten"
 grep -Fq 'read its SKILL.md' "$HOME_DIR/.grok/AGENTS.md" || fail "Grok activation guidance missing"
+! grep -Fq 'Before the first code edit, read' "$HOME_DIR/.grok/AGENTS.md" || fail "Grok guidance must not force coder read before every edit"
 grep -Fq 'projects_status' "$HOME_DIR/.grok/AGENTS.md" || fail "Grok did not inject the devkit-projects MCP rule"
 grep -Fq 'Record open items and resume them after handling the new instruction' "$HOME_DIR/.grok/AGENTS.md" \
   || fail "Grok guidance did not preserve open work across steering"

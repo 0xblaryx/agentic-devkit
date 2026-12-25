@@ -125,7 +125,7 @@ emit_subagent() {
   ' "$skill_file"
 }
 
-# generate_subagents <agents_dir> <plugin_index_json> <names_newline_list> [claude|cursor]
+# generate_subagents <agents_dir> <plugin_index_json> <names_newline_list> [claude|cursor] [full|narrow]
 # Reaps stale devkit agents, then emits a subagent for every claudeSubagent skill
 # in the named plugins. Echoes one emitted agent name per line.
 generate_subagents() {
@@ -133,6 +133,7 @@ generate_subagents() {
   local plugin_index="$2"
   local names="$3"
   local harness="${4:-claude}"
+  local profile="${5:-${DEVKIT_PROFILE:-full}}"
 
   reap_devkit_agents "$agents_dir"
 
@@ -151,6 +152,10 @@ generate_subagents() {
     for skill_md in "$skills_dir"/*/SKILL.md; do
       [ -f "$skill_md" ] || continue
       devkit_is_subagent "$skill_md" || continue
+      if [ "$profile" = "narrow" ] && [ "$name" = "devkit-core" ] && \
+         devkit_frontmatter "$skill_md" | LC_ALL=C grep -Eq '^disable-model-invocation:[[:space:]]*true[[:space:]]*$'; then
+        continue
+      fi
       local fm_name
       fm_name=$(devkit_frontmatter "$skill_md" | LC_ALL=C grep -m1 '^name:' | sed 's/^name:[[:space:]]*//;s/[[:space:]]*$//')
       if printf '%s\n' "$_seen_subagent_names" | grep -qxF "$fm_name"; then

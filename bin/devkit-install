@@ -116,8 +116,37 @@ links_into_devkit() {
 
 links_to_core_skill() {
   [ -L "$1" ] || return 1
-  case "$(readlink "$1")" in
-    */plugins/core/skills/*) return 0 ;;
+  local target dir
+  target="$(readlink "$1")"
+  case "$target" in
+    */plugins/core/skills/*) ;;
+    *) return 1 ;;
+  esac
+  case "$target" in
+    "$DEVKIT_HOME"/plugins/core/skills/*) return 0 ;;
+    /*) ;;
+    *) target="$(dirname "$1")/$target" ;;
+  esac
+  if dir="$(cd "$target" 2>/dev/null && pwd -P)"; then
+    case "$dir/" in
+      "$DEVKIT_HOME_REAL"/plugins/core/skills/*) return 0 ;;
+    esac
+    return 1
+  fi
+  return 0
+}
+
+links_to_retired_relocated_core_skill() {
+  [ -L "$1" ] || return 1
+  local target slug
+  target="$(readlink "$1")"
+  case "$target" in
+    */agentic-devkit/plugins/core/skills/*)
+      slug="${target%/}"
+      slug="${slug##*/}"
+      [ ! -f "$DEVKIT_HOME/plugins/core/skills/$slug/SKILL.md" ]
+      return $?
+      ;;
   esac
   return 1
 }
@@ -159,324 +188,7 @@ AGY_CONFIG_DIR="${AGY_CONFIG_HOME:-$HOME/.gemini/config}"
 AGY_RULES_DEST="$AGY_CONFIG_DIR/rules"
 AGY_SKILL_POLICY_RULE="$AGY_RULES_DEST/devkit-skill-policy.md"
 AGY_LEGACY_SKILL_POLICY_RULE="$AGY_DIR/rules/devkit-skill-policy.md"
-mkdir -p "$SKILLS_DEST" "$CODEX_SKILLS_DEST" "$CURSOR_SKILLS_DEST" "$AGY_SKILLS_DEST" "$AGY_RULES_DEST"
 
-# --- Symlink every core skill globally (universal + the devkit router) ---
-core_skills_src="$DEVKIT_HOME/plugins/core/skills"
-for entry in "$SKILLS_DEST"/devkit-core--*; do
-  if links_to_core_skill "$entry"; then
-    rm -f "$entry"
-  fi
-done
-# Reap non-core links left by installs that exposed every plugin globally.
-for entry in "$CODEX_SKILLS_DEST"/devkit-*--*; do
-  [ -L "$entry" ] || continue
-  entry_name=$(basename "$entry")
-  case "$entry_name" in
-    devkit-core--*)
-      links_to_core_skill "$entry" || continue
-      skill_name="${entry_name#devkit-core--}"
-      core_skill_enabled "$core_skills_src/$skill_name/SKILL.md" || rm -f "$entry"
-      ;;
-    *) rm -f "$entry" ;;
-  esac
-done
-skill_count=0
-codex_skill_count=0
-skill_kept=""
-codex_skill_kept=""
-for d in "$core_skills_src"/*/; do
-  core_skill_enabled "$d/SKILL.md" || continue
-  n=$(basename "$d")
-  abs="$(cd "$d" && pwd)"
-  claude_skill_dest="$SKILLS_DEST/devkit-core--$n"
-  if [ -e "$claude_skill_dest" ] || [ -L "$claude_skill_dest" ]; then
-    skill_kept="$skill_kept $n"
-  else
-    ln -s "$abs" "$claude_skill_dest"
-    skill_count=$((skill_count + 1))
-  fi
-  codex_skill_dest="$CODEX_SKILLS_DEST/devkit-core--$n"
-  if [ -L "$codex_skill_dest" ] && [ "$(readlink "$codex_skill_dest")" = "$abs" ]; then
-    codex_skill_count=$((codex_skill_count + 1))
-  else
-    if links_to_core_skill "$codex_skill_dest"; then
-      rm -f "$codex_skill_dest"
-    fi
-    if [ -e "$codex_skill_dest" ] || [ -L "$codex_skill_dest" ]; then
-      codex_skill_kept="$codex_skill_kept $n"
-    else
-      ln -s "$abs" "$codex_skill_dest"
-      codex_skill_count=$((codex_skill_count + 1))
-    fi
-  fi
-done
-echo "    Linked:  ~/.claude/skills/devkit-core--* ($skill_count skill(s))"
-echo "    Linked:  ~/.codex/skills/devkit-core--*  ($codex_skill_count skill(s))"
-if [ -n "$skill_kept$codex_skill_kept" ]; then
-  echo "    NOTICE: kept non-devkit entries in the skills dir(s) for:$skill_kept$codex_skill_kept — remove them to let devkit link those skills."
-fi
-
-# --- Symlink core skills globally for Cursor ---
-# Stack skills are linked per project by adapters/cursor/generate so unrelated
-# projects do not carry their catalog metadata.
-cursor_migrated_skill_count=0
-for entry in "$CURSOR_SKILLS_DEST"/*; do
-  [ -L "$entry" ] || continue
-  entry_target="$(readlink "$entry")"
-  case "$(basename "$entry"):$entry_target" in
-    devkit-core--*:*) if links_to_core_skill "$entry"; then rm -f "$entry"; fi ;;
-    *:*/plugins/core/skills/*)
-      entry_slug="${entry_target%/}"
-      entry_slug="${entry_slug##*/}"
-      entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
-      if [ ! -f "$entry_skill_file" ]; then
-        rm -f "$entry"
-      else
-        actual_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
-        if [ -z "$actual_skill_name" ]; then
-          rm -f "$entry"
-        elif [ "$(basename "$entry")" = "$actual_skill_name" ]; then
-          core_skill_enabled "$entry_skill_file" || rm -f "$entry"
-        else
-          case "$(basename "$entry")" in
-            devkit-*) rm -f "$entry" ;;
-          esac
-        fi
-      fi
-      ;;
-    devkit-*--*:*) rm -f "$entry"; cursor_migrated_skill_count=$((cursor_migrated_skill_count + 1)) ;;
-  esac
-done
-cursor_skill_count=0
-cursor_skill_kept=""
-for d in "$core_skills_src"/*/; do
-  core_skill_enabled "$d/SKILL.md" || continue
-  abs="$(cd "$d" && pwd)"
-  n=$(devkit_frontmatter "$d/SKILL.md" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
-  [ -n "$n" ] || { echo "ERROR: missing skill name in $d/SKILL.md" >&2; exit 1; }
-  cursor_skill_dest="$CURSOR_SKILLS_DEST/$n"
-  if [ -L "$cursor_skill_dest" ] && [ "$(readlink "$cursor_skill_dest")" != "$abs" ]; then
-    old_target="$(readlink "$cursor_skill_dest")"
-    case "$old_target" in
-      */plugins/core/skills/"$(basename "$d")") rm -f "$cursor_skill_dest" ;;
-    esac
-  fi
-  if [ -L "$cursor_skill_dest" ] && [ "$(readlink "$cursor_skill_dest")" = "$abs" ]; then
-    cursor_skill_count=$((cursor_skill_count + 1))
-    continue
-  fi
-  if [ -e "$cursor_skill_dest" ] || [ -L "$cursor_skill_dest" ]; then
-    cursor_skill_kept="$cursor_skill_kept $n"
-    continue
-  fi
-  ln -s "$abs" "$cursor_skill_dest"
-  cursor_skill_count=$((cursor_skill_count + 1))
-done
-echo "    Linked:  ~/.cursor/skills/<skill-name> ($cursor_skill_count skill(s))"
-if [ -n "$cursor_skill_kept" ]; then
-  echo "    NOTICE: kept non-devkit entries in ~/.cursor/skills for:$cursor_skill_kept"
-fi
-if [ "$cursor_migrated_skill_count" -gt 0 ]; then
-  echo "    NOTICE: Cursor stack skills are now project-scoped; $cursor_migrated_skill_count old global link(s) were removed."
-  echo "            Regenerate each Cursor project with: DEVKIT_PROJECT_ROOT=/path/to/project $DEVKIT_HOME/adapters/cursor/generate"
-fi
-
-# --- Symlink core skills globally for Antigravity (agy) ---
-for entry in "$AGY_SKILLS_DEST"/*; do
-  [ -L "$entry" ] || continue
-  entry_target="$(readlink "$entry")"
-  case "$(basename "$entry"):$entry_target" in
-    *:*/plugins/core/skills/*)
-      entry_slug="${entry_target%/}"
-      entry_slug="${entry_slug##*/}"
-      entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
-      if [ ! -f "$entry_skill_file" ]; then
-        rm -f "$entry"
-      else
-        actual_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
-        if [ -z "$actual_skill_name" ]; then
-          rm -f "$entry"
-        elif [ "$(basename "$entry")" = "$actual_skill_name" ]; then
-          core_skill_enabled "$entry_skill_file" || rm -f "$entry"
-        else
-          case "$(basename "$entry")" in
-            devkit-*) rm -f "$entry" ;;
-          esac
-        fi
-      fi
-      ;;
-  esac
-done
-agy_skill_count=0
-agy_skill_kept=""
-for d in "$core_skills_src"/*/; do
-  core_skill_enabled "$d/SKILL.md" || continue
-  abs="$(cd "$d" && pwd)"
-  n=$(devkit_frontmatter "$d/SKILL.md" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
-  [ -n "$n" ] || { echo "ERROR: missing skill name in $d/SKILL.md" >&2; exit 1; }
-  agy_skill_dest="$AGY_SKILLS_DEST/$n"
-  if [ -L "$agy_skill_dest" ] && [ "$(readlink "$agy_skill_dest")" != "$abs" ]; then
-    old_target="$(readlink "$agy_skill_dest")"
-    case "$old_target" in
-      */plugins/core/skills/"$(basename "$d")") rm -f "$agy_skill_dest" ;;
-    esac
-  fi
-  if [ -L "$agy_skill_dest" ] && [ "$(readlink "$agy_skill_dest")" = "$abs" ]; then
-    agy_skill_count=$((agy_skill_count + 1))
-    continue
-  fi
-  if [ -e "$agy_skill_dest" ] || [ -L "$agy_skill_dest" ]; then
-    agy_skill_kept="$agy_skill_kept $n"
-    continue
-  fi
-  ln -s "$abs" "$agy_skill_dest"
-  agy_skill_count=$((agy_skill_count + 1))
-done
-echo "    Linked:  ~/.agents/skills/<skill-name> ($agy_skill_count skill(s))"
-if [ -n "$agy_skill_kept" ]; then
-  echo "    NOTICE: kept non-devkit entries in ~/.agents/skills for:$agy_skill_kept"
-fi
-
-# --- Core subagents → ~/.claude/agents (claudeSubagent skills keep isolation) ---
-plugin_index=$(_build_plugin_index)
-core_agents=()
-while IFS= read -r _a; do
-  [ -n "$_a" ] && core_agents+=("$_a")
-done < <(generate_subagents "$AGENTS_DEST" "$plugin_index" "devkit-core")
-if [ "${#core_agents[@]}" -gt 0 ]; then
-  echo "    Agents:  ~/.claude/agents/ (${#core_agents[@]} core subagent(s))"
-fi
-cursor_core_agents=()
-while IFS= read -r _a; do
-  [ -n "$_a" ] && cursor_core_agents+=("$_a")
-done < <(generate_subagents "$CURSOR_AGENTS_DEST" "$plugin_index" "devkit-core" cursor)
-if [ "${#cursor_core_agents[@]}" -gt 0 ]; then
-  echo "    Agents:  ~/.cursor/agents/ (${#cursor_core_agents[@]} core subagent(s))"
-fi
-
-# --- SessionStart auto-update hook in ~/.claude/settings.json ---
-hook_cmd="$DEVKIT_HOME/bin/devkit-update --if-stale"
-if [ -f "$SETTINGS" ]; then
-  updated=$(jq --arg cmd "$hook_cmd" '
-    .hooks //= {} |
-    .hooks.SessionStart = (
-      ((.hooks.SessionStart // []) | map(select(
-        (.hooks // []) | any(.command == $cmd) | not
-      )))
-      + [ { hooks: [ { type: "command", command: $cmd } ] } ]
-    )
-  ' "$SETTINGS")
-  write_json "$SETTINGS" "$updated" || exit 1
-  echo "    Hook:    ~/.claude/settings.json (SessionStart auto-update)"
-else
-  jq -n --arg cmd "$hook_cmd" \
-    '{hooks: {SessionStart: [ { hooks: [ { type: "command", command: $cmd } ] } ]}}' > "$SETTINGS"
-  echo "    Hook:    ~/.claude/settings.json created (SessionStart auto-update)"
-fi
-
-updated=$(jq --arg home "$DEVKIT_HOME" '.env //= {} | .env.DEVKIT_HOME = $home' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Env:     ~/.claude/settings.json (DEVKIT_HOME)"
-
-# --- Static skill policy in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md ---
-# Anthropic recommends CLAUDE.md for instructions that do not change. Keep one
-# managed section globally instead of injecting the same policy on every prompt.
-policy_start="<!-- devkit-skill-policy:start -->"
-policy_end="<!-- devkit-skill-policy:end -->"
-source "$DEVKIT_HOME/adapters/_lib/skill_policy.sh"
-skill_policy_template="$DEVKIT_HOME/plugins/core/hooks/skill-eval.txt"
-claude_skill_policy=$(render_skill_policy claude "$DEVKIT_HOME" "$skill_policy_template") || exit 1
-codex_skill_policy=$(render_skill_policy codex "$DEVKIT_HOME" "$skill_policy_template") || exit 1
-cursor_skill_policy=$(render_skill_policy cursor "$DEVKIT_HOME" "$skill_policy_template") || exit 1
-agy_skill_policy=$(render_skill_policy agy "$DEVKIT_HOME" "$skill_policy_template") || exit 1
-
-write_policy_section() {
-  local guidance="$1"
-  local rendered_policy="$2"
-  local policy_section="${policy_start}
-## devkit skill policy
-
-${rendered_policy}
-${policy_end}"
-  mkdir -p "$(dirname "$guidance")"
-  if [ -f "$guidance" ]; then
-    if grep -qF "$policy_start" "$guidance"; then
-      DEVKIT_REPLACEMENT="$policy_section" GUIDANCE_FILE="$guidance" \
-        POLICY_START="$policy_start" POLICY_END="$policy_end" \
-        python3 -c '
-import os, re
-path = os.environ["GUIDANCE_FILE"]
-start = os.environ["POLICY_START"]
-end = os.environ["POLICY_END"]
-replacement = os.environ["DEVKIT_REPLACEMENT"]
-with open(path) as f:
-    content = f.read()
-pattern = re.escape(start) + r".*?" + re.escape(end)
-updated, count = re.subn(pattern, lambda _m: replacement, content, count=1, flags=re.DOTALL)
-if count != 1:
-    raise SystemExit("managed devkit skill policy is malformed")
-with open(path, "w") as f:
-    f.write(updated)
-' || return 1
-    else
-      printf '\n\n%s\n' "$policy_section" >> "$guidance"
-    fi
-  else
-    printf '%s\n' "$policy_section" > "$guidance"
-  fi
-}
-
-write_policy_section "$CLAUDE_GUIDANCE" "$claude_skill_policy" || exit 1
-echo "    Guidance: ~/.claude/CLAUDE.md (managed devkit skill policy)"
-write_policy_section "$CODEX_DIR/AGENTS.md" "$codex_skill_policy" || exit 1
-echo "    Guidance: ~/.codex/AGENTS.md (managed devkit skill policy)"
-
-mkdir -p "$CURSOR_RULES_DEST"
-if [ -f "$CURSOR_SKILL_POLICY_RULE" ] && ! grep -qF '# devkit skill policy' "$CURSOR_SKILL_POLICY_RULE"; then
-  echo "ERROR: $CURSOR_SKILL_POLICY_RULE is user-authored — move it before installing devkit's managed rule." >&2
-  exit 1
-fi
-{
-  printf '%s\n' '---'
-  printf '%s\n' 'description: "devkit skill selection policy"'
-  printf '%s\n' 'alwaysApply: true'
-  printf '%s\n' '---'
-  printf '\n'
-  printf '%s\n' '# devkit skill policy'
-  printf '\n'
-  printf '%s\n' "$cursor_skill_policy"
-} > "$CURSOR_SKILL_POLICY_RULE"
-echo "    Guidance: ~/.cursor/rules/devkit-skill-policy.mdc (managed alwaysApply skill policy)"
-
-mkdir -p "$AGY_RULES_DEST"
-if [ -L "$AGY_SKILL_POLICY_RULE" ] \
-  || { [ -f "$AGY_SKILL_POLICY_RULE" ] && ! grep -Fxq '# devkit skill policy' "$AGY_SKILL_POLICY_RULE"; }; then
-  echo "    NOTICE: kept your own $AGY_SKILL_POLICY_RULE — devkit did not overwrite it."
-else
-  {
-    printf '%s\n' '---'
-    printf '%s\n' 'trigger: always_on'
-    printf '%s\n' 'description: "devkit skill selection policy"'
-    printf '%s\n' '---'
-    printf '\n'
-    printf '%s\n' '# devkit skill policy'
-    printf '\n'
-    printf '%s\n' "$agy_skill_policy"
-  } > "$AGY_SKILL_POLICY_RULE"
-  echo "    Guidance: ~/.gemini/config/rules/devkit-skill-policy.md (managed always_on skill policy)"
-fi
-if [ "$AGY_LEGACY_SKILL_POLICY_RULE" != "$AGY_SKILL_POLICY_RULE" ] \
-  && [ ! -L "$AGY_LEGACY_SKILL_POLICY_RULE" ] \
-  && [ -f "$AGY_LEGACY_SKILL_POLICY_RULE" ] \
-  && grep -Fxq '# devkit skill policy' "$AGY_LEGACY_SKILL_POLICY_RULE" \
-  && grep -Fxq 'alwaysApply: true' "$AGY_LEGACY_SKILL_POLICY_RULE"; then
-  rm -f "$AGY_LEGACY_SKILL_POLICY_RULE"
-fi
-
-# Managed hooks are matched by script name rather than by absolute path, so relocating
-# DEVKIT_HOME replaces the old command instead of leaving a dangling one behind, and
-# only our own hook object is dropped — a user hook sharing the entry survives.
 hook_command() {
   printf "sh '%s'" "$(printf '%s' "$DEVKIT_HOME/plugins/core/hooks/$1" | sed "s/'/'\\\\''/g")"
 }
@@ -484,194 +196,31 @@ hook_command() {
 feedback_cmd="python3 '$DEVKIT_HOME/plugins/core/hooks/jev-feedback.py' prompt"
 pair_prompt_cmd="python3 '$DEVKIT_HOME/plugins/core/hooks/pair-prompt-gate.py'"
 browser_cleanup_cmd="python3 '$DEVKIT_HOME/plugins/core/hooks/browser-cleanup.py'"
-
-# Reassert the compact activation gate on each prompt. The full policy remains in
-# CLAUDE.md; this hook is intentionally one line to avoid prompt bloat.
-skilleval_cmd=$(hook_command skill-eval.sh)
-updated=$(jq --arg cmd "$skilleval_cmd" --arg script "skill-eval.sh" '
-  .hooks //= {} |
-  .hooks.UserPromptSubmit = (
-    ((.hooks.UserPromptSubmit // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [ { hooks: [ { type: "command", command: $cmd } ] } ]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (UserPromptSubmit skill activation gate)"
-
-updated=$(jq --arg cmd "$pair_prompt_cmd" --arg script "pair-prompt-gate.py" '
-  .hooks //= {} |
-  .hooks.UserPromptSubmit = (
-    ((.hooks.UserPromptSubmit // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [ { hooks: [ { type: "command", command: $cmd, timeout: 5 } ] } ]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (UserPromptSubmit pair message gate)"
-
-updated=$(jq --arg cmd "$feedback_cmd" --arg script "jev-feedback.py" '
-  .hooks //= {} |
-  .hooks.UserPromptSubmit = (
-    ((.hooks.UserPromptSubmit // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [ { hooks: [ { type: "command", command: $cmd, timeout: 15 } ] } ]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-updated=$(jq --arg script "jev-feedback.py" '
-  .hooks //= {} |
-  .hooks.SessionEnd = (
-    ((.hooks.SessionEnd // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (Jev repo feedback queue)"
-
-updated=$(jq --arg cmd "$browser_cleanup_cmd" '
-  reduce ("Stop", "SessionEnd") as $event (.;
-    .hooks[$event] = (
-      ((.hooks[$event] // []) | map(
-        .hooks = ((.hooks // []) | map(select(
-          (.command // "") | contains("plugins/core/hooks/browser-cleanup.py") | not
-        )))
-      ) | map(select((.hooks | length) > 0)))
-      + [{hooks: [{type: "command", command: $cmd, timeout: 5}]}]
-    )
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-
-# --- Reap retired PreToolUse coder-gate and comment-gate hooks in ~/.claude/settings.json ---
 codergate_cmd=$(hook_command coder-gate.sh)
 commentgate_cmd=$(hook_command comment-gate.sh)
-updated=$(jq '
-  .hooks //= {} |
-  .hooks.PreToolUse = (
-    ((.hooks.PreToolUse // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        ((.command // "") | contains("plugins/core/hooks/coder-gate.sh") | not)
-        and ((.command // "") | contains("plugins/core/hooks/comment-gate.sh") | not)
-      )))
-    ) | map(select((.hooks | length) > 0)))
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-
-# --- PreToolUse peer-cli-gate hook in ~/.claude/settings.json ---
-# Refuses a peer CLI launched without stdin; it would inherit the harness socket and hang.
 peercli_cmd=$(hook_command peer-cli-gate.sh)
-updated=$(jq --arg cmd "$peercli_cmd" --arg script "peer-cli-gate.sh" '
-  .hooks //= {} |
-  .hooks.PreToolUse = (
-    ((.hooks.PreToolUse // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [ { matcher: "Bash", hooks: [ { type: "command", command: $cmd } ] } ]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (PreToolUse peer-cli-gate)"
-
-previous_servergate_cmds=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command | select(type == "string" and contains("plugins/core/hooks/dev-server-gate.sh"))]' "$SETTINGS")
-servergate_cmd=$(dev_server_gate_command "$DEVKIT_HOME" "$previous_servergate_cmds")
-updated=$(jq --arg cmd "$servergate_cmd" --arg script "dev-server-gate.sh" '
-  .hooks //= {} |
-  .hooks.PreToolUse = (
-    ((.hooks.PreToolUse // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [{matcher: "Bash", hooks: [{type: "command", command: $cmd}]}]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (PreToolUse canonical dev-server gate)"
-
 deliverygate_cmd=$(hook_command delivery-coord-gate.sh)
-updated=$(jq --arg cmd "$deliverygate_cmd" --arg script "delivery-coord-gate.sh" '
-  .hooks //= {} |
-  .hooks.PreToolUse = (
-    ((.hooks.PreToolUse // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [{matcher: "Bash", hooks: [{type: "command", command: $cmd}]}]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (PreToolUse delivery-coord-gate)"
-
-# --- Global Cursor hooks ---
-CURSOR_HOOKS_FILE="$CURSOR_DIR/hooks.json"
-CURSOR_LEGACY_HOOKS_FILE="$CURSOR_DIR/hooks/hooks.json"
-mkdir -p "$CURSOR_DIR"
-cursor_hooks='{}'
-if [ -f "$CURSOR_LEGACY_HOOKS_FILE" ]; then
-  if ! legacy_hooks=$(jq '.' "$CURSOR_LEGACY_HOOKS_FILE" 2>/dev/null); then
-    echo "ERROR: $CURSOR_LEGACY_HOOKS_FILE is not valid JSON — fix or move it, then re-run." >&2
-    exit 1
-  fi
-  cursor_hooks=$(normalize_cursor_hooks "$legacy_hooks") || exit 1
+previous_servergate_cmds='[]'
+if [ -f "$SETTINGS" ]; then
+  previous_servergate_cmds=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command | select(type == "string" and contains("plugins/core/hooks/dev-server-gate.sh"))]' "$SETTINGS" 2>/dev/null || echo '[]')
 fi
-if [ -f "$CURSOR_HOOKS_FILE" ]; then
-  if ! existing_hooks=$(jq '.' "$CURSOR_HOOKS_FILE" 2>/dev/null); then
-    echo "ERROR: $CURSOR_HOOKS_FILE is not valid JSON — fix or move it, then re-run." >&2
-    exit 1
-  fi
-  existing_hooks=$(normalize_cursor_hooks "$existing_hooks") || exit 1
-  cursor_hooks=$(merge_cursor_hooks_preserving_existing "$cursor_hooks" "$existing_hooks") || exit 1
-fi
-cursor_hooks=$(inject_cursor_edit_gates "$cursor_hooks" "$codergate_cmd" "$commentgate_cmd" "$servergate_cmd" "$peercli_cmd" "$deliverygate_cmd")
-cursor_hooks=$(echo "$cursor_hooks" | jq --arg cmd "$feedback_cmd" --arg script "jev-feedback.py" '
-  .beforeSubmitPrompt = (
-    [(.beforeSubmitPrompt // [])[] | select((.command // "" | contains($script)) | not)]
-    + [{command: $cmd, timeout: 15}]
-  )
-')
-cursor_hooks=$(echo "$cursor_hooks" | jq --arg cmd "$hook_cmd" '
-  .sessionStart = (
-    [(.sessionStart // [])[] | select((.command // "" | endswith("/bin/devkit-update --if-stale")) | not)]
-    + [{command: $cmd, timeout: 60}]
-  )
-')
-cursor_config=$(jq -n --argjson hooks "$cursor_hooks" '{version: 1, hooks: $hooks}')
-write_json "$CURSOR_HOOKS_FILE" "$cursor_config" || exit 1
-if [ -f "$CURSOR_LEGACY_HOOKS_FILE" ]; then
-  mv "$CURSOR_LEGACY_HOOKS_FILE" "$CURSOR_LEGACY_HOOKS_FILE.devkit-migrated-$(date +%Y%m%d%H%M%S)-$$"
-fi
-echo "    Hook:    ~/.cursor/hooks.json (sessionStart auto-update + preToolUse edit gates + beforeSubmitPrompt feedback)"
+servergate_cmd=$(dev_server_gate_command "$DEVKIT_HOME" "$previous_servergate_cmds")
 
 # --- Codex defaults + PreToolUse hooks in ~/.codex/config.toml ---
-CODEX_CONFIG_FILE="$CODEX_CONFIG" \
-CODEX_LEGACY_HOOKS_FILE="$CODEX_LEGACY_HOOKS" \
-CODEX_CODER_GATE_CMD="$codergate_cmd" \
-CODEX_COMMENT_GATE_CMD="$commentgate_cmd" \
-CODEX_PEER_CLI_GATE_CMD="$peercli_cmd" \
-CODEX_SERVER_GATE_CMD="$servergate_cmd" \
-CODEX_DELIVERY_GATE_CMD="$deliverygate_cmd" \
-CODEX_PAIR_PROMPT_CMD="$pair_prompt_cmd" \
-CODEX_FEEDBACK_CMD="$feedback_cmd" \
-CODEX_BROWSER_CLEANUP_CMD="$browser_cleanup_cmd" \
-CODEX_DEVKIT_HOME="$DEVKIT_HOME" \
-python3 - <<'PY'
+sync_codex_config() {
+  CODEX_CONFIG_FILE="$CODEX_CONFIG" \
+  CODEX_LEGACY_HOOKS_FILE="$CODEX_LEGACY_HOOKS" \
+  CODEX_CODER_GATE_CMD="$codergate_cmd" \
+  CODEX_COMMENT_GATE_CMD="$commentgate_cmd" \
+  CODEX_PEER_CLI_GATE_CMD="$peercli_cmd" \
+  CODEX_SERVER_GATE_CMD="$servergate_cmd" \
+  CODEX_DELIVERY_GATE_CMD="$deliverygate_cmd" \
+  CODEX_PAIR_PROMPT_CMD="$pair_prompt_cmd" \
+  CODEX_FEEDBACK_CMD="$feedback_cmd" \
+  CODEX_BROWSER_CLEANUP_CMD="$browser_cleanup_cmd" \
+  CODEX_DEVKIT_HOME="$DEVKIT_HOME" \
+  CODEX_PREFLIGHT_ONLY="${1:-0}" \
+  python3 - <<'PY'
 import ast
 import errno
 import json
@@ -869,13 +418,27 @@ updated = render(env_body)
 env_set = accepted_by_codex(updated, content)
 if not env_set:
     updated = render("")
+RENAME_BLOCKED = (errno.EBUSY, errno.EXDEV)
+UNWRITABLE = (errno.EROFS, errno.EACCES, errno.EPERM)
+if os.environ.get("CODEX_PREFLIGHT_ONLY") == "1":
+    if not config_path.exists() or original == updated:
+        raise SystemExit(0)
+    try:
+        with open(config_path, "r+b"):
+            pass
+    except OSError as inner:
+        if inner.errno in UNWRITABLE:
+            raise SystemExit(
+                f"ERROR: required Codex hooks are stale in read-only {config_path}. "
+                "Update its devkit-hooks block from the owning host, then rerun devkit-install."
+            )
+        raise
+    raise SystemExit(0)
 config_path.parent.mkdir(parents=True, exist_ok=True)
 tmp_path = config_path.with_name(config_path.name + ".devkit.tmp")
 tmp_path.write_text(updated)
 mode = stat.S_IMODE(config_path.stat().st_mode) if config_path.exists() else 0o600
 tmp_path.chmod(mode)
-RENAME_BLOCKED = (errno.EBUSY, errno.EXDEV)
-UNWRITABLE = (errno.EROFS, errno.EACCES, errno.EPERM)
 try:
     tmp_path.replace(config_path)
 except OSError as exc:
@@ -906,6 +469,502 @@ if env_set:
 else:
     print(f"    NOTICE: {config_path} already configures shell_environment_policy or is not valid TOML; add DEVKIT_HOME = {toml_value(os.environ['CODEX_DEVKIT_HOME'])} to its set table yourself.")
 PY
+}
+
+sync_codex_config 1
+mkdir -p "$SKILLS_DEST" "$CODEX_SKILLS_DEST" "$CURSOR_SKILLS_DEST" "$AGY_SKILLS_DEST" "$AGY_RULES_DEST"
+
+# --- Symlink every core skill globally (universal + the devkit router) ---
+core_skills_src="$DEVKIT_HOME/plugins/core/skills"
+for entry in "$SKILLS_DEST"/devkit-core--*; do
+  if links_to_core_skill "$entry" || links_to_retired_relocated_core_skill "$entry"; then
+    rm -f "$entry"
+  fi
+done
+# Reap non-core links left by installs that exposed every plugin globally.
+for entry in "$CODEX_SKILLS_DEST"/devkit-*--*; do
+  [ -L "$entry" ] || continue
+  entry_name=$(basename "$entry")
+  case "$entry_name" in
+    devkit-core--*)
+      if links_to_retired_relocated_core_skill "$entry"; then
+        rm -f "$entry"
+        continue
+      fi
+      links_to_core_skill "$entry" || continue
+      skill_name="${entry_name#devkit-core--}"
+      core_skill_enabled "$core_skills_src/$skill_name/SKILL.md" || rm -f "$entry"
+      ;;
+    *) rm -f "$entry" ;;
+  esac
+done
+skill_count=0
+codex_skill_count=0
+skill_kept=""
+codex_skill_kept=""
+for d in "$core_skills_src"/*/; do
+  core_skill_enabled "$d/SKILL.md" || continue
+  n=$(basename "$d")
+  abs="$(cd "$d" && pwd)"
+  claude_skill_dest="$SKILLS_DEST/devkit-core--$n"
+  if [ -e "$claude_skill_dest" ] || [ -L "$claude_skill_dest" ]; then
+    skill_kept="$skill_kept $n"
+  else
+    ln -s "$abs" "$claude_skill_dest"
+    skill_count=$((skill_count + 1))
+  fi
+  codex_skill_dest="$CODEX_SKILLS_DEST/devkit-core--$n"
+  if [ -L "$codex_skill_dest" ] && [ "$(readlink "$codex_skill_dest")" = "$abs" ]; then
+    codex_skill_count=$((codex_skill_count + 1))
+  else
+    if links_to_core_skill "$codex_skill_dest"; then
+      rm -f "$codex_skill_dest"
+    fi
+    if [ -e "$codex_skill_dest" ] || [ -L "$codex_skill_dest" ]; then
+      codex_skill_kept="$codex_skill_kept $n"
+    else
+      ln -s "$abs" "$codex_skill_dest"
+      codex_skill_count=$((codex_skill_count + 1))
+    fi
+  fi
+done
+echo "    Linked:  ~/.claude/skills/devkit-core--* ($skill_count skill(s))"
+echo "    Linked:  ~/.codex/skills/devkit-core--*  ($codex_skill_count skill(s))"
+if [ -n "$skill_kept$codex_skill_kept" ]; then
+  echo "    NOTICE: kept non-devkit entries in the skills dir(s) for:$skill_kept$codex_skill_kept — remove them to let devkit link those skills."
+fi
+
+# --- Symlink core skills globally for Cursor ---
+# Stack skills are linked per project by adapters/cursor/generate so unrelated
+# projects do not carry their catalog metadata.
+cursor_migrated_skill_count=0
+for entry in "$CURSOR_SKILLS_DEST"/*; do
+  [ -L "$entry" ] || continue
+  entry_target="$(readlink "$entry")"
+  case "$(basename "$entry")" in
+    devkit-core--*)
+      if links_to_core_skill "$entry"; then rm -f "$entry"; fi
+      ;;
+    devkit-*--*)
+      rm -f "$entry"
+      cursor_migrated_skill_count=$((cursor_migrated_skill_count + 1))
+      ;;
+    *)
+      if links_to_retired_relocated_core_skill "$entry"; then
+        rm -f "$entry"
+      elif links_to_core_skill "$entry"; then
+        entry_slug="${entry_target%/}"
+        entry_slug="${entry_slug##*/}"
+        entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
+        if [ ! -f "$entry_skill_file" ]; then
+          rm -f "$entry"
+        else
+          actual_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+          if [ -z "$actual_skill_name" ]; then
+            rm -f "$entry"
+          elif [ "$(basename "$entry")" = "$actual_skill_name" ]; then
+            core_skill_enabled "$entry_skill_file" || rm -f "$entry"
+          else
+            case "$(basename "$entry")" in
+              devkit-*) rm -f "$entry" ;;
+            esac
+          fi
+        fi
+      fi
+      ;;
+  esac
+done
+cursor_skill_count=0
+cursor_skill_kept=""
+for d in "$core_skills_src"/*/; do
+  core_skill_enabled "$d/SKILL.md" || continue
+  abs="$(cd "$d" && pwd)"
+  n=$(devkit_frontmatter "$d/SKILL.md" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+  [ -n "$n" ] || { echo "ERROR: missing skill name in $d/SKILL.md" >&2; exit 1; }
+  cursor_skill_dest="$CURSOR_SKILLS_DEST/$n"
+  if [ -L "$cursor_skill_dest" ] && [ "$(readlink "$cursor_skill_dest")" != "$abs" ] && links_to_core_skill "$cursor_skill_dest"; then
+    rm -f "$cursor_skill_dest"
+  fi
+  if [ -L "$cursor_skill_dest" ] && [ "$(readlink "$cursor_skill_dest")" = "$abs" ]; then
+    cursor_skill_count=$((cursor_skill_count + 1))
+    continue
+  fi
+  if [ -e "$cursor_skill_dest" ] || [ -L "$cursor_skill_dest" ]; then
+    cursor_skill_kept="$cursor_skill_kept $n"
+    continue
+  fi
+  ln -s "$abs" "$cursor_skill_dest"
+  cursor_skill_count=$((cursor_skill_count + 1))
+done
+echo "    Linked:  ~/.cursor/skills/<skill-name> ($cursor_skill_count skill(s))"
+if [ -n "$cursor_skill_kept" ]; then
+  echo "    NOTICE: kept non-devkit entries in ~/.cursor/skills for:$cursor_skill_kept"
+fi
+if [ "$cursor_migrated_skill_count" -gt 0 ]; then
+  echo "    NOTICE: Cursor stack skills are now project-scoped; $cursor_migrated_skill_count old global link(s) were removed."
+  echo "            Regenerate each Cursor project with: DEVKIT_PROJECT_ROOT=/path/to/project $DEVKIT_HOME/adapters/cursor/generate"
+fi
+
+# --- Symlink core skills globally for Antigravity (agy) ---
+for entry in "$AGY_SKILLS_DEST"/*; do
+  [ -L "$entry" ] || continue
+  if links_to_retired_relocated_core_skill "$entry"; then
+    rm -f "$entry"
+  elif links_to_core_skill "$entry"; then
+    entry_target="$(readlink "$entry")"
+    entry_slug="${entry_target%/}"
+    entry_slug="${entry_slug##*/}"
+    entry_skill_file="$core_skills_src/$entry_slug/SKILL.md"
+    if [ ! -f "$entry_skill_file" ]; then
+      rm -f "$entry"
+    else
+      actual_skill_name=$(devkit_frontmatter "$entry_skill_file" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+      if [ -z "$actual_skill_name" ]; then
+        rm -f "$entry"
+      elif [ "$(basename "$entry")" = "$actual_skill_name" ]; then
+        core_skill_enabled "$entry_skill_file" || rm -f "$entry"
+      else
+        case "$(basename "$entry")" in
+          devkit-*) rm -f "$entry" ;;
+        esac
+      fi
+    fi
+  fi
+done
+agy_skill_count=0
+agy_skill_kept=""
+for d in "$core_skills_src"/*/; do
+  core_skill_enabled "$d/SKILL.md" || continue
+  abs="$(cd "$d" && pwd)"
+  n=$(devkit_frontmatter "$d/SKILL.md" | LC_ALL=C sed -n 's/^name:[[:space:]]*//p' | head -1)
+  [ -n "$n" ] || { echo "ERROR: missing skill name in $d/SKILL.md" >&2; exit 1; }
+  agy_skill_dest="$AGY_SKILLS_DEST/$n"
+  if [ -L "$agy_skill_dest" ] && [ "$(readlink "$agy_skill_dest")" != "$abs" ] && links_to_core_skill "$agy_skill_dest"; then
+    rm -f "$agy_skill_dest"
+  fi
+  if [ -L "$agy_skill_dest" ] && [ "$(readlink "$agy_skill_dest")" = "$abs" ]; then
+    agy_skill_count=$((agy_skill_count + 1))
+    continue
+  fi
+  if [ -e "$agy_skill_dest" ] || [ -L "$agy_skill_dest" ]; then
+    agy_skill_kept="$agy_skill_kept $n"
+    continue
+  fi
+  ln -s "$abs" "$agy_skill_dest"
+  agy_skill_count=$((agy_skill_count + 1))
+done
+echo "    Linked:  ~/.agents/skills/<skill-name> ($agy_skill_count skill(s))"
+if [ -n "$agy_skill_kept" ]; then
+  echo "    NOTICE: kept non-devkit entries in ~/.agents/skills for:$agy_skill_kept"
+fi
+
+# --- Core subagents → ~/.claude/agents (claudeSubagent skills keep isolation) ---
+plugin_index=$(_build_plugin_index)
+core_agents=()
+while IFS= read -r _a; do
+  [ -n "$_a" ] && core_agents+=("$_a")
+done < <(generate_subagents "$AGENTS_DEST" "$plugin_index" "devkit-core" claude "$PROFILE")
+if [ "${#core_agents[@]}" -gt 0 ]; then
+  echo "    Agents:  ~/.claude/agents/ (${#core_agents[@]} core subagent(s))"
+fi
+cursor_core_agents=()
+while IFS= read -r _a; do
+  [ -n "$_a" ] && cursor_core_agents+=("$_a")
+done < <(generate_subagents "$CURSOR_AGENTS_DEST" "$plugin_index" "devkit-core" cursor "$PROFILE")
+if [ "${#cursor_core_agents[@]}" -gt 0 ]; then
+  echo "    Agents:  ~/.cursor/agents/ (${#cursor_core_agents[@]} core subagent(s))"
+fi
+
+# --- SessionStart auto-update hook in ~/.claude/settings.json ---
+hook_cmd="$DEVKIT_HOME/bin/devkit-update --if-stale"
+if [ -f "$SETTINGS" ]; then
+  updated=$(jq --arg cmd "$hook_cmd" '
+    .hooks //= {} |
+    .hooks.SessionStart = (
+      ((.hooks.SessionStart // []) | map(select(
+        (.hooks // []) | any(.command == $cmd) | not
+      )))
+      + [ { hooks: [ { type: "command", command: $cmd } ] } ]
+    )
+  ' "$SETTINGS")
+  write_json "$SETTINGS" "$updated" || exit 1
+  echo "    Hook:    ~/.claude/settings.json (SessionStart auto-update)"
+else
+  jq -n --arg cmd "$hook_cmd" \
+    '{hooks: {SessionStart: [ { hooks: [ { type: "command", command: $cmd } ] } ]}}' > "$SETTINGS"
+  echo "    Hook:    ~/.claude/settings.json created (SessionStart auto-update)"
+fi
+
+updated=$(jq --arg home "$DEVKIT_HOME" '.env //= {} | .env.DEVKIT_HOME = $home' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Env:     ~/.claude/settings.json (DEVKIT_HOME)"
+
+# --- Static skill policy in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md ---
+# Anthropic recommends CLAUDE.md for instructions that do not change. Keep one
+# managed section globally instead of injecting the same policy on every prompt.
+policy_start="<!-- devkit-skill-policy:start -->"
+policy_end="<!-- devkit-skill-policy:end -->"
+source "$DEVKIT_HOME/adapters/_lib/skill_policy.sh"
+skill_policy_template="$DEVKIT_HOME/plugins/core/hooks/skill-eval.txt"
+claude_skill_policy=$(render_skill_policy claude "$DEVKIT_HOME" "$skill_policy_template") || exit 1
+codex_skill_policy=$(render_skill_policy codex "$DEVKIT_HOME" "$skill_policy_template") || exit 1
+cursor_skill_policy=$(render_skill_policy cursor "$DEVKIT_HOME" "$skill_policy_template") || exit 1
+agy_skill_policy=$(render_skill_policy agy "$DEVKIT_HOME" "$skill_policy_template") || exit 1
+
+write_policy_section() {
+  local guidance="$1"
+  local rendered_policy="$2"
+  local policy_section="${policy_start}
+## devkit skill policy
+
+${rendered_policy}
+${policy_end}"
+  mkdir -p "$(dirname "$guidance")"
+  if [ -f "$guidance" ]; then
+    if grep -qF "$policy_start" "$guidance"; then
+      DEVKIT_REPLACEMENT="$policy_section" GUIDANCE_FILE="$guidance" \
+        POLICY_START="$policy_start" POLICY_END="$policy_end" \
+        python3 -c '
+import os, re
+path = os.environ["GUIDANCE_FILE"]
+start = os.environ["POLICY_START"]
+end = os.environ["POLICY_END"]
+replacement = os.environ["DEVKIT_REPLACEMENT"]
+with open(path) as f:
+    content = f.read()
+pattern = re.escape(start) + r".*?" + re.escape(end)
+updated, count = re.subn(pattern, lambda _m: replacement, content, count=1, flags=re.DOTALL)
+if count != 1:
+    raise SystemExit("managed devkit skill policy is malformed")
+with open(path, "w") as f:
+    f.write(updated)
+' || return 1
+    else
+      printf '\n\n%s\n' "$policy_section" >> "$guidance"
+    fi
+  else
+    printf '%s\n' "$policy_section" > "$guidance"
+  fi
+}
+
+write_policy_section "$CLAUDE_GUIDANCE" "$claude_skill_policy" || exit 1
+echo "    Guidance: ~/.claude/CLAUDE.md (managed devkit skill policy)"
+write_policy_section "$CODEX_DIR/AGENTS.md" "$codex_skill_policy" || exit 1
+echo "    Guidance: ~/.codex/AGENTS.md (managed devkit skill policy)"
+
+mkdir -p "$CURSOR_RULES_DEST"
+if [ -f "$CURSOR_SKILL_POLICY_RULE" ] && ! grep -qF '# devkit skill policy' "$CURSOR_SKILL_POLICY_RULE"; then
+  echo "ERROR: $CURSOR_SKILL_POLICY_RULE is user-authored — move it before installing devkit's managed rule." >&2
+  exit 1
+fi
+{
+  printf '%s\n' '---'
+  printf '%s\n' 'description: "devkit skill selection policy"'
+  printf '%s\n' 'alwaysApply: true'
+  printf '%s\n' '---'
+  printf '\n'
+  printf '%s\n' '# devkit skill policy'
+  printf '\n'
+  printf '%s\n' "$cursor_skill_policy"
+} > "$CURSOR_SKILL_POLICY_RULE"
+echo "    Guidance: ~/.cursor/rules/devkit-skill-policy.mdc (managed alwaysApply skill policy)"
+
+mkdir -p "$AGY_RULES_DEST"
+if [ -L "$AGY_SKILL_POLICY_RULE" ] \
+  || { [ -f "$AGY_SKILL_POLICY_RULE" ] && ! grep -Fxq '# devkit skill policy' "$AGY_SKILL_POLICY_RULE"; }; then
+  echo "    NOTICE: kept your own $AGY_SKILL_POLICY_RULE — devkit did not overwrite it."
+else
+  {
+    printf '%s\n' '---'
+    printf '%s\n' 'trigger: always_on'
+    printf '%s\n' 'description: "devkit skill selection policy"'
+    printf '%s\n' '---'
+    printf '\n'
+    printf '%s\n' '# devkit skill policy'
+    printf '\n'
+    printf '%s\n' "$agy_skill_policy"
+  } > "$AGY_SKILL_POLICY_RULE"
+  echo "    Guidance: ~/.gemini/config/rules/devkit-skill-policy.md (managed always_on skill policy)"
+fi
+if [ "$AGY_LEGACY_SKILL_POLICY_RULE" != "$AGY_SKILL_POLICY_RULE" ] \
+  && [ ! -L "$AGY_LEGACY_SKILL_POLICY_RULE" ] \
+  && [ -f "$AGY_LEGACY_SKILL_POLICY_RULE" ] \
+  && grep -Fxq '# devkit skill policy' "$AGY_LEGACY_SKILL_POLICY_RULE" \
+  && grep -Fxq 'alwaysApply: true' "$AGY_LEGACY_SKILL_POLICY_RULE"; then
+  rm -f "$AGY_LEGACY_SKILL_POLICY_RULE"
+fi
+
+# Reassert the compact activation gate on each prompt. The full policy remains in
+# CLAUDE.md; this hook is intentionally one line to avoid prompt bloat.
+skilleval_cmd=$(hook_command skill-eval.sh)
+updated=$(jq --arg cmd "$skilleval_cmd" --arg script "skill-eval.sh" '
+  .hooks //= {} |
+  .hooks.UserPromptSubmit = (
+    ((.hooks.UserPromptSubmit // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [ { hooks: [ { type: "command", command: $cmd } ] } ]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (UserPromptSubmit skill activation gate)"
+
+updated=$(jq --arg cmd "$pair_prompt_cmd" --arg script "pair-prompt-gate.py" '
+  .hooks //= {} |
+  .hooks.UserPromptSubmit = (
+    ((.hooks.UserPromptSubmit // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [ { hooks: [ { type: "command", command: $cmd, timeout: 5 } ] } ]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (UserPromptSubmit pair message gate)"
+
+updated=$(jq --arg cmd "$feedback_cmd" --arg script "jev-feedback.py" '
+  .hooks //= {} |
+  .hooks.UserPromptSubmit = (
+    ((.hooks.UserPromptSubmit // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [ { hooks: [ { type: "command", command: $cmd, timeout: 15 } ] } ]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+updated=$(jq --arg script "jev-feedback.py" '
+  .hooks //= {} |
+  .hooks.SessionEnd = (
+    ((.hooks.SessionEnd // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (Jev repo feedback queue)"
+
+updated=$(jq --arg cmd "$browser_cleanup_cmd" '
+  reduce ("Stop", "SessionEnd") as $event (.;
+    .hooks[$event] = (
+      ((.hooks[$event] // []) | map(
+        .hooks = ((.hooks // []) | map(select(
+          (.command // "") | contains("plugins/core/hooks/browser-cleanup.py") | not
+        )))
+      ) | map(select((.hooks | length) > 0)))
+      + [{hooks: [{type: "command", command: $cmd, timeout: 5}]}]
+    )
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+
+# --- Reap retired PreToolUse coder-gate and comment-gate hooks in ~/.claude/settings.json ---
+updated=$(jq '
+  .hooks //= {} |
+  .hooks.PreToolUse = (
+    ((.hooks.PreToolUse // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        ((.command // "") | contains("plugins/core/hooks/coder-gate.sh") | not)
+        and ((.command // "") | contains("plugins/core/hooks/comment-gate.sh") | not)
+      )))
+    ) | map(select((.hooks | length) > 0)))
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+
+# --- PreToolUse peer-cli-gate hook in ~/.claude/settings.json ---
+# Refuses a peer CLI launched without stdin; it would inherit the harness socket and hang.
+updated=$(jq --arg cmd "$peercli_cmd" --arg script "peer-cli-gate.sh" '
+  .hooks //= {} |
+  .hooks.PreToolUse = (
+    ((.hooks.PreToolUse // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [ { matcher: "Bash", hooks: [ { type: "command", command: $cmd } ] } ]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (PreToolUse peer-cli-gate)"
+
+previous_servergate_cmds=$(jq '[.hooks.PreToolUse[]?.hooks[]?.command | select(type == "string" and contains("plugins/core/hooks/dev-server-gate.sh"))]' "$SETTINGS")
+servergate_cmd=$(dev_server_gate_command "$DEVKIT_HOME" "$previous_servergate_cmds")
+updated=$(jq --arg cmd "$servergate_cmd" --arg script "dev-server-gate.sh" '
+  .hooks //= {} |
+  .hooks.PreToolUse = (
+    ((.hooks.PreToolUse // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [{matcher: "Bash", hooks: [{type: "command", command: $cmd}]}]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (PreToolUse canonical dev-server gate)"
+
+updated=$(jq --arg cmd "$deliverygate_cmd" --arg script "delivery-coord-gate.sh" '
+  .hooks //= {} |
+  .hooks.PreToolUse = (
+    ((.hooks.PreToolUse // []) | map(
+      .hooks = ((.hooks // []) | map(select(
+        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+      )))
+    ) | map(select((.hooks | length) > 0)))
+    + [{matcher: "Bash", hooks: [{type: "command", command: $cmd}]}]
+  )
+' "$SETTINGS")
+write_json "$SETTINGS" "$updated" || exit 1
+echo "    Hook:    ~/.claude/settings.json (PreToolUse delivery-coord-gate)"
+
+# --- Global Cursor hooks ---
+CURSOR_HOOKS_FILE="$CURSOR_DIR/hooks.json"
+CURSOR_LEGACY_HOOKS_FILE="$CURSOR_DIR/hooks/hooks.json"
+mkdir -p "$CURSOR_DIR"
+cursor_hooks='{}'
+if [ -f "$CURSOR_LEGACY_HOOKS_FILE" ]; then
+  if ! legacy_hooks=$(jq '.' "$CURSOR_LEGACY_HOOKS_FILE" 2>/dev/null); then
+    echo "ERROR: $CURSOR_LEGACY_HOOKS_FILE is not valid JSON — fix or move it, then re-run." >&2
+    exit 1
+  fi
+  cursor_hooks=$(normalize_cursor_hooks "$legacy_hooks") || exit 1
+fi
+if [ -f "$CURSOR_HOOKS_FILE" ]; then
+  if ! existing_hooks=$(jq '.' "$CURSOR_HOOKS_FILE" 2>/dev/null); then
+    echo "ERROR: $CURSOR_HOOKS_FILE is not valid JSON — fix or move it, then re-run." >&2
+    exit 1
+  fi
+  existing_hooks=$(normalize_cursor_hooks "$existing_hooks") || exit 1
+  cursor_hooks=$(merge_cursor_hooks_preserving_existing "$cursor_hooks" "$existing_hooks") || exit 1
+fi
+cursor_hooks=$(inject_cursor_edit_gates "$cursor_hooks" "$codergate_cmd" "$commentgate_cmd" "$servergate_cmd" "$peercli_cmd" "$deliverygate_cmd")
+cursor_hooks=$(echo "$cursor_hooks" | jq --arg cmd "$feedback_cmd" --arg script "jev-feedback.py" '
+  .beforeSubmitPrompt = (
+    [(.beforeSubmitPrompt // [])[] | select((.command // "" | contains($script)) | not)]
+    + [{command: $cmd, timeout: 15}]
+  )
+')
+cursor_hooks=$(echo "$cursor_hooks" | jq --arg cmd "$hook_cmd" '
+  .sessionStart = (
+    [(.sessionStart // [])[] | select((.command // "" | endswith("/bin/devkit-update --if-stale")) | not)]
+    + [{command: $cmd, timeout: 60}]
+  )
+')
+cursor_config=$(jq -n --argjson hooks "$cursor_hooks" '{version: 1, hooks: $hooks}')
+write_json "$CURSOR_HOOKS_FILE" "$cursor_config" || exit 1
+if [ -f "$CURSOR_LEGACY_HOOKS_FILE" ]; then
+  mv "$CURSOR_LEGACY_HOOKS_FILE" "$CURSOR_LEGACY_HOOKS_FILE.devkit-migrated-$(date +%Y%m%d%H%M%S)-$$"
+fi
+echo "    Hook:    ~/.cursor/hooks.json (sessionStart auto-update + preToolUse edit gates + beforeSubmitPrompt feedback)"
+
+sync_codex_config 0
 
 # --- Output styles → ~/.claude/output-styles (symlinks) + default selection ---
 # Ships the unified «Senior» style: direct peer communication with concise output.

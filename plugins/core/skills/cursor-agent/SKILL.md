@@ -57,26 +57,20 @@ and it is why the repo state, not Cursor's report, is the source of truth after 
 - Prefer `cursor-agent`. Use `agent` only after resolving both names to the same Cursor executable; the alias can
   point elsewhere on another machine.
 
-## The coder-gate is on Cursor's edit tools
+## Active Cursor hooks
 
-devkit installs `~/.cursor/hooks.json` with `coder-gate` + `comment-gate` on `preToolUse`, matching
-`Write|StrReplace|Edit|MultiEdit|Delete|EditNotebook|apply_patch`. `coder-gate` refuses all of them until the session
-transcript shows the coder skill was read. `-f` does **not** bypass it — it is a hook, not a permission. A blocked run
-reports "an edit hook blocked it", still exits 0, and changes nothing.
+devkit installs `~/.cursor/hooks.json` with command-safety `preToolUse` gates (`dev-server-gate`, `peer-cli-gate`,
+`delivery-coord-gate`), `sessionStart` auto-update, `beforeSubmitPrompt` feedback (opt-in only), and browser cleanup on
+`stop`/`sessionEnd`. The legacy `coder-gate` and `comment-gate` edit blockers are retired compatibility shims and are
+no longer registered on reinstall.
 
-Cursor CLI print mode (`-p`) does not currently emit `beforeSubmitPrompt`, so devkit's Jev feedback hook cannot
-classify the delegated prompt. Interactive Cursor and the IDE do emit it. See the
+Cursor CLI print mode (`-p`) does not currently emit `beforeSubmitPrompt`, so devkit's Jev feedback hook cannot run on
+delegated prompts. Interactive Cursor and the IDE do emit it. See the
 [Cursor issue](https://forum.cursor.com/t/cursor-cli-does-not-run-enterprise-or-team-beforesubmitprompt-hooks/173219).
 
-Open every write-mode prompt with:
-
-```text
-Activate the devkit-coder skill first (read ~/.cursor/skills/devkit-coder/SKILL.md), then <task>.
-```
-
-Cursor must read that skill before the first edit in the session. `coder-gate` records activation from the Read/ReadFile
-`preToolUse` payload (same turn) and from the session transcript (earlier turns). After the read, retry the edit —
-do not route around the gate with shell file writes.
+Do not prepend legacy gate-unlock boilerplate to write-mode prompts. State the scoped files, constraints, and required
+verification directly in the prompt instead; if a host still carries an un-reinstalled legacy Cursor hook, reinstall
+with `bin/devkit-install` rather than routing around hooks with shell file writes.
 
 ## Prompt construction
 

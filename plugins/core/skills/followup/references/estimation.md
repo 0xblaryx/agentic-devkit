@@ -1,14 +1,17 @@
 # Estimation Follow-Up
 
-Use this branch when the user requests an estimate or re-estimate (including obvious misspellings such as `estimage`
-and `reestimage`) or asks to answer an estimation request in the linked discussion. Complete the tracker interactions
-even when the calculation is performed as a separate part of the request.
+Use this branch only when the user explicitly requests publishing or updating an estimate in the tracker (e.g.,
+`"followup estimate"`, `"переоцени задачу"`, `"оцени и обнови задачу"`, including misspellings such as `estimage` and
+`reestimage` in a tracker follow-up request, or answering an estimation request in the linked discussion). Plain
+read-only `"estimate TASK-123"` requests stay in read-only [devkit-estimate](../../estimate/SKILL.md)
+(`plugins/core/skills/estimate/SKILL.md`) with zero tracker writes. Complete the tracker interactions even when the
+calculation is performed as a separate part of an authorized follow-up request.
 
 1. **Read the current task.** Apply `followup` Step 1 to resolve the exact task and complete discussion. Read linked
    specifications, attachments, the current estimate field, and later scope decisions. For a comment anchor, read that
    comment in the full discussion. Identify what changed since the latest scoped estimate.
 2. **Finish the calculation and draft before writing.** Pass the current scope, earlier estimate, and new evidence to
-   [devkit-estimate](../../estimate/SKILL.md). Complete its calculation and final checks before publishing. Use its
+   [devkit-estimate](../../estimate/SKILL.md) (`plugins/core/skills/estimate/SKILL.md`). Complete its calculation and final checks before publishing. Use its
    paste-ready result for the comment and keep working calculations in the session. Record whether the figure is total
    implementation time or remaining work before selecting the tracker field value.
    Estimation alone requires no implementation, deployment, or remote smoke checks; QA reporting gates apply only to
