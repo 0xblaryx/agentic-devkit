@@ -92,8 +92,7 @@ Follow `devkit-core--coder`. Two rules bite hardest in a multi-repo feature:
 - A field added to a moderation/revision/DTO chain must be threaded through **every** link. Grep the chain for a
   sibling field and match its hit list exactly; a field declared in four places and missing in the fifth silently never
   reaches the model.
-- Use the test-first sequence for reproducible bugs and clear behavioral contracts under
-  `plugins/core/conduct/agent-test-restraint.md`; preserve project permissions, runtime limits, and documented exceptions.
+- Apply `plugins/core/conduct/agent-test-restraint.md`: run affected checks when permitted, add or extend tests only for uncovered behavioral risk (preferring test-first when warranted and permitted for reproducible bugs and clear behavioral contracts), and preserve project permissions, runtime limits, and documented exceptions.
 
 ## Stage 4 — Code review
 

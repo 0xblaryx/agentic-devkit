@@ -9,7 +9,7 @@ Paste the block below into your project's `CLAUDE.md` (and mirror it into `AGENT
 
 If no such section exists in either file, the toolkit applies the conservative fallback: ask the user for test permission before creating test files or running suites.
 
-When the project permits authoring and execution, the toolkit defaults to test-first for reproducible bugs and clear behavioral contracts. Refactoring starts from passing behavior tests; UI exploration, prototypes, infrastructure, and impractical automated checks allow documented exceptions. Project-specific timing takes precedence. Permission and runtime limits still apply.
+When the project permits authoring and execution, the toolkit assesses uncovered risk rather than diff size: run existing checks that already catch the plausible wrong outcome, extend the closest compatible file only for uncovered behavioral risk, and default to test-first when a new or updated test is warranted for a reproducible defect or clear behavioral contract. Project-specific timing, permissions, and runtime limits always take precedence.
 
 Use the [shared test-value guidance](../plugins/core/conduct/test-implementation.md#test-value-and-suite-maintenance) to choose tests that expose a distinct failure and to check surviving coverage when pruning a suite. Define any suite time budgets in the project.
 
@@ -42,11 +42,11 @@ These actions govern unexpected failures. Planned assertion-level RED in an alre
 
 **Creating new test files:** {{allowed | on-request | forbidden}}
 
-- `allowed` — agents may add tests proactively for new behaviour they introduce.
+- `allowed` — agents may add or extend tests proactively for uncovered behavioral risk; prefer extending compatible existing files over creating standalone micro-files, and skip genuinely non-functional or already-covered edits.
 - `on-request` — agents only add tests when the user asks.
 - `forbidden` — only humans add tests.
 
-`allowed` permits test authoring; the execution policy above governs running them. Use test-first for reproducible bugs and clear behavioral contracts when both are permitted. Record an exception when a meaningful automated test is impractical, and report unexecuted tests explicitly.
+`allowed` permits test authoring; the execution policy above governs running them. Use test-first when a new or updated test is warranted for a reproducible defect or clear behavioral contract and both are permitted. Record a short reason and concrete alternative only when skipping an otherwise relevant check or blocked, and report unexecuted tests explicitly.
 ```
 
 ---

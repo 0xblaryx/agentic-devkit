@@ -18,10 +18,10 @@ Run independent checks concurrently when they do not share mutable fixtures or g
 
 ## Reproduce before fixing
 
-For a reproducible defect, write or update a project-permitted focused regression test before changing production behavior. Observe it fail for the reported defect, then make the smallest fix and observe it pass. Record the expected and observed behavior.
+For a reproducible defect where new or updated automated coverage is warranted and project-permitted under [agent-test-restraint.md](./agent-test-restraint.md), write or update one focused regression test before changing production behavior. Observe it fail for the reported defect, then make the smallest fix and observe it pass. Record the expected and observed behavior.
 
-- Apply [agent-test-restraint.md](./agent-test-restraint.md) for meaningful RED, project permissions, and documented exceptions. If automated reproduction is impractical or not permitted, record the limitation and use an authorized runtime probe or manual steps before and after the fix.
-- If a regression test was added after the fix under an exception, demonstrate its failure on a safely isolated pre-fix version when practical. Preserve current work; do not revert the working tree to demonstrate failure.
+- Apply [agent-test-restraint.md](./agent-test-restraint.md) for coverage sufficiency, meaningful RED, project permissions, and documented exceptions. When an existing test already covers the contract, run it before and after; when automated reproduction is unwarranted, impractical, or not permitted, verify with an authorized runtime probe or manual before/after reproduction (record a short reason + alternative only when skipping an otherwise relevant check or blocked).
+- If a warranted regression test was added after the fix under an exception, demonstrate its failure on a safely isolated pre-fix version when practical. Preserve current work; do not revert the working tree to demonstrate failure.
 - Report any missing RED/GREEN observation explicitly. Do not claim that a test proved the regression without observing its failure on the original defect.
 - Complete the fix only when the original reproduction no longer exhibits the defect and the eligible focused checks pass. A test that passes on both versions does not establish regression coverage.
 

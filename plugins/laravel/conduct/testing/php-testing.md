@@ -7,7 +7,7 @@
 - test files live under `tests/Unit` and `tests/Feature`, named `*Test.php`
 - never test private/protected methods directly — test behavior through public interfaces
 - data providers are preferred for multiple similar cases
-- every test **MUST** have a corresponding test case.
+- in tester workflows driven by `devkit-test-case-creator`, map every implemented test to its case ID; for routine coder changes, follow [agent-test-restraint.md](../../../core/conduct/agent-test-restraint.md) without inventing formal case docs
 
 ## Test cases
 
@@ -44,10 +44,10 @@ public function test_create_user_fails_when_email_already_exists(): void
 
 ### Rules
 
-- cover all service classes, value objects, and domain entities
+- focus unit tests on uncovered behavioral risk in services, value objects, and domain logic — skip trivial getters/DTOs and framework pass-throughs per [agent-test-restraint.md](../../../core/conduct/agent-test-restraint.md)
 - use mocks/fakes for external dependencies — never use real DB, queue, mail, HTTP in unit tests
 - each test should cover one behavior, not one method — a single method may have multiple tests
-- aim for full branch coverage on core business logic
+- cover critical branches and high-damage failure modes rather than chasing blanket branch coverage
 - naming convention: `test_<method_or_behavior>_<scenario>` ex.: `test_create_user_fails_with_duplicate_email`
 
 ### Data provider example
@@ -135,10 +135,9 @@ class RegisterUserTest extends TestCase
 
 ## Coverage
 
-- minimum coverage for core application code (`app/`): 80%
-- run coverage: `php artisan test --coverage`
+- enforce coverage thresholds only when configured by the project; do not add low-value tests solely to chase a percentage
+- run coverage when requested or configured: `php artisan test --coverage`
 - view HTML report: `php artisan test --coverage-html storage/test-coverage`
-- add and maintain a `composer test-coverage` script
 
 ## DO / DO NOT
 

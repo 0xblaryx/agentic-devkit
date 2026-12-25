@@ -50,14 +50,14 @@ Use this checklist before committing code or when reviewing pull requests. Every
 
 ## Testing
 
-- [ ] Unit tests exist for new service methods, entities, and value objects
-- [ ] Feature tests exist for new routes/controllers/middleware where applicable
+- [ ] Uncovered behavioral risks (auth/isolation, money/state, contracts, subtle bugs) are covered at the cheapest useful layer per `agent-test-restraint.md`; no redundant micro-tests for trivial/non-functional edits
+- [ ] Feature tests cover new routes/controllers/middleware where boundary wiring or authorization can fail
 - [ ] Tests use mocks/fakes, not real external integrations
 - [ ] Each test is self-contained — no shared mutable state
-- [ ] Data providers are used for parameterized scenarios
+- [ ] Data providers group distinct failure modes without redundant setup permutations
 - [ ] Test naming follows project PHPUnit convention (descriptive `test_*` behavior names)
 - [ ] Laravel fakes are used where applicable (`Queue::fake`, `Mail::fake`, `Http::fake`)
-- [ ] Coverage on `app/` meets minimum threshold (80%)
+- [ ] Any project-configured coverage threshold is respected without adding low-value tests solely for coverage percentage
 
 ## Async and queues
 
