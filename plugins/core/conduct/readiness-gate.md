@@ -26,11 +26,6 @@ For multi-step implementation work, apply this gate per step, not only at the en
 
 Skills with their own richer rubric (for example plan-reviewer's quality bar) extend this gate; they do not replace it.
 
-## Top-level terminal learning
+## Explicit learning requests
 
-After the deliverable passes this gate, the top-level agent applies `learning-capture-gate.md`. Dispatched subagents skip
-terminal learning and return their evidence to the orchestrator. No qualifying candidate means a silent exit, except
-that an actionable repository finding is offered in one line as a fix or a backlog deferral per
-`learning-capture-gate.md`. Neither delays handoff.
-
-See `plugins/core/skills/plan-reviewer/SKILL.md` (Step 8) for the full pattern.
+Do not run `learning-capture-gate.md` automatically at routine task completion. Only when the operator explicitly requested learning or queued mid-task candidates (`plugins/core/skills/learn/SKILL.md`), review pending proposals at completion before handoff.

@@ -158,13 +158,13 @@ translate_hooks_to_cursor() {
 
 inject_cursor_edit_gates() {
   local hooks_json="$1"
-  local coder_cmd="$2"
-  local comment_cmd="$3"
+  local _retired_coder_cmd="$2"
+  local _retired_comment_cmd="$3"
   local server_cmd="$4"
   local peer_cmd="$5"
   local delivery_cmd="${6:-}"
 
-  echo "$hooks_json" | jq --arg coder "$coder_cmd" --arg comment "$comment_cmd" --arg server "$server_cmd" --arg peer "$peer_cmd" --arg delivery "$delivery_cmd" '
+  echo "$hooks_json" | jq --arg server "$server_cmd" --arg peer "$peer_cmd" --arg delivery "$delivery_cmd" '
     .preToolUse = (
       [(.preToolUse // [])[] |
         select((.command // "" | contains("plugins/core/hooks/coder-gate.sh")) | not) |
@@ -173,9 +173,6 @@ inject_cursor_edit_gates() {
         select((.command // "" | contains("plugins/core/hooks/peer-cli-gate.sh")) | not) |
         select((.command // "" | contains("plugins/core/hooks/delivery-coord-gate.sh")) | not)
       ] + [
-        {command: $coder, matcher: "Read|ReadFile", timeout: 60},
-        {command: $coder, matcher: "Write|StrReplace|Edit|MultiEdit|Delete|EditNotebook|apply_patch", timeout: 60},
-        {command: $comment, matcher: "Write|StrReplace|Edit|MultiEdit|Delete|EditNotebook|apply_patch", timeout: 60},
         {command: $server, matcher: "Shell|Bash|exec_command|shell_command", timeout: 60},
         {command: $peer, matcher: "Shell|Bash|exec_command|shell_command", timeout: 60}
       ] + (if $delivery != "" then [{command: $delivery, matcher: "Shell|Bash|exec_command|shell_command", timeout: 60}] else [] end)
@@ -236,13 +233,13 @@ translate_hooks_to_agy() {
 
 inject_agy_edit_gates() {
   local hooks_json="$1"
-  local coder_cmd="$2"
-  local comment_cmd="$3"
+  local _retired_coder_cmd="$2"
+  local _retired_comment_cmd="$3"
   local server_cmd="$4"
   local peer_cmd="$5"
   local delivery_cmd="${6:-}"
 
-  echo "$hooks_json" | jq --arg coder "$coder_cmd" --arg comment "$comment_cmd" --arg server "$server_cmd" --arg peer "$peer_cmd" --arg delivery "$delivery_cmd" '
+  echo "$hooks_json" | jq --arg server "$server_cmd" --arg peer "$peer_cmd" --arg delivery "$delivery_cmd" '
     .PreToolUse = (
       [(.PreToolUse // [])[] |
         .hooks = [
@@ -254,8 +251,6 @@ inject_agy_edit_gates() {
           select((.command // "" | contains("plugins/core/hooks/delivery-coord-gate.sh")) | not)
         ] | select((.hooks | length) > 0)
       ] + [
-        {matcher: "edit_file|write_file", hooks: [{type: "command", command: $coder, timeout: 60}]},
-        {matcher: "edit_file|write_file", hooks: [{type: "command", command: $comment, timeout: 60}]},
         {matcher: "run_command", hooks: [{type: "command", command: $server, timeout: 60}]},
         {matcher: "run_command", hooks: [{type: "command", command: $peer, timeout: 60}]}
       ] + (if $delivery != "" then [{matcher: "run_command", hooks: [{type: "command", command: $delivery, timeout: 60}]}] else [] end)

@@ -132,8 +132,8 @@ assert_absent "$cursor_home/skills/removed"
 assert_absent "$codex_home/hooks.json"
 assert_contains "$codex_home/config.toml" 'command = "agterm-status pre-tool-use"'
 assert_contains "$codex_home/config.toml" 'command = "plannotator"'
-assert_contains "$codex_home/config.toml" 'coder-gate.sh'
-assert_contains "$codex_home/config.toml" 'comment-gate.sh'
+assert_not_contains "$codex_home/config.toml" 'coder-gate.sh'
+assert_not_contains "$codex_home/config.toml" 'comment-gate.sh'
 assert_contains "$codex_home/config.toml" 'dev-server-gate.sh'
 assert_contains "$codex_home/config.toml" 'peer-cli-gate.sh'
 assert_contains "$codex_home/config.toml" 'delivery-coord-gate.sh'
@@ -148,8 +148,6 @@ assert_contains "$codex_home/config.toml" 'jev-feedback.py'
 assert_contains "$codex_home/config.toml" 'args = ["chrome-devtools-mcp@latest", "--custom-flag", "--headless", "--pageIdRouting", "--isolated"]'
 assert_not_contains "$codex_home/config.toml" '--experimentalPageIdRouting'
 assert_not_contains "$codex_home/config.toml" '--headless=false'
-[ "$(grep -Fc 'coder-gate.sh' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex coder gate"
-[ "$(grep -Fc 'comment-gate.sh' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex comment gate"
 [ "$(grep -Fc 'dev-server-gate.sh' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex dev-server gate"
 python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$codex_home/config.toml"
 codex_devkit_home=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["shell_environment_policy"]["set"]["DEVKIT_HOME"])' "$codex_home/config.toml")
@@ -218,30 +216,25 @@ for cmd in "$claude_home"/commands/*.md; do
     || fail "generated command is not valid UTF-8: $cmd"
 done
 assert_contains "$claude_home/CLAUDE.md" '<!-- devkit-skill-policy:start -->'
-assert_contains "$claude_home/CLAUDE.md" 'Skill selection starts from the catalog metadata.'
-assert_contains "$claude_home/CLAUDE.md" "$ROOT/plugins/core/conduct/learning-capture-gate.md"
-assert_contains "$claude_home/CLAUDE.md" 'Skill(devkit-core--coder)'
+assert_contains "$claude_home/CLAUDE.md" 'Activate the smallest relevant skill set'
+assert_not_contains "$claude_home/CLAUDE.md" 'learning-capture-gate.md'
 assert_contains "$claude_home/CLAUDE.md" 'Skill(devkit-core--pair)'
-assert_contains "$claude_home/CLAUDE.md" 'Skill(devkit-core--learn)'
 assert_not_contains "$claude_home/CLAUDE.md" 'Cursor invokes `/devkit-coder`'
 assert_not_contains "$claude_home/CLAUDE.md" '{{DEVKIT_HOME}}'
 assert_not_contains "$claude_home/CLAUDE.md" '{{ACTIVATE_'
 assert_contains "$codex_home/AGENTS.md" 'personal codex guidance'
 assert_contains "$codex_home/AGENTS.md" '<!-- devkit-skill-policy:start -->'
-assert_contains "$codex_home/AGENTS.md" 'Skill selection starts from the catalog metadata.'
-assert_contains "$codex_home/AGENTS.md" 'Codex loads `devkit-coder`'
+assert_contains "$codex_home/AGENTS.md" 'Activate the smallest relevant skill set'
+assert_not_contains "$codex_home/AGENTS.md" 'learning-capture-gate.md'
 assert_contains "$codex_home/AGENTS.md" 'Codex loads `devkit-pair`'
-assert_contains "$codex_home/AGENTS.md" 'Codex loads `devkit-learn`'
 assert_not_contains "$codex_home/AGENTS.md" 'Skill(devkit-core--coder)'
 assert_not_contains "$codex_home/AGENTS.md" 'Cursor invokes `/devkit-coder`'
 assert_not_contains "$codex_home/AGENTS.md" '{{DEVKIT_HOME}}'
 assert_not_contains "$codex_home/AGENTS.md" '{{ACTIVATE_'
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'alwaysApply: true'
-assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Skill selection starts from the catalog metadata.'
-assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Cursor invokes `/devkit-coder`'
+assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Activate the smallest relevant skill set'
 assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Cursor invokes `/devkit-pair`'
-assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" "$ROOT/plugins/core/conduct/learning-capture-gate.md"
-assert_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Cursor invokes `/devkit-learn`'
+assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'learning-capture-gate.md'
 assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" 'Skill(devkit-core--coder)'
 assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" '{{DEVKIT_HOME}}'
 assert_not_contains "$cursor_home/rules/devkit-skill-policy.mdc" '{{ACTIVATE_'
@@ -277,10 +270,10 @@ assert_absent "$claude_home/output-styles/laconica-ru.md"
   || fail "expected Senior default output style"
 
 skill_eval_output=$(sh "$ROOT/plugins/core/hooks/skill-eval.sh" < /dev/null)
-[[ "$skill_eval_output" == *"$ROOT/plugins/core/conduct/learning-capture-gate.md"* ]] \
-  || fail "skill-eval hook did not resolve the installed learning gate"
-[[ "$skill_eval_output" == *"Skill(devkit-core--learn)"* ]] \
-  || fail "skill-eval hook did not emit the Claude learn slug"
+[[ "$skill_eval_output" == *"DEVKIT TURN GATE"* ]] \
+  || fail "skill-eval hook did not emit the turn gate"
+[[ "$skill_eval_output" != *"learning-capture-gate.md"* ]] \
+  || fail "skill-eval hook must not inject routine learning-capture-gate reads"
 
 first_claude_guidance=$(cksum < "$claude_home/CLAUDE.md")
 first_codex_config=$(cksum < "$codex_home/config.toml")
@@ -317,21 +310,17 @@ HOME="$home" CODEX_HOME="$codex_home" CURSOR_HOME="$cursor_home" DEVKIT_HOME_DIR
 # Three installs have now run against this home. inject_cursor_edit_gates and the
 # Claude hook injectors are all re-entrant by construction; assert that, or a
 # regression duplicating an entry on every install goes unnoticed.
-for cmd in coder-gate.sh comment-gate.sh dev-server-gate.sh peer-cli-gate.sh delivery-coord-gate.sh jev-feedback.py; do
+for cmd in dev-server-gate.sh peer-cli-gate.sh delivery-coord-gate.sh jev-feedback.py; do
   n=$(jq --arg c "$cmd" '
     [(.hooks.preToolUse[]?), (.hooks.beforeSubmitPrompt[]?)]
     | map(select(.command | contains($c)))
     | length
   ' "$cursor_home/hooks.json")
-  case "$cmd" in
-    coder-gate.sh) want=2 ;;   # one Read|ReadFile gate, one edit gate
-    comment-gate.sh) want=1 ;;
-    dev-server-gate.sh) want=1 ;;
-    peer-cli-gate.sh) want=1 ;;
-    delivery-coord-gate.sh) want=1 ;;
-    jev-feedback.py) want=1 ;;
-  esac
-  [ "$n" = "$want" ] || fail "expected $want $cmd entries in Cursor hooks after three installs, found $n"
+  [ "$n" = "1" ] || fail "expected 1 $cmd entry in Cursor hooks after three installs, found $n"
+done
+for retired in coder-gate.sh comment-gate.sh; do
+  n=$(jq --arg c "$retired" '[.hooks.preToolUse[]? | select(.command | contains($c))] | length' "$cursor_home/hooks.json")
+  [ "$n" = "0" ] || fail "retired $retired was still registered in Cursor hooks"
 done
 assert_contains "$cursor_home/hooks.json" 'custom-cursor-prompt-hook'
 for event in UserPromptSubmit PreToolUse SessionStart Stop SessionEnd; do
@@ -391,10 +380,9 @@ assert_contains "$project/AGENTS.md" '### devkit-laravel'
 assert_contains "$project/AGENTS.md" '### devkit-tailwind'
 assert_contains "$project/AGENTS.md" '### devkit-css'
 assert_contains "$project/AGENTS.md" 'plugins/core/conduct/overview.md'
-# shellcheck disable=SC2088
-assert_contains "$project/AGENTS.md" '~/.claude/agentic-devkit/plugins/core/conduct/learning-capture-gate.md'
-assert_contains "$project/AGENTS.md" 'Codex loads `devkit-learn`'
-assert_not_contains "$project/AGENTS.md" 'Cursor invokes `/devkit-learn`'
+assert_contains "$project/AGENTS.md" 'Codex loads `devkit-pair`'
+assert_not_contains "$project/AGENTS.md" 'learning-capture-gate.md'
+assert_not_contains "$project/AGENTS.md" 'Cursor invokes `/devkit-pair`'
 assert_not_contains "$project/AGENTS.md" '{{DEVKIT_HOME}}'
 assert_contains "$project/AGENTS.md" 'plugins/laravel/conduct/overview.md'
 assert_not_contains "$project/AGENTS.md" 'plugins/core/conduct/docker-deployment.md'
@@ -413,9 +401,8 @@ for link in "$project"/.cursor/skills/*; do
 done
 [ -d "$project/.cursor/skills/custom-skill" ] || fail "custom Cursor skill directory was removed"
 assert_contains "$project/.cursor/rules/devkit-core.mdc" 'plugins/core/conduct/overview.md'
-# shellcheck disable=SC2088
-assert_contains "$project/.cursor/rules/devkit-core.mdc" '~/.claude/agentic-devkit/plugins/core/conduct/learning-capture-gate.md'
-assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Cursor invokes `/devkit-learn`'
+assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Cursor invokes `/devkit-pair`'
+assert_not_contains "$project/.cursor/rules/devkit-core.mdc" 'learning-capture-gate.md'
 assert_not_contains "$project/.cursor/rules/devkit-core.mdc" '{{DEVKIT_HOME}}'
 assert_contains "$project/.cursor/rules/devkit-laravel.mdc" 'plugins/laravel/conduct/overview.md'
 assert_not_contains "$project/.cursor/rules/devkit-core.mdc" 'plugins/core/conduct/docker-deployment.md'
@@ -429,14 +416,14 @@ DEVKIT_PROJECT_ROOT="$project" HOME="$clean_cursor_home" CURSOR_HOME="$clean_cur
 
 # Deduplicate project devkit-core.mdc when current global policy is installed, and fall back when stale/removed
 DEVKIT_PROJECT_ROOT="$project" HOME="$home" CURSOR_HOME="$cursor_home" bash "$ROOT/adapters/cursor/generate" >/dev/null
-assert_not_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts from the catalog metadata.'
+assert_not_contains "$project/.cursor/rules/devkit-core.mdc" 'Activate the smallest relevant skill set'
 assert_contains "$project/.cursor/rules/devkit-core.mdc" 'plugins/core/conduct/overview.md'
 printf '\n# stale edit\n' >> "$cursor_home/rules/devkit-skill-policy.mdc"
 DEVKIT_PROJECT_ROOT="$project" HOME="$home" CURSOR_HOME="$cursor_home" bash "$ROOT/adapters/cursor/generate" >/dev/null
-assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts from the catalog metadata.'
+assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Activate the smallest relevant skill set'
 rm -f "$cursor_home/rules/devkit-skill-policy.mdc"
 DEVKIT_PROJECT_ROOT="$project" HOME="$home" CURSOR_HOME="$cursor_home" bash "$ROOT/adapters/cursor/generate" >/dev/null
-assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Skill selection starts from the catalog metadata.'
+assert_contains "$project/.cursor/rules/devkit-core.mdc" 'Activate the smallest relevant skill set'
 
 first_skills=$(skill_snapshot "$project/.codex/skills")
 first_agents=$(cksum < "$project/AGENTS.md")
@@ -446,7 +433,7 @@ DEVKIT_PROJECT_ROOT="$project" HOME="$clean_codex_home" CODEX_HOME="$clean_codex
 
 # Deduplicate project AGENTS.md when current global ~/.codex/AGENTS.md policy is installed, and fall back when stale/removed
 DEVKIT_PROJECT_ROOT="$project" HOME="$home" CODEX_HOME="$codex_home" bash "$ROOT/adapters/codex/generate" >/dev/null
-assert_not_contains "$project/AGENTS.md" 'Skill selection starts from the catalog metadata.'
+assert_not_contains "$project/AGENTS.md" 'Activate the smallest relevant skill set'
 assert_contains "$project/AGENTS.md" 'plugins/core/conduct/overview.md'
 python3 - "$codex_home/AGENTS.md" <<'PY'
 from pathlib import Path
@@ -455,10 +442,10 @@ p = Path(sys.argv[1])
 p.write_text(p.read_text().replace("<!-- devkit-skill-policy:end -->", "- stale line\n<!-- devkit-skill-policy:end -->", 1))
 PY
 DEVKIT_PROJECT_ROOT="$project" HOME="$home" CODEX_HOME="$codex_home" bash "$ROOT/adapters/codex/generate" >/dev/null
-assert_contains "$project/AGENTS.md" 'Skill selection starts from the catalog metadata.'
+assert_contains "$project/AGENTS.md" 'Activate the smallest relevant skill set'
 rm -f "$codex_home/AGENTS.md"
 DEVKIT_PROJECT_ROOT="$project" HOME="$home" CODEX_HOME="$codex_home" bash "$ROOT/adapters/codex/generate" >/dev/null
-assert_contains "$project/AGENTS.md" 'Skill selection starts from the catalog metadata.'
+assert_contains "$project/AGENTS.md" 'Activate the smallest relevant skill set'
 
 printf '%s\n' '{"version":1,"enabled":["devkit-css"]}' > "$project/.devkit/toolkit.json"
 DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/codex/generate" >/dev/null

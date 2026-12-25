@@ -64,6 +64,16 @@ printf '%s\n' "$out" | grep -qx devkit-nuxt || fail "union lost devkit-nuxt"
 [ "$(printf '%s\n' "$out" | grep -cx devkit-laravel)" = "1" ] \
   || fail "devkit-laravel, named in both roots, was not de-duplicated"
 
+# --capabilities returns per-root plugin/conduct maps plus discovery union without merging root isolation.
+caps=$(resolve --capabilities --project="$back" --project="$front") || fail "--capabilities failed"
+printf '%s\n' "$caps" | jq -e --arg b "$back" --arg f "$front" '
+  (.roots | length) == 2 and
+  .roots[0].root == $b and (.roots[0].plugins | index("devkit-laravel") != null) and (.roots[0].plugins | index("devkit-nuxt") == null) and
+  .roots[1].root == $f and (.roots[1].plugins | index("devkit-nuxt") != null) and
+  (.roots[0].conduct_indexes["devkit-laravel"] | endswith("/plugins/laravel/conduct/overview.md")) and
+  (.union_plugins | index("devkit-nuxt") != null) and (.union_plugins | index("devkit-laravel") != null)
+' >/dev/null || fail "--capabilities payload invalid: $caps"
+
 # _collect_enabled de-duplicates before resolution. Asserted directly, because the
 # resolver's own keyed accumulator would mask a duplicate in the merged array.
 merged=$(

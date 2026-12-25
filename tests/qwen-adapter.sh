@@ -36,9 +36,7 @@ HOME="$HOME_DIR" DEVKIT_HOME_DIR="$ROOT" bash "$ROOT/bin/devkit-install" >/dev/n
 RULE="$QWEN_DIR/rules/devkit-skill-policy.md"
 [ -f "$RULE" ] || fail "missing global Qwen skill policy rule"
 grep -Fq '# devkit skill policy' "$RULE" || fail "missing sentinel in Qwen rule"
-grep -Fq 'Invoke `skill` with `devkit-coder`' "$RULE" || fail "missing Qwen coder activation rule"
 grep -Fq 'Invoke `skill` with `devkit-pair`' "$RULE" || fail "missing Qwen pair activation rule"
-grep -Fq 'Invoke `skill` with `devkit-learn`' "$RULE" || fail "missing Qwen learn activation rule"
 grep -Fq 'Skill(devkit-core--coder)' "$RULE" && fail "Claude syntax leaked into Qwen rule"
 grep -Fq '{{ACTIVATE_' "$RULE" && fail "unexpanded placeholder in Qwen rule"
 
@@ -66,7 +64,7 @@ printf '# my own qwen rule\n' > "$RULE"
 HOME="$HOME_DIR" DEVKIT_HOME_DIR="$ROOT" bash "$ROOT/bin/devkit-install" >/dev/null
 grep -Fq '# my own qwen rule' "$RULE" || fail "user-authored Qwen rule was overwritten"
 
-# Hook bridge behavior: deny edit before coder activation, allow after skill(devkit-coder)
+# Hook bridge behavior: fresh edits allowed without coder marker, command safety gates still active
 SID="qwen-test-$$"
 TMPDIR="$TMP_DIR" python3 - "$ROOT/adapters/qwen/hook.py" "$SID" <<'PY'
 import json, subprocess, sys
@@ -78,19 +76,13 @@ def run(payload):
     return json.loads(r.stdout) if r.stdout.strip() else {}
 
 res = run({"session_id": sid, "tool_name": "edit", "tool_input": {"file_path": "/tmp/app.py", "new_string": "x = 1"}})
-assert res.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", f"expected deny before coder: {res}"
+assert res == {}, f"expected fresh edit allowed without coder marker: {res}"
 
 res = run({"session_id": sid, "tool_name": "notebook_edit", "tool_input": {"file_path": "/tmp/nb.ipynb", "new_source": "x = 1"}})
-assert res.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", f"expected notebook_edit deny before coder: {res}"
+assert res == {}, f"expected fresh notebook_edit allowed without coder marker: {res}"
 
-res = run({"session_id": sid, "tool_name": "skill", "tool_input": {"skill": "devkit-coder"}})
-assert res == {}, f"expected allow on skill(devkit-coder): {res}"
-
-res = run({"session_id": sid, "tool_name": "edit", "tool_input": {"file_path": "/tmp/app.py", "new_string": "x = 1"}})
-assert res == {}, f"expected allow after coder activation: {res}"
-
-res = run({"session_id": sid, "tool_name": "notebook_edit", "tool_input": {"file_path": "/tmp/nb.ipynb", "new_source": "x = 1"}})
-assert res == {}, f"expected notebook_edit allow after coder activation: {res}"
+res = run({"session_id": sid, "tool_name": "run_shell_command", "tool_input": {"command": "codex exec 'review'"}})
+assert res.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", f"expected peer-cli-gate deny: {res}"
 
 res = run({"session_id": sid, "tool_name": "run_shell_command", "tool_input": {"command": "git status"}})
 assert res == {}, f"expected allow on normal shell command: {res}"

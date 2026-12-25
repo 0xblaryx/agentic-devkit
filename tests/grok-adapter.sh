@@ -106,15 +106,14 @@ def run(tool, inputs, denied, env_extra=None):
     assert (output.get("decision") == "deny") == denied, (tool, output)
 
 
-run("search_replace", {"file_path": fixture, "old_string": "a", "new_string": "b"}, True)
-run("read_file", {"target_file": str(root / "plugins/core/skills/coder/SKILL.md")}, False)
 run("search_replace", {"file_path": fixture, "old_string": "a", "new_string": "b"}, False)
-run("search_replace", {"file_path": fixture, "new_string": "// Changed this function to fix the bug\nconst a = 2;"}, True)
+run("read_file", {"target_file": str(root / "plugins/core/skills/coder/SKILL.md")}, False)
+run("search_replace", {"file_path": fixture, "new_string": "// Changed this function to fix the bug\nconst a = 2;"}, False)
 run("run_terminal_command", {"command": "cursor-agent -p 'test'"}, True)
 run("run_terminal_command", {"command": "git status --short"}, False)
 run("run_terminal_command", {"command": "git push origin master"}, True, {"AGTERM_ENABLED": "1"})
-run("run_terminal_command", {"command": f"python3 {root}/plugins/core/skills/git/scripts/peers.py --repo /repo"}, False, {"AGTERM_ENABLED": "1"})
-run("run_terminal_command", {"command": "git push origin master"}, False, {"AGTERM_ENABLED": "1"})
+run("run_terminal_command", {"command": "gh run watch 12345"}, True)
+run("run_terminal_command", {"command": "gh run watch 12345 --interval 30"}, False)
 run("context7__query_docs", {"query": "example"}, False)
 result = subprocess.run(["python3", str(script)], input="not JSON", text=True, capture_output=True)
 assert json.loads(result.stdout)["decision"] == "deny"

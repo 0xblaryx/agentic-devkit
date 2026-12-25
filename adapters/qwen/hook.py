@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import json
-import os
 from pathlib import Path
-import re
 import subprocess
 import sys
-import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,11 +31,6 @@ def deny(reason):
     return 0
 
 
-def coder_marker(sid):
-    safe_sid = re.sub(r"[^A-Za-z0-9._-]", "_", str(sid))
-    return Path(os.environ.get("TMPDIR", tempfile.gettempdir())) / f"devkit-coder-active-{safe_sid}"
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-config", type=Path)
@@ -59,9 +51,6 @@ def main():
         payload["session_id"] = sid
 
         if raw_tool == "skill":
-            skill_name = str(inputs.get("skill", inputs.get("name", ""))).strip()
-            if sid and skill_name in {"devkit-coder", "devkit-core--coder", "coder"}:
-                coder_marker(sid).write_text("active\n")
             return 0
 
         tool = ALIASES.get(raw_tool, raw_tool)
@@ -71,16 +60,6 @@ def main():
         payload.update(tool_name=tool, tool_input=inputs)
 
         commands = []
-        if tool == "Read" or tool in EDITS:
-            if tool in EDITS:
-                if not sid or not coder_marker(sid).is_file():
-                    return deny(
-                        "Invoke skill `devkit-coder` or read its SKILL.md before editing in this Qwen session: "
-                        + str(ROOT / "plugins/core/skills/coder/SKILL.md")
-                    )
-            commands.append(["sh", str(ROOT / "plugins/core/hooks/coder-gate.sh")])
-        if tool in EDITS:
-            commands.append(["sh", str(ROOT / "plugins/core/hooks/comment-gate.sh")])
         if tool == "Bash":
             server = ["sh", str(ROOT / "plugins/core/hooks/dev-server-gate.sh")]
             if args.server_config:

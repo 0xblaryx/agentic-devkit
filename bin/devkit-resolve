@@ -34,6 +34,7 @@ Usage:
   devkit-resolve --preset=<name>     Create it from examples/<name>.json, no prompts
   devkit-resolve --enable=a,b        Create it from an explicit plugin list, no prompts
   devkit-resolve --dirs              List resolved plugin directories
+  devkit-resolve --capabilities      Emit per-root JSON capability and conduct-index map
   devkit-resolve --validate          Check every toolkit.json and plugin.json against
                                    schemas/, then resolve
   devkit-resolve --adapter=<name>    Resolve + generate config for an adapter
@@ -81,6 +82,9 @@ for arg in "$@"; do
       ;;
     --dirs)
       MODE="dirs"
+      ;;
+    --capabilities)
+      MODE="capabilities"
       ;;
     --adapter=*)
       MODE="adapter"
@@ -297,6 +301,9 @@ case "$MODE" in
     ;;
   dirs)
     resolve_plugin_dirs
+    ;;
+  capabilities)
+    resolve_capabilities
     ;;
   list)
     resolve_plugins

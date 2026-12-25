@@ -52,17 +52,17 @@ skills_dir="$PROJECT/.agents/skills"
 [ -L "$skills_dir/devkit-fixture-real" ] || fail "devkit-fixture-real was not linked"
 [ ! -e "$skills_dir/empty" ] || fail "directory without SKILL.md was linked"
 
-# --- Rules in .agents/rules/devkit-*.md ---
+# --- Single compact rule in .agents/rules/devkit-project-index.md ---
 rules_dir="$PROJECT/.agents/rules"
 [ -d "$rules_dir" ] || fail ".agents/rules directory missing"
-[ -f "$rules_dir/devkit-core.md" ] || fail "devkit-core.md rule missing"
-[ -f "$rules_dir/devkit-fixture.md" ] || fail "devkit-fixture.md rule missing"
-grep -Fq 'trigger: always_on' "$rules_dir/devkit-core.md" || fail "devkit-core.md missing trigger: always_on"
-! grep -Fq 'alwaysApply: true' "$rules_dir/devkit-core.md" || fail "devkit-core.md must not emit Cursor alwaysApply"
-rule_description=$(sed -n 's/^description: //p' "$rules_dir/devkit-fixture.md")
-jq -e --arg expected "devkit-fixture: $fixture_description" '. == $expected' <<< "$rule_description" >/dev/null \
-  || fail "rule description did not preserve YAML-sensitive characters"
-grep -Fq 'overview.md' "$rules_dir/devkit-fixture.md" || fail "devkit-fixture.md missing conduct link"
+index_rule="$rules_dir/devkit-project-index.md"
+[ -f "$index_rule" ] || fail "devkit-project-index.md rule missing"
+[ "$(find "$rules_dir" -maxdepth 1 -name 'devkit-*.md' | wc -l | tr -d ' ')" = "1" ] \
+  || fail "expected single compact devkit-project-index.md rule"
+grep -Fq 'trigger: always_on' "$index_rule" || fail "devkit-project-index.md missing trigger: always_on"
+! grep -Fq 'alwaysApply: true' "$index_rule" || fail "devkit-project-index.md must not emit Cursor alwaysApply"
+grep -Fq 'devkit-fixture:' "$index_rule" || fail "devkit-project-index.md missing devkit-fixture entry"
+grep -Fq 'overview.md' "$index_rule" || fail "devkit-project-index.md missing conduct link"
 
 # --- MCP config in .agents/mcp_config.json ---
 mcp_file="$PROJECT/.agents/mcp_config.json"
@@ -72,11 +72,11 @@ jq -e 'has("mcpServers")' "$mcp_file" >/dev/null || fail ".agents/mcp_config.jso
 # --- Hooks in .agents/hooks.json ---
 hooks_file="$PROJECT/.agents/hooks.json"
 [ -f "$hooks_file" ] || fail ".agents/hooks.json missing"
-jq -e '.devkit.PreToolUse | length >= 4' "$hooks_file" >/dev/null || fail "PreToolUse gates missing in .agents/hooks.json"
-jq -e '[.devkit.PreToolUse[].matcher | select(. == "run_command")] | length >= 2' "$hooks_file" >/dev/null \
-  || fail "run_command matcher missing for server/peer gates"
-jq -e '[.devkit.PreToolUse[].matcher | select(. == "edit_file|write_file")] | length >= 2' "$hooks_file" >/dev/null \
-  || fail "edit_file|write_file matcher missing for coder/comment gates"
+jq -e '.devkit.PreToolUse | length >= 3' "$hooks_file" >/dev/null || fail "PreToolUse command safety gates missing in .agents/hooks.json"
+jq -e '[.devkit.PreToolUse[].matcher | select(. == "run_command")] | length >= 3' "$hooks_file" >/dev/null \
+  || fail "run_command matcher missing for server/peer/delivery gates"
+jq -e '[.devkit.PreToolUse[].hooks[].command | select(contains("coder-gate.sh") or contains("comment-gate.sh"))] | length == 0' "$hooks_file" >/dev/null \
+  || fail "retired coder-gate/comment-gate must not be registered in .agents/hooks.json"
 jq -e '.devkit.SessionStart | length >= 1' "$hooks_file" >/dev/null || fail "SessionStart hook missing"
 jq -e '[.devkit.UserPromptSubmit[].command | select(contains("pair-prompt-gate.py"))] | length == 1' "$hooks_file" >/dev/null \
   || fail "pair-prompt-gate.py hook missing in .agents/hooks.json"
@@ -215,31 +215,31 @@ printf '%s\n' '{"version":1,"enabled":[]}' > "$DEDUP_PROJECT/.devkit/toolkit.jso
 # Fallback when global policy is missing
 DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
   bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy fallback generate failed"
-grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
-  || fail "project devkit-core.md missing fallback skill policy when global policy is absent"
+grep -Fq 'Activate the smallest relevant skill set' "$DEDUP_PROJECT/.agents/rules/devkit-project-index.md" \
+  || fail "project devkit-project-index.md missing fallback skill policy when global policy is absent"
 
 # Deduplicate when current global policy is installed
 HOME="$INSTALL_HOME" DEVKIT_HOME_DIR="$CLONE" bash "$CLONE/bin/devkit-install" > "$out" 2>&1 \
   || fail "reinstall global agy policy failed"
 DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
   bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy dedup generate failed"
-! grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
-  || fail "project devkit-core.md duplicated current global skill policy"
-grep -Fq 'overview.md' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
-  || fail "project devkit-core.md lost conduct overview index when deduplicated"
+! grep -Fq 'Activate the smallest relevant skill set' "$DEDUP_PROJECT/.agents/rules/devkit-project-index.md" \
+  || fail "project devkit-project-index.md duplicated current global skill policy"
+grep -Fq 'overview.md' "$DEDUP_PROJECT/.agents/rules/devkit-project-index.md" \
+  || fail "project devkit-project-index.md lost conduct overview index when deduplicated"
 
 # Fallback when global policy is stale or custom-edited
 printf '\n# stale edit\n' >> "$global_policy"
 DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
   bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy stale-global generate failed"
-grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
-  || fail "project devkit-core.md did not fall back when global policy was stale"
+grep -Fq 'Activate the smallest relevant skill set' "$DEDUP_PROJECT/.agents/rules/devkit-project-index.md" \
+  || fail "project devkit-project-index.md did not fall back when global policy was stale"
 
 # Fallback when global policy is removed
 rm -f "$global_policy"
 DEVKIT_PROJECT_ROOT="$DEDUP_PROJECT" HOME="$INSTALL_HOME" AGY_CONFIG_HOME="$INSTALL_HOME/.gemini/config" \
   bash "$CLONE/adapters/agy/generate" > "$out" 2>&1 || fail "agy post-removal generate failed"
-grep -Fq 'Skill selection starts from the catalog metadata.' "$DEDUP_PROJECT/.agents/rules/devkit-core.md" \
-  || fail "project devkit-core.md did not restore fallback after global policy removal"
+grep -Fq 'Activate the smallest relevant skill set' "$DEDUP_PROJECT/.agents/rules/devkit-project-index.md" \
+  || fail "project devkit-project-index.md did not restore fallback after global policy removal"
 
 echo "agy-adapter: all assertions passed"

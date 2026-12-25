@@ -523,39 +523,21 @@ updated=$(jq --arg cmd "$browser_cleanup_cmd" '
 ' "$SETTINGS")
 write_json "$SETTINGS" "$updated" || exit 1
 
-# --- PreToolUse coder-gate hook in ~/.claude/settings.json ---
-# Hard-gates code edits until the coder skill is recorded in the session transcript.
+# --- Reap retired PreToolUse coder-gate and comment-gate hooks in ~/.claude/settings.json ---
 codergate_cmd=$(hook_command coder-gate.sh)
-updated=$(jq --arg cmd "$codergate_cmd" --arg script "coder-gate.sh" '
-  .hooks //= {} |
-  .hooks.PreToolUse = (
-    ((.hooks.PreToolUse // []) | map(
-      .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
-      )))
-    ) | map(select((.hooks | length) > 0)))
-    + [ { matcher: "Edit|Write|MultiEdit", hooks: [ { type: "command", command: $cmd } ] } ]
-  )
-' "$SETTINGS")
-write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (PreToolUse coder-gate)"
-
-# --- PreToolUse comment-gate hook in ~/.claude/settings.json ---
-# Rejects edits that add change-narrating comments; the rule itself lives in code-comments.md.
 commentgate_cmd=$(hook_command comment-gate.sh)
-updated=$(jq --arg cmd "$commentgate_cmd" --arg script "comment-gate.sh" '
+updated=$(jq '
   .hooks //= {} |
   .hooks.PreToolUse = (
     ((.hooks.PreToolUse // []) | map(
       .hooks = ((.hooks // []) | map(select(
-        (.command // "") | contains("plugins/core/hooks/" + $script) | not
+        ((.command // "") | contains("plugins/core/hooks/coder-gate.sh") | not)
+        and ((.command // "") | contains("plugins/core/hooks/comment-gate.sh") | not)
       )))
     ) | map(select((.hooks | length) > 0)))
-    + [ { matcher: "Edit|Write|MultiEdit", hooks: [ { type: "command", command: $cmd } ] } ]
   )
 ' "$SETTINGS")
 write_json "$SETTINGS" "$updated" || exit 1
-echo "    Hook:    ~/.claude/settings.json (PreToolUse comment-gate)"
 
 # --- PreToolUse peer-cli-gate hook in ~/.claude/settings.json ---
 # Refuses a peer CLI launched without stdin; it would inherit the harness socket and hang.
@@ -809,22 +791,6 @@ timeout = 5
 type = "command"
 command = {toml_value(os.environ["CODEX_FEEDBACK_CMD"])}
 timeout = 15
-
-[[hooks.PreToolUse]]
-matcher = "apply_patch|Edit|Write"
-
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = {toml_value(os.environ["CODEX_CODER_GATE_CMD"])}
-statusMessage = "Loading coding conduct"
-
-[[hooks.PreToolUse]]
-matcher = "apply_patch|Edit|Write"
-
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = {toml_value(os.environ["CODEX_COMMENT_GATE_CMD"])}
-statusMessage = "Checking comment rules"
 
 [[hooks.PreToolUse]]
 matcher = "Bash|exec_command|shell_command"

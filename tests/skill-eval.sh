@@ -58,9 +58,10 @@ printf '%s\n' "$out" | grep -q 'DEVKIT TURN GATE' || fail "a corrupt marker must
 run '{"session_id":"../../escape"}' >/dev/null
 [ -f "$(marker_for '../../escape')" ] || fail "a path-like session id was not sanitised into TMPDIR"
 
-# The gate text must name the learning-capture conduct with an absolute path.
+# The gate text must not force routine terminal learning-capture-gate reads.
 out=$(run '{"session_id":"sess-c"}')
-printf '%s\n' "$out" | grep -q "$ROOT/plugins/core/conduct/learning-capture-gate.md" \
-  || fail "the gate text does not resolve the conduct path against the clone"
+if printf '%s\n' "$out" | grep -q "learning-capture-gate.md"; then
+  fail "the gate text must not inject routine learning-capture-gate reads"
+fi
 
 echo "skill-eval tests passed"

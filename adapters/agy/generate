@@ -133,7 +133,8 @@ done <<< "$resolved_non_core"
 [ "$linked" -gt 0 ] && echo "    Linked:  .agents/skills/<skill-name> ($linked resolved non-core skill(s))"
 rmdir "$skills_dir" 2>/dev/null || true
 
-# Rules generation
+# Rules generation: emit ONE compact always_on project conduct index instead of one file per plugin
+index_lines=""
 while IFS= read -r name; do
   [ -z "$name" ] && continue
   plugin_data=$(echo "$plugin_index" | jq --arg name "$name" '.[$name]')
@@ -142,40 +143,40 @@ while IFS= read -r name; do
   rel_plugin="$DEVKIT_REF/plugins/$plugin_basename"
 
   has_conduct=$(echo "$plugin_data" | jq 'has("paths") and (.paths | has("conduct"))')
-
   if [ "$has_conduct" = "true" ]; then
     conduct_rel="$rel_plugin/conduct"
     conduct_abs="$plugin_dir/conduct"
-    rule_description=$(jq -r --arg name "$name" '"\($name): \(.description)" | @json' <<< "$plugin_data")
-
-    rule_file="$rules_dir/${name}.md"
-    {
-      echo "---"
-      echo "trigger: always_on"
-      printf 'description: %s\n' "$rule_description"
-      echo "---"
-      echo ""
-      echo "# $name"
-      echo ""
-      if [ "$name" = "devkit-core" ] && [ "$emit_project_skill_policy" -eq 1 ]; then
-        printf '%s\n' "$skill_policy"
-        echo ""
+    if [ -d "$conduct_abs" ]; then
+      if [ -f "$conduct_abs/overview.md" ]; then
+        index_lines="${index_lines}- ${name}: ${conduct_rel}/overview.md"$'\n'
+      else
+        echo "ERROR: conduct directory has no overview.md index: $conduct_abs" >&2
+        exit 1
       fi
-      echo "Enabled plugins define eligible conduct, not mandatory context. Open this index only when the task touches"
-      echo "the plugin, then load further documents only to resolve concrete layers, risks or decisions raised by the target."
-      echo ""
-      if [ -d "$conduct_abs" ]; then
-        if [ -f "$conduct_abs/overview.md" ]; then
-          echo "- $conduct_rel/overview.md"
-        else
-          echo "ERROR: conduct directory has no overview.md index: $conduct_abs" >&2
-          exit 1
-        fi
-      fi
-    } > "$rule_file"
-    echo "    Created: .agents/rules/${name}.md"
+    fi
   fi
 done <<< "$resolved_names"
+
+if [ -n "$index_lines" ] || [ "$emit_project_skill_policy" -eq 1 ]; then
+  rule_file="$rules_dir/devkit-project-index.md"
+  {
+    echo "---"
+    echo "trigger: always_on"
+    echo 'description: "devkit resolved project conduct index"'
+    echo "---"
+    echo ""
+    echo "# devkit-project-index"
+    echo ""
+    if [ "$emit_project_skill_policy" -eq 1 ]; then
+      printf '%s\n\n' "$skill_policy"
+    fi
+    echo "Enabled plugins define eligible conduct, not mandatory context. Open only the touched plugin index and"
+    echo "risk-specific docs needed for the target."
+    echo ""
+    printf '%s' "$index_lines"
+  } > "$rule_file"
+  echo "    Created: .agents/rules/devkit-project-index.md"
+fi
 
 # Subagents generation (for stack subagents)
 agy_agents=()

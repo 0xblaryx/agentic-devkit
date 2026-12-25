@@ -52,15 +52,6 @@ def main():
         sid = payload.get("session_id", payload.get("sessionId", ""))
         payload["session_id"] = sid
         commands = []
-        if tool == "Read" or tool in EDITS:
-            if tool in EDITS:
-                safe_sid = re.sub(r"[^A-Za-z0-9._-]", "_", str(sid))
-                marker = Path(os.environ.get("TMPDIR", tempfile.gettempdir())) / f"devkit-coder-active-{safe_sid}"
-                if not sid or not marker.is_file():
-                    return deny("Read the devkit-coder SKILL.md before editing in this Grok session: " + str(ROOT / "plugins/core/skills/coder/SKILL.md"))
-            commands.append(["sh", str(ROOT / "plugins/core/hooks/coder-gate.sh")])
-        if tool in EDITS:
-            commands.append(["sh", str(ROOT / "plugins/core/hooks/comment-gate.sh")])
         if tool == "Bash":
             server = ["sh", str(ROOT / "plugins/core/hooks/dev-server-gate.sh")]
             if args.server_config:

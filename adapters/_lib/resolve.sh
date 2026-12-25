@@ -190,6 +190,48 @@ resolve_plugins() {
   printf '%s\n' "$resolved_out"
 }
 
+resolve_capabilities() {
+  _check_jq || return 1
+
+  local plugin_index
+  plugin_index=$(_build_plugin_index)
+
+  local union_names
+  union_names=$(resolve_plugins) || return 1
+
+  local root_entries="[]"
+  local root_dir config enabled_json root_resolved root_obj
+  while IFS= read -r root_dir; do
+    [ -n "$root_dir" ] || continue
+    config="$root_dir/.devkit/toolkit.json"
+    if [ ! -f "$config" ]; then
+      continue
+    fi
+    enabled_json=$(jq -c '.enabled // []' "$config")
+    root_resolved=$(PROJECT_ROOT="$root_dir" DEVKIT_PROJECT_ROOTS="$root_dir" resolve_plugins) || return 1
+    root_obj=$(printf '%s\n' "$root_resolved" | jq -R . | jq -s --arg root "$root_dir" --argjson index "$plugin_index" '
+      . as $names |
+      {
+        root: $root,
+        plugins: $names,
+        conduct_indexes: (
+          reduce $names[] as $n ({};
+            ($index[$n]._dir) as $dir |
+            if ($index[$n].paths.conduct? != null) then
+              .[$n] = "\($dir)/conduct/overview.md"
+            else . end
+          )
+        )
+      }
+    ')
+    root_entries=$(jq -n --argjson arr "$root_entries" --argjson item "$root_obj" '$arr + [$item]')
+  done < <(_project_roots)
+
+  printf '%s\n' "$union_names" | jq -R . | jq -s --argjson roots "$root_entries" '
+    {roots: $roots, union_plugins: .}
+  '
+}
+
 # Validate a single JSON document against one of the shipped schemas.
 _validate_one() {
   local schema="$1" doc="$2" label="$3" out
