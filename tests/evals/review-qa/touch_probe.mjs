@@ -137,6 +137,7 @@ async function probe(chrome, mode) {
   const { url } = JSON.parse(match[1]);
   const profile = mkdtempSync(join(tmpdir(), 'review-qa-touch-'));
   const args = ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    '--use-mock-keychain', '--password-store=basic',
     '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'];
   if (process.getuid?.() === 0) args.push('--no-sandbox');
   const browser = launch(chrome, args);

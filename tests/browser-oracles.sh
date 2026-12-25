@@ -46,6 +46,7 @@ node - "$chrome" "file://$tmp/fixture.html" "$tmp" > "$tmp/result.json" <<'JS' |
 const { spawn } = require("child_process");
 const [chrome, url, dir] = process.argv.slice(2);
 const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+  "--use-mock-keychain", "--password-store=basic",
   "--window-size=1200,900", `--user-data-dir=${dir}/profile`, "--remote-debugging-port=0", url];
 if (process.getuid && process.getuid() === 0) args.push("--no-sandbox");
 const proc = spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe"] });
