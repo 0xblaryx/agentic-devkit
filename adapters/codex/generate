@@ -117,14 +117,14 @@ while IFS= read -r name; do
     conduct_abs="$plugin_dir/conduct"
     conduct_rel="$rel_plugin/conduct"
     if [ -d "$conduct_abs" ]; then
-      conduct_lines="${conduct_lines}\n### ${name}\n"
+      conduct_lines="${conduct_lines}"$'\n'"### ${name}"$'\n'
       if [ -f "$conduct_abs/overview.md" ]; then
-        conduct_lines="${conduct_lines}\n- ${conduct_rel}/overview.md"
+        conduct_lines="${conduct_lines}"$'\n'"- ${conduct_rel}/overview.md"
       else
         echo "ERROR: conduct directory has no overview.md index: $conduct_abs" >&2
         exit 1
       fi
-      conduct_lines="${conduct_lines}\n"
+      conduct_lines="${conduct_lines}"$'\n'
     fi
   fi
 
@@ -136,15 +136,8 @@ has_hooks=$(echo "$merged_hooks" | jq 'length > 0')
 hook_instructions=""
 
 if [ "$has_hooks" = "true" ]; then
-  hook_instructions="\n### Verification hooks\n\nThe following checks should be run at the specified lifecycle points:\n"
-  hook_instructions="${hook_instructions}$(flatten_hooks_for_text "$merged_hooks" | while IFS='|' read -r event matcher cmd; do
-    if [ -n "$matcher" ]; then
-      printf '\n**%s** (when tool matches `%s`):\n- `%s`' "$event" "$matcher" "$cmd"
-    else
-      printf '\n**%s:**\n- `%s`' "$event" "$cmd"
-    fi
-  done)"
-  hook_instructions="${hook_instructions}\n"
+  rendered_hooks=$(render_hooks_for_text "$merged_hooks")
+  hook_instructions=$'\n'"### Verification hooks"$'\n\n'"The following checks should be run at the specified lifecycle points:"$'\n'"${rendered_hooks}"$'\n'
 fi
 
 # --- Update AGENTS.md ---
@@ -167,7 +160,7 @@ new_section="${SECTION_START}
 ${skill_policy_block}Enabled plugins define eligible conduct, not mandatory context. Follow the loading policy below only when the task
 touches that plugin. Start from its index and open further documents only to resolve concrete layers, risks or decisions
 raised by the target.
-$(echo -e "$conduct_lines")$(echo -e "$hook_instructions")
+${conduct_lines}${hook_instructions}
 ${SECTION_END}"
 
 if [ -f "$agents_file" ]; then

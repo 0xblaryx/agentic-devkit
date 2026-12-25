@@ -187,12 +187,22 @@ translate_hooks_to_agy() {
   local merged_hooks="$1"
 
   echo "$merged_hooks" | jq '
+    def map_token:
+      if . == "Bash" or . == "Shell" or . == "exec_command" or . == "shell_command" or . == "run_command" then ["run_command"]
+      elif . == "Edit" or . == "StrReplace" or . == "edit_file" then ["edit_file"]
+      elif . == "Write" or . == "write_file" then ["write_file"]
+      elif . == "MultiEdit" or . == "apply_patch" then ["edit_file", "write_file"]
+      elif . == "Read" or . == "ReadFile" or . == "read_file" then ["read_file"]
+      else [.] end;
+
     def map_matcher:
       if . == null then "*"
-      elif . == "Bash" or . == "Shell" or . == "exec_command" or . == "shell_command" then "run_command"
-      elif . == "Edit|Write|MultiEdit" or . == "Edit|Write" or . == "apply_patch|Edit|Write" then "edit_file|write_file"
-      elif . == "Read|ReadFile" then "read_file"
-      else . end;
+      else
+        (split("|") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | map(map_token) | add // []) as $mapped |
+        if ($mapped | length) == 0 then .
+        else ($mapped | unique | join("|"))
+        end
+      end;
 
     reduce (to_entries[]) as $entry (
       {};
@@ -296,17 +306,35 @@ print(" ".join(shlex.quote(part) for part in command))
 PY
 }
 
-# Flatten hooks into a simple list of {event, matcher, command} for text-based adapters (Codex AGENTS.md).
-# Extracts the command strings from the nested structure.
-flatten_hooks_for_text() {
+# Render structured hook events directly as Markdown bullets without delimiter flattening,
+# preserving regex alternations (e.g. Write|Edit|MultiEdit) and shell pipes in commands.
+render_hooks_for_text() {
   local merged_hooks="$1"
 
   echo "$merged_hooks" | jq -r '
     to_entries[] |
     .key as $event |
     .value[] |
-    .matcher as $matcher |
+    (.matcher // "") as $matcher |
     .hooks[] |
-    "\($event)|\($matcher)|\(.command)"
+    if $matcher != "" then
+      "\n**\($event)** (when tool matches `\($matcher)`):\n- `\(.command)`"
+    else
+      "\n**\($event):**\n- `\(.command)`"
+    end
+  '
+}
+
+# Structured JSONL hook stream for callers needing programmatic access without pipe splitting.
+flatten_hooks_for_text() {
+  local merged_hooks="$1"
+
+  echo "$merged_hooks" | jq -c '
+    to_entries[] |
+    .key as $event |
+    .value[] |
+    (.matcher // "") as $matcher |
+    .hooks[] |
+    {event: $event, matcher: $matcher, command: .command}
   '
 }

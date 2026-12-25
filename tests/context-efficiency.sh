@@ -220,8 +220,10 @@ for conduct_dir in "$ROOT"/plugins/*/conduct; do
   done < <(find "$conduct_dir" -name '*.md' -type f | sort)
 done
 
-# Literal clone-rooted references must still resolve after skills or helpers move.
+# Literal clone-rooted references and relative/repo/symbol references must still resolve after skills or helpers move.
 python3 "$ROOT/tests/devkit-paths.py" "$ROOT"
 python3 "$ROOT/tests/devkit-paths-test.py"
+python3 "$ROOT/tests/devkit-refs.py" "$ROOT"
+python3 "$ROOT/tests/devkit-refs-test.py"
 
 echo "context efficiency tests passed"

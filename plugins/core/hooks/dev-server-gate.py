@@ -15,7 +15,11 @@ DENIAL = (
     "Use the returned project links as browser origins; loopback service checks are internal. "
     "Register any approved isolated QA runtime with an owner and teardown plan."
 )
-SHELL_TOOLS = {"Bash", "Shell", "exec_command", "shell_command", "run_terminal_cmd", "RunCommand", "Terminal"}
+SHELL_TOOLS = {
+    "Bash", "Shell", "exec_command", "shell_command",
+    "run_command", "run_terminal_command", "run_terminal_cmd",
+    "RunCommand", "Terminal",
+}
 
 
 def shell_text(command):
@@ -164,10 +168,10 @@ def check_payload(payload, config_path=None, platform=None, required_config=Fals
         return None
     if tool and tool.rsplit(".", 1)[-1] not in SHELL_TOOLS:
         return None
-    inputs = payload.get("tool_input", payload.get("toolInput", payload))
+    inputs = payload.get("tool_input", payload.get("toolInput", payload.get("input", payload)))
     if not isinstance(inputs, dict):
         return None
-    command = inputs.get("command", inputs.get("cmd", ""))
+    command = inputs.get("command", inputs.get("cmd", inputs.get("CommandLine", "")))
     if not isinstance(command, str) or not launches_server(command):
         return None
     selected = config_path or os.environ.get("DEVKIT_PROJECTS_CONFIG")

@@ -342,6 +342,10 @@ assert_not_contains "$ROOT/plugins/core/skills/lunaqa/SKILL.md" 'reviewers as `n
 assert_contains "$ROOT/plugins/core/conduct/browser-qa-rules.md" "If a click's effects are uncertain, treat it as a mutation and do not click."
 assert_contains "$ROOT/plugins/core/conduct/browser-qa-rules.md" 'A spot pass drops only the coverage ledger'
 assert_contains "$ROOT/plugins/core/conduct/browser-qa-rules.md" 'Create each brief from its own target'
+assert_not_contains "$ROOT/plugins/core/conduct/browser-qa-rules.md" 'danger-full-access'
+assert_not_contains "$ROOT/plugins/core/skills/lunaqa/references/codex-cli.md" 'danger-full-access'
+assert_not_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'full-access, non-interactive QA worker'
+assert_contains "$ROOT/plugins/core/conduct/browser-qa-rules.md" 'Intersect the caller'\''s permissions with each Codex QA worker'\''s least-privilege role'
 assert_contains "$ROOT/plugins/core/conduct/browser-ui-oracles.md" 'Rasterise colours before computing contrast'
 assert_contains "$ROOT/plugins/core/conduct/browser-ui-oracles.md" 'Count rendered nodes, not presence'
 assert_contains "$ROOT/plugins/core/conduct/browser-ui-oracles.md" 'A probe that cannot fire on the defect it targets certifies nothing'

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import fcntl
 import importlib.util
 import json
 import os
 import re
+import stat
 import sys
 import time
 from datetime import date
@@ -17,6 +19,9 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[3]
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "devkit/feedback"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "devkit"
+CONSENT_FILE = CONFIG / "feedback-consent.json"
+DEFAULT_JEV_BASE_URL = "https://api.typesafe.ai"
 TICKETS = STATE / "tickets"
 QUEUE = ROOT / "docs/feedback-queue"
 SECRET = re.compile(r"(?i)\b(api[_-]?key|password|secret|token)\s*([:=])\s*([^\s,;]+)")
@@ -59,16 +64,22 @@ def save_ticket(path: Path, ticket: dict) -> None:
     temporary.replace(path)
 
 
-def save_queue_entry(ticket: dict, ticket_path: Path) -> None:
+def save_queue_entry(ticket: dict, ticket_path: Path) -> Path | None:
     if ticket.get("status") != "untriaged":
-        return
+        return None
     item = QUEUE / f"agent-feedback-{ticket['repair_area']}-{ticket['id']}.md"
-    source = "WTF cue" if ticket.get("wtf_signal") else "Jev"
+    if ticket.get("source") == "explicit":
+        source_line = "Explicit operator feedback submitted locally."
+    else:
+        source = "WTF cue" if ticket.get("wtf_signal") else "Jev"
+        source_line = (
+            f"{source} flagged possible agent-workflow feedback "
+            f"(feedback {ticket['feedback_probability']:.2f}, reusable {ticket['reusable_probability']:.2f})."
+        )
     body = (
         f"---\nstatus: untriaged\nadded: {date.today().isoformat()}\n---\n"
         f"# {TITLES[ticket['repair_area']]} {ticket['id']}\n\n"
-        f"{source} flagged possible agent-workflow feedback "
-        f"(feedback {ticket['feedback_probability']:.2f}, reusable {ticket['reusable_probability']:.2f}). "
+        f"{source_line} "
         f"Candidate location: `{ticket['candidate_location']}`.\n\n"
         f"Private evidence: `{ticket_path}`. Verify the session context, then triage this item.\n"
     )
@@ -76,10 +87,12 @@ def save_queue_entry(ticket: dict, ticket_path: Path) -> None:
         QUEUE.mkdir(parents=True, exist_ok=True)
         with open(item, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as file:
             file.write(body)
+        return item
     except FileExistsError:
-        pass
+        return item
     except OSError as error:
         print(f"jev-feedback: cannot write queue entry {item}: {error}", file=sys.stderr)
+        return None
 
 
 def jev_module():
@@ -98,15 +111,18 @@ def clean_prompt(prompt: str) -> str:
 
 
 def feedback_prompt(prompt: str) -> str:
-    if re.match(r"(?:Chat from [\w][\w .-]{0,63}: |\[Supervisor \d{2}:\d{2}:\d{2}Z?\] )", prompt):
+    stripped = prompt.lstrip()
+    if re.match(r"(?:Chat from [\w][\w .-]{0,63}: |\[Supervisor \d{2}:\d{2}:\d{2}Z?\] )", stripped):
         return ""
-    if re.match(r"Delivery coordination from [\w][\w .-]{0,63} [0-9A-Fa-f]{8}/(?:left|right): ", prompt):
+    if re.match(r"Delivery coordination from [\w][\w .-]{0,63} [0-9A-Fa-f]{8}/(?:left|right): ", stripped):
         return ""
-    if prompt.startswith("<task-notification>"):
+    if re.match(r"\[peer chat\](?:\s|:|$)", stripped):
         return ""
-    if prompt.startswith("<send_user_message_question_reply>"):
+    if stripped.startswith(("[agterm mailbox,", "<task-notification>")):
+        return ""
+    if stripped.startswith("<send_user_message_question_reply>"):
         try:
-            body = prompt.removeprefix("<send_user_message_question_reply>").removesuffix(
+            body = stripped.removeprefix("<send_user_message_question_reply>").removesuffix(
                 "</send_user_message_question_reply>"
             )
             replies = json.loads(body)
@@ -247,6 +263,163 @@ def normalize_prompt_payload(payload: dict) -> dict:
     return normalized
 
 
+def target_endpoint() -> str:
+    base = os.environ.get("JEV_BASE_URL", DEFAULT_JEV_BASE_URL).strip().rstrip("/")
+    return base if base.endswith("/systemone") else f"{base}/v1/systemone"
+
+
+def resolve_consent_path() -> Path:
+    override = os.environ.get("DEVKIT_FEEDBACK_CONSENT_FILE", "").strip()
+    return Path(override).expanduser() if override else CONSENT_FILE
+
+
+def declared_workspace_roots(payload: dict) -> list[Path] | None:
+    raw_roots: list[str] = []
+    if "cwd" in payload and payload["cwd"] not in (None, ""):
+        cwd_val = payload["cwd"]
+        if not isinstance(cwd_val, str) or not cwd_val.strip():
+            return None
+        raw_roots.append(cwd_val)
+    if "workspace_roots" in payload and payload["workspace_roots"] is not None:
+        ws_roots = payload["workspace_roots"]
+        if not isinstance(ws_roots, list) or not ws_roots:
+            return None
+        for entry in ws_roots:
+            if not isinstance(entry, str) or not entry.strip():
+                return None
+            raw_roots.append(entry)
+    if not raw_roots:
+        return None
+    resolved: list[Path] = []
+    for item in raw_roots:
+        p = Path(item)
+        if not p.is_absolute():
+            return None
+        try:
+            resolved.append(p.resolve())
+        except OSError:
+            return None
+    return resolved
+
+
+def validate_consent_file(consent_path: Path, workspace_roots: list[Path]) -> dict | None:
+    if not consent_path.is_absolute():
+        return None
+    try:
+        st = os.lstat(consent_path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        return None
+    if st.st_mode & 0o022:
+        return None
+    try:
+        resolved_consent = consent_path.resolve(strict=True)
+    except OSError:
+        return None
+    for root in workspace_roots:
+        if resolved_consent == root or resolved_consent.is_relative_to(root):
+            return None
+    try:
+        raw = json.loads(resolved_consent.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def workspace_has_consent(payload: dict | str, endpoint: str | None = None) -> bool:
+    if isinstance(payload, str):
+        roots = declared_workspace_roots({"cwd": payload})
+    elif isinstance(payload, dict):
+        roots = declared_workspace_roots(payload)
+    else:
+        return False
+    if not roots:
+        return False
+    raw = validate_consent_file(resolve_consent_path(), roots)
+    if not raw or raw.get("enabled") is not True:
+        return False
+    allowed_endpoints = raw.get("allowed_endpoints")
+    if not isinstance(allowed_endpoints, list) or not allowed_endpoints:
+        return False
+    active_endpoint = (endpoint or target_endpoint()).rstrip("/")
+    normalized_endpoints = {
+        ep.strip().rstrip("/") for ep in allowed_endpoints if isinstance(ep, str) and ep.strip()
+    }
+    if active_endpoint not in normalized_endpoints:
+        return False
+    trusted = raw.get("trusted_workspaces")
+    if not isinstance(trusted, list) or not trusted:
+        return False
+    trusted_paths: list[Path] = []
+    for entry in trusted:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        ws_path = Path(entry).expanduser()
+        if not ws_path.is_absolute() or len(ws_path.parts) <= 1:
+            continue
+        try:
+            trusted_paths.append(ws_path.resolve())
+        except OSError:
+            continue
+    if not trusted_paths:
+        return False
+    return all(
+        any(root == ws or root.is_relative_to(ws) for ws in trusted_paths)
+        for root in roots
+    )
+
+
+def submit_local_feedback(
+    prompt: str,
+    area: str = "other",
+    cwd: str = "",
+    session: str = "explicit",
+    transcript_path: str = "",
+) -> tuple[Path, Path | None]:
+    if area not in HINTS:
+        raise ValueError(f"unsupported repair area: {area}")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("feedback prompt must be non-empty")
+    if PRIVATE_KEY.search(prompt):
+        raise ValueError("refusing to store private key material in feedback ticket")
+    cleaned = clean_prompt(prompt.strip())
+    scoped_cwd = str(Path(cwd).resolve()) if cwd and Path(cwd).is_absolute() else cwd
+    base_key = f"explicit\0{session}\0{area}\0{scoped_cwd}\0{cleaned}"
+    ticket_id = hashlib.sha256(base_key.encode()).hexdigest()[:20]
+    path = session_tickets(session) / f"{ticket_id}.json"
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = {}
+        if existing.get("status") == "untriaged":
+            queue_path = save_queue_entry(existing, path)
+            return path, queue_path
+        ticket_id = hashlib.sha256(f"{base_key}\0{time.time_ns()}".encode()).hexdigest()[:20]
+        path = session_tickets(session) / f"{ticket_id}.json"
+    ticket = {
+        "id": ticket_id,
+        "session_id": session,
+        "source": "explicit",
+        "status": "untriaged",
+        "source_cwd": scoped_cwd,
+        "transcript_path": transcript_path,
+        "prompt": cleaned,
+        "feedback_probability": 1.0,
+        "wtf_signal": False,
+        "reusable_probability": 1.0,
+        "repair_area": area,
+        "area_confidence": 1.0,
+        "candidate_location": HINTS[area],
+    }
+    save_ticket(path, ticket)
+    queue_path = save_queue_entry(ticket, path)
+    return path, queue_path
+
+
 def handle_prompt(payload: dict) -> None:
     if os.environ.get("DEVKIT_FEEDBACK_WORKER") == "1":
         return
@@ -259,6 +432,8 @@ def handle_prompt(payload: dict) -> None:
         return
     extracted = feedback_prompt(prompt)
     if not extracted.strip():
+        return
+    if not workspace_has_consent(payload):
         return
     cleaned = clean_prompt(extracted)
     wtf_signal = bool(WTF.search(cleaned))
@@ -304,12 +479,40 @@ def handle_prompt(payload: dict) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 2 or sys.argv[1] != "prompt":
+    if len(sys.argv) < 2:
         return
-    payload = json.load(sys.stdin)
-    handle_prompt(payload)
-    if payload.get("hook_event_name") == "beforeSubmitPrompt":
-        print(json.dumps({"continue": True}))
+    command = sys.argv[1]
+    if command == "prompt":
+        payload = json.load(sys.stdin)
+        handle_prompt(payload)
+        if payload.get("hook_event_name") == "beforeSubmitPrompt":
+            print(json.dumps({"continue": True}))
+        return
+    if command == "submit":
+        parser = argparse.ArgumentParser(prog="jev-feedback.py submit")
+        parser.add_argument("--prompt", default="")
+        parser.add_argument("--stdin", action="store_true")
+        parser.add_argument("--area", choices=sorted(HINTS), default="other")
+        parser.add_argument("--cwd", default=os.getcwd())
+        parser.add_argument("--session", default="explicit")
+        parser.add_argument("--transcript", default="")
+        args = parser.parse_args(sys.argv[2:])
+        text = sys.stdin.read() if args.stdin else args.prompt
+        ticket_path, queue_path = submit_local_feedback(
+            text,
+            area=args.area,
+            cwd=args.cwd,
+            session=args.session,
+            transcript_path=args.transcript,
+        )
+        if queue_path is None:
+            sys.exit(1)
+        print(json.dumps({
+            "id": ticket_path.stem,
+            "ticket_path": str(ticket_path),
+            "queue_path": str(queue_path),
+        }))
+        return
 
 
 if __name__ == "__main__":

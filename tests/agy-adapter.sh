@@ -27,9 +27,15 @@ printf -- '---\nname: devkit-fixture-real\ndescription: fixture\n---\n\nbody\n' 
 fixture_description='Fixture "quoted" \ path'
 jq -n --arg description "$fixture_description" '{name:"devkit-fixture", version:"1.0.0", description:$description,
         layer:"stack", defaultEnabled:false, dependencies:[],
-        paths:{skills:"./custom-skills", conduct:"./conduct"}}' > "$CLONE/plugins/fixture/plugin.json"
-mkdir -p "$CLONE/plugins/fixture/conduct"
+        paths:{skills:"./custom-skills", conduct:"./conduct", hooks:"./hooks/hooks.json"}}' > "$CLONE/plugins/fixture/plugin.json"
+mkdir -p "$CLONE/plugins/fixture/conduct" "$CLONE/plugins/fixture/hooks"
 printf -- '# Fixture conduct\n' > "$CLONE/plugins/fixture/conduct/overview.md"
+jq -n '{hooks:{PostToolUse:[
+  {matcher:"Write|Edit|MultiEdit",hooks:[{type:"command",command:"pnpm lint | cat",timeout:30000}]},
+  {matcher:"Write",hooks:[{type:"command",command:"echo write-only",timeout:5000}]},
+  {matcher:"edit_file",hooks:[{type:"command",command:"echo native-edit",timeout:5000}]},
+  {matcher:"Read|Write",hooks:[{type:"command",command:"echo read-or-write",timeout:5000}]}
+]}}' > "$CLONE/plugins/fixture/hooks/hooks.json"
 
 printf '%s\n' '{"version":1,"enabled":["devkit-css","devkit-fixture","devkit-nestjs","devkit-nextjs","devkit-tailwind"]}' > "$PROJECT/.devkit/toolkit.json"
 
@@ -76,6 +82,69 @@ jq -e '[.devkit.UserPromptSubmit[].command | select(contains("pair-prompt-gate.p
   || fail "pair-prompt-gate.py hook missing in .agents/hooks.json"
 jq -e '[.devkit.UserPromptSubmit[].command | select(contains("jev-feedback.py"))] | length == 1' "$hooks_file" >/dev/null \
   || fail "jev-feedback.py hook missing in .agents/hooks.json"
+jq -e '[.devkit.PostToolUse[] | select(.matcher == "edit_file|write_file") | .hooks[] | select(.command == "pnpm lint | cat" and .timeout == 30)] | length == 1' "$hooks_file" >/dev/null \
+  || fail "Write|Edit|MultiEdit PostToolUse hook was not normalized to edit_file|write_file"
+jq -e '[.devkit.PostToolUse[] | select(.matcher == "write_file") | .hooks[] | select(.command == "echo write-only")] | length == 1' "$hooks_file" >/dev/null \
+  || fail "lone Write matcher did not preserve write_file identity"
+jq -e '[.devkit.PostToolUse[] | select(.matcher == "edit_file") | .hooks[] | select(.command == "echo native-edit")] | length == 1' "$hooks_file" >/dev/null \
+  || fail "native edit_file matcher did not preserve edit_file identity"
+jq -e '[.devkit.PostToolUse[] | select(.matcher == "read_file|write_file") | .hooks[] | select(.command == "echo read-or-write")] | length == 1' "$hooks_file" >/dev/null \
+  || fail "Read|Write matcher did not normalize to read_file|write_file"
+
+# --- Native Agy payload -> handler -> verdict round-trip for command safety gates ---
+python3 - "$hooks_file" "$TMP_DIR" <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+
+hooks_file = Path(sys.argv[1])
+tmp = Path(sys.argv[2])
+hooks = json.loads(hooks_file.read_text())["devkit"]["PreToolUse"]
+run_cmds = [h["command"] for g in hooks if g["matcher"] == "run_command" for h in g["hooks"]]
+
+server_cmd = next(c for c in run_cmds if "dev-server-gate.sh" in c)
+peer_cmd = next(c for c in run_cmds if "peer-cli-gate.sh" in c)
+delivery_cmd = next(c for c in run_cmds if "delivery-coord-gate.sh" in c)
+
+def invoke(cmd, payload, env=None):
+    merged_env = dict(os.environ)
+    if env:
+        merged_env.update(env)
+    return subprocess.run(["sh", "-c", cmd], input=json.dumps(payload), text=True, capture_output=True, env=merged_env)
+
+# 1. peer-cli-gate: deny codex exec without stdin redirect, allow with < /dev/null
+r_deny = invoke(peer_cmd, {"tool_name": "run_command", "tool_input": {"CommandLine": 'codex exec "review"'}})
+r_allow = invoke(peer_cmd, {"tool_name": "run_command", "tool_input": {"CommandLine": 'codex exec "review" < /dev/null'}})
+assert r_deny.returncode == 2, f"peer-cli-gate did not deny Agy run_command: {r_deny.returncode} {r_deny.stderr}"
+assert r_allow.returncode == 0, f"peer-cli-gate falsely blocked allowed Agy run_command: {r_allow.returncode} {r_allow.stderr}"
+
+# 2. delivery-coord-gate: deny fast gh run watch, allow --interval 30
+r_deny = invoke(delivery_cmd, {"tool_name": "run_command", "tool_input": {"CommandLine": "gh run watch 12345"}})
+r_allow = invoke(delivery_cmd, {"tool_name": "run_command", "tool_input": {"CommandLine": "gh run watch 12345 --interval 30"}})
+assert r_deny.returncode == 2, f"delivery-coord-gate did not deny Agy fast watch: {r_deny.returncode} {r_deny.stderr}"
+assert r_allow.returncode == 0, f"delivery-coord-gate falsely blocked allowed Agy watch: {r_allow.returncode} {r_allow.stderr}"
+
+# 3. dev-server-gate on Darwin (with temp opted-in projects.json)
+if sys.platform == "darwin":
+    cfg = tmp / "canonical-on.json"
+    cfg.write_text(json.dumps({"canonical_dev_servers": True}))
+    # Override --config in generated hook or invoke handler directly with --config
+    py_gate = Path(hooks_file).parents[1]  # not needed; extract script path from server_cmd
+    import shlex
+    parts = shlex.split(server_cmd)
+    sh_gate = parts[1]
+    r_deny = subprocess.run(
+        ["sh", sh_gate, "--config", str(cfg)],
+        input=json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": "pnpm dev"}}),
+        text=True, capture_output=True,
+    )
+    r_allow = subprocess.run(
+        ["sh", sh_gate, "--config", str(cfg)],
+        input=json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": "pnpm test"}}),
+        text=True, capture_output=True,
+    )
+    assert r_deny.returncode == 2, f"dev-server-gate did not deny Agy run_command: {r_deny.returncode} {r_deny.stderr}"
+    assert r_allow.returncode == 0, f"dev-server-gate falsely blocked allowed Agy run_command: {r_allow.returncode} {r_allow.stderr}"
+PY
 
 # --- .gitignore entry ---
 grep -Fq '.agents/' "$PROJECT/.gitignore" || fail ".agents/ missing from .gitignore"

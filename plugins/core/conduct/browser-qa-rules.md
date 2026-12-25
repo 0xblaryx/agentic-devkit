@@ -703,19 +703,37 @@ in the same owned browser, including hover/focus and lazy-loaded panels reached 
 checks. Keep ownership through completion of the available assigned checks, then clean up. If a prerequisite prevents
 completion, report the exact blocked check and attempted recovery under §1.7; cleanup still remains mandatory.
 
-12.7. Launch every Codex QA worker with full filesystem/network access and browser tools approved without prompts:
+12.7. Intersect the caller's permissions with each Codex QA worker's least-privilege role, assigned origin,
+pass-owned artifact paths, and dedicated browser MCP binding — never inherit an unrestricted environment override
+or escalate beyond the caller's sandbox:
 
 ```bash
-DEVKIT_FEEDBACK_WORKER=1 codex exec --sandbox danger-full-access -c 'approval_policy="never"' \
-  -c 'mcp_servers.chrome-devtools.default_tools_approval_mode="approve"' \
+qa_sandbox="read-only"   # pin explicitly; set "workspace-write" only for an authorized setup/cleanup lane
+case "$qa_sandbox" in
+  read-only | workspace-write) ;;
+  *) echo "invalid qa_sandbox: $qa_sandbox" >&2; exit 1 ;;
+esac
+: "${qa_mcp_name:?resolve a unique worker MCP binding}"
+DEVKIT_FEEDBACK_WORKER=1 codex exec --sandbox "$qa_sandbox" -c 'approval_policy="on-request"' \
+  -c "mcp_servers.${qa_mcp_name}.default_tools_approval_mode=\"approve\"" \
   <other-lane-arguments> < /dev/null
 ```
 
-- Apply these permissions to ordinary browser QA, Luna QA, missing-evidence waves and resumed workers unless the user explicitly restricts access.
+- **Browser observation and recheck lanes** pin `qa_sandbox="read-only"` explicitly (ignoring any inherited shell
+  variable) and intersect with narrower caller limits; auto-approve only the scoped browser MCP tool allowlist on
+  `qa_mcp_name`, never blanket shell/filesystem approval.
+- **Handshake and checkpoint channel under `read-only`:** Because a `read-only` worker cannot write arbitrary files
+  outside `-o "$lane_result"`, emit the §10.7 pre-navigation ancestry/ready JSON and §12.6 incremental checkpoints
+  through the worker's structured output stream (or a restricted lead-owned artifact relay); the QA lead validates the
+  ancestry handshake and writes the §10.7 release record before authorizing application actions.
+- **Fixture preparation and cleanup** stay with the authorized QA lead or an explicitly scoped setup/cleanup owner
+  carrying verified resource IDs and at most `--sandbox workspace-write` (intersected with caller bounds); neither
+  authorizes application-source edits or production mutation (§9.5).
+- **Missing isolation or capability** leaves the affected cells `blocked` with the exact missing prerequisite rather
+  than silently escalating to unrestricted access or reusing a shared user browser tab.
 - Keep the `DEVKIT_FEEDBACK_WORKER=1` prefix on every worker launch and resume so the Jev feedback hook skips lane briefs.
 - Resolve per-tool overrides for the actual worker MCP binding before dispatch; replace the example server name when
-  using a uniquely named entry. `approval_policy="never"` alone rejects tools that still require approval.
-- Keep the lane's task scope and mutation policy; full runtime access does not authorise application-source edits or production mutation (§9.5).
+  using a uniquely named entry, and bind only the origins and pass-owned temporary output directory required by the lane.
 - Keep each attempt's log under its own name; shell redirection truncates the previous one.
 - Supervise progress and process exit (§12.8) and let a progressing lane continue. Stop only at an explicit user deadline or after confirming a stalled process/provider; preserve evidence and rerun incomplete cells.
 - Compare pixels only between captures from the same headless or headed mode with the device scale pinned.

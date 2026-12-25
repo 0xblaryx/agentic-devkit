@@ -596,4 +596,24 @@ with tempfile.TemporaryDirectory() as temporary:
 print("read-only Codex config checks passed")
 PY
 
+# Round-trip test: regex alternation in matcher (Write|Edit|MultiEdit) + shell pipe in command
+pipe_clone="$TMP_DIR/pipe-clone"
+pipe_proj="$TMP_DIR/pipe-proj"
+mkdir -p "$pipe_clone" "$pipe_proj/.devkit"
+tar -cf - --exclude .git -C "$ROOT" . | tar -xf - -C "$pipe_clone"
+mkdir -p "$pipe_clone/plugins/pipefix/conduct" "$pipe_clone/plugins/pipefix/hooks"
+printf '# Pipefix\n' > "$pipe_clone/plugins/pipefix/conduct/overview.md"
+jq -n '{name:"devkit-pipefix",version:"1.0.0",description:"pipe fixture",layer:"stack",defaultEnabled:false,dependencies:[],paths:{conduct:"./conduct",hooks:"./hooks/hooks.json"}}' \
+  > "$pipe_clone/plugins/pipefix/plugin.json"
+jq -n '{hooks:{PostToolUse:[{matcher:"Write|Edit|MultiEdit",hooks:[{type:"command",command:"printf '\''%s\\n'\'' ok | tee /tmp/lint.log"}]}]}}' \
+  > "$pipe_clone/plugins/pipefix/hooks/hooks.json"
+git -C "$pipe_proj" init -q
+printf '%s\n' '{"version":1,"enabled":["devkit-nuxt","devkit-pipefix"]}' > "$pipe_proj/.devkit/toolkit.json"
+DEVKIT_PROJECT_ROOT="$pipe_proj" HOME="$clean_codex_home" CODEX_HOME="$clean_codex_home/.codex" \
+  bash "$pipe_clone/adapters/codex/generate" >/dev/null
+assert_contains "$pipe_proj/AGENTS.md" '**PostToolUse** (when tool matches `Write|Edit|MultiEdit`):'
+assert_contains "$pipe_proj/AGENTS.md" '- `pnpm run --if-present lint --quiet`'
+assert_contains "$pipe_proj/AGENTS.md" "- \`printf '%s\\n' ok | tee /tmp/lint.log\`"
+assert_not_contains "$pipe_proj/AGENTS.md" 'Edit|MultiEdit|pnpm'
+
 echo "codex adapter tests passed"

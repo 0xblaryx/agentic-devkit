@@ -1,8 +1,24 @@
 # Agent feedback queue
 
-The Jev prompt hook writes untriaged agent-workflow feedback candidates here. It skips `Chat from <sender>:` relays,
-verified-sender `Delivery coordination from <sender> <session>/<pane>:` envelopes,
-timestamped `[Supervisor HH:MM:SSZ]` messages, task notifications,
+Automatic prompt classification in `jev-feedback.py prompt` is **off by default**. An API key alone never opts a
+workspace into external prompt forwarding; automatic classification requires an owner-controlled consent file outside
+the repository (`~/.config/devkit/feedback-consent.json`, or `$DEVKIT_FEEDBACK_CONSENT_FILE`) with `"enabled": true`,
+matching `trusted_workspaces`, and matching `allowed_endpoints`.
+
+To record workflow feedback locally with zero external API calls (prefer `--stdin`; redaction covers simple `key=value`
+patterns only, not JSON tokens or `Authorization: Bearer` headers, so omit credentials before submitting):
+
+```bash
+python3 ~/.claude/agentic-devkit/plugins/core/hooks/jev-feedback.py submit \
+  --area <skill|guidance|hook|memory|other> --cwd "$PWD" --stdin <<'EOF'
+<summary>
+EOF
+```
+
+When automatic classification is explicitly enabled for a workspace, the Jev prompt hook writes untriaged
+agent-workflow feedback candidates here. It skips `[peer chat]` and `[agterm mailbox, ...]` messages,
+`Chat from <sender>:` relays, verified-sender `Delivery coordination from <sender> <session>/<pane>:` envelopes,
+timestamped `[Supervisor HH:MM:SSZ]` messages, task notifications, worker sessions (`DEVKIT_FEEDBACK_WORKER=1`),
 and one-off or unknown-cause `other` classifications; question replies are screened using only the user's answer.
 These records are leads to investigate, not accepted deferred work. Each points to a private JSON ticket with the
 redacted prompt and session context. By default, tickets live under `~/.local/state/devkit/feedback/tickets/`;

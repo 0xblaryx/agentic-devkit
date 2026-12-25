@@ -128,7 +128,8 @@ See [Cursor's acknowledged print-mode issue](https://forum.cursor.com/t/cursor-c
 | `translate_hooks_to_cursor` | Hooks translated from Claude Code event names to Cursor event names |
 | `inject_cursor_edit_gates` | Adds coder, comment and canonical dev-server gates to Cursor `preToolUse` hooks JSON |
 | `dev_server_gate_command` | Shell command for the canonical dev-server guard, pinning an explicit/shared config's real path |
-| `flatten_hooks_for_text` | Pipe-delimited lines (`event|matcher|command`) for text-based adapters |
+| `render_hooks_for_text` | Renders structured hook events as Markdown without delimiter splitting |
+| `flatten_hooks_for_text` | Structured JSONL `{event, matcher, command}` stream for text-based adapters |
 
 ### DRY hook adapter pattern
 

@@ -94,11 +94,20 @@ class DevServerGateTest(unittest.TestCase):
             {'tool_name': 'exec_command', 'tool_input': {'cmd': 'npm run dev'}},
             {'tool_name': 'functions.exec_command', 'tool_input': {'cmd': 'npm run dev'}},
             {'toolName': 'Shell', 'toolInput': {'command': 'npm run dev'}},
+            {'tool_name': 'run_command', 'tool_input': {'CommandLine': 'pnpm dev'}},
+            {'tool_name': 'run_command', 'tool_input': {'command': 'pnpm dev'}},
+            {'tool_name': 'default_api.run_command', 'input': {'CommandLine': 'php artisan serve'}},
             {'command': 'npm run dev'},
         ]:
             with self.subTest(payload=payload):
                 self.assertIsNotNone(gate.check_payload(payload, self.config, 'darwin'))
-        self.assertIsNone(gate.check_payload({'tool_name': 'Write', 'tool_input': {'command': 'npm run dev'}}, self.config, 'darwin'))
+        for allowed in [
+            {'tool_name': 'Write', 'tool_input': {'command': 'npm run dev'}},
+            {'tool_name': 'run_command', 'tool_input': {'CommandLine': 'pnpm test'}},
+            {'tool_name': 'run_command', 'tool_input': {'CommandLine': 'devkit-projects status'}},
+        ]:
+            with self.subTest(allowed=allowed):
+                self.assertIsNone(gate.check_payload(allowed, self.config, 'darwin'))
 
     def test_opt_in_is_mac_only(self):
         self.assertIsNone(self.decision('npm run dev', platform='linux'))

@@ -43,16 +43,24 @@ does not repeat project-registry discovery or start servers; it reports missing 
 assigned browser binding. Preserve the project's required discovery step in the lead's preflight.
 
 ```bash
+qa_sandbox="read-only"   # pin explicitly for observation/recheck; use "workspace-write" only for authorized fixture/cleanup lanes
+case "$qa_sandbox" in
+  read-only | workspace-write) ;;
+  *) echo "invalid qa_sandbox: $qa_sandbox" >&2; exit 1 ;;
+esac
 : "${qa_mcp_name:?resolve a unique worker MCP binding}"
 : "${qa_mcp_config:?populate invocation-only server overrides}"
-DEVKIT_FEEDBACK_WORKER=1 codex exec -C "$project_root" --skip-git-repo-check --sandbox danger-full-access \
-  -m "$luna_model" "${luna_cli_args[@]}" -c 'approval_policy="never"' \
+DEVKIT_FEEDBACK_WORKER=1 codex exec -C "$project_root" --skip-git-repo-check --sandbox "$qa_sandbox" \
+  -m "$luna_model" "${luna_cli_args[@]}" -c 'approval_policy="on-request"' \
   "${qa_mcp_config[@]}" -c "mcp_servers.${qa_mcp_name}.default_tools_approval_mode=\"approve\"" \
   -o "$lane_result" "$(cat "$lane_brief")" < /dev/null > "$lane_log" 2>&1
 ```
 
-Resolve these paths before launch; use unique result/log paths per attempt. Apply §2.10 MCP selection and §12.7–§12.10
-full-access permissions, progress supervision, provider recovery and isolation to every wave and resume. Apply §12.6
+Resolve these paths before launch; use unique result/log paths per attempt. Pin `qa_sandbox` explicitly rather than
+inheriting shell environment values, and intersect caller bounds with lane, origin, and scoped MCP tool limits under
+§12.7. Under `read-only`, emit §10.7 pre-navigation ready JSON and §12.6 checkpoints through structured output or a
+lead-owned relay so the lead verifies the handshake and writes the release record. Apply §2.10 MCP selection and §12.7–§12.10
+least-privilege permissions, progress supervision, provider recovery and isolation to every wave and resume. Apply §12.6
 for incremental evidence and §11.6 for a replaced browser within a verified dedicated executor; preserve proven
 subchecks when redispatching a gap. Follow `shell-invocation.md` for stdin and shell portability.
 Workers return missing fixture IDs/states or setup denials to
