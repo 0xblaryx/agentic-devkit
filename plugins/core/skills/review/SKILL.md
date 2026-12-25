@@ -1,10 +1,10 @@
 ---
 name: devkit-review
 description: >-
-  review code, diffs, or branches across the active stack (quality, security, performance, and behavioural
-  completeness). Default full review runs both quality and business-logic axes; use fast mode for quick
-  local regression checks ("quick review", "быстро глянь"). For plans under docs/plans/** use
-  devkit-plan-reviewer; for explicit revmux requests use revmux.
+  review code, diffs, or branches across the active stack (quality, security, performance, behavioural
+  completeness, logging audits, and animation/motion reviews). Default full review runs both quality and
+  business-logic axes; use fast mode for quick local regression checks ("quick review", "быстро глянь").
+  For plans under docs/plans/** use devkit-plan-reviewer; for explicit revmux requests use revmux.
 ---
 
 # Code Reviewer
@@ -15,21 +15,23 @@ Return review findings and the pass outcome; leave repairs to a separate authori
 
 ## Modes
 
-Select mode from the user's request and `plugins/core/conduct/review-routing.md`:
+Select mode from the user's request and [review-routing.md](../../conduct/review-routing.md):
 
 - **Full review (default — "review the branch/changes", "поревьюй ветку/изменения"):** Requires **both** assessments:
-  1. **Quality axis** — architecture, security, data correctness, error handling, performance, and concrete smells/over-engineering (`code-smells.md`).
-  2. **Behavioral-completeness axis** — starts independently from requirements, acceptance criteria, and call sites to catch absent behavior, missing state transitions, and denied side effects (`behavioral-completeness.md`).
+  1. **Quality axis** — architecture, security, data correctness, error handling, performance, and concrete smells (`code-smells.md`).
+  2. **Behavioral-completeness axis** — starts independently from requirements, acceptance criteria, and call sites for absent behavior, missing state transitions, and denied side effects (`behavioral-completeness.md`).
 - **Single-axis review (`--deep` or `--business-logic`):** Runs only the requested axis while still checking applicable specialist gates.
-- **Fast review ("quick review", "fast pass", "быстро глянь", "just regressions"):** Run **locally** in the current session without subagent fan-out or peer cross-check; focus on correctness, regressions, and high-risk boundaries.
-- **Explicit `revmux` engine:** `revmux` replaces this workflow unless the user asked for both (`plugins/core/conduct/revmux-review.md`).
+- **Logging audit ("review the logging", "проверь логи", "log audit"):** Read-only pass loading active stack logging conducts first; also load [logging-observability.md](../../conduct/logging-observability.md) for JS/TS or tracing/metrics/observability scope. Check log levels, useful context keys, PII/secrets redaction, format consistency, hot-path/loop spam, and active stack rules.
+- **Motion review ("review the animations", "motion review"):** Read-only pass following [motion.md](../../../frontend/conduct/motion.md#motion-review-mode) (takes precedence over `css-animate` implementation for report-only animation reviews).
+- **Fast execution modifier ("quick review", "fast pass", "быстро глянь", "just regressions", or combined e.g. "quick logging audit"):** Run **locally** without subagent fan-out or peer cross-check (unless requested), retaining any focused mode checks (such as logging or motion). For general fast code review, load touched stack `overview.md` fast-review checklists and risk-matched conduct, trace cross-boundary callers/consumers, check the visual-reference gate when a design reference is supplied, and run [risk-probe-gate.md](../../conduct/risk-probe-gate.md) as an internal final pass.
+- **Explicit `revmux` engine:** Replaces this workflow unless the user asked for both (`plugins/core/conduct/revmux-review.md`).
 
 ## Procedure
 
-1. **Resolve scope and capabilities once.** Inspect the diff/target (`git diff --name-only <base>` or named files) and run `bin/devkit-resolve --capabilities` (or read `.devkit/toolkit.json` per touched root) under `plugins/core/conduct/reviewer-dispatch.md`. Handle mixed `docs/plans/**` + code diffs by also running `devkit-plan-reviewer`.
-2. **Select reviewers and specialists.** Match touched non-core stack leaf reviewers by responsibility; add the generic quality/implementation fallbacks (`review-specialist-fanout.md`) for uncovered scope (including conduct-only plugins). Open risk-gated specialists only when triggered: testing, documentation, and visual-reference.
+1. **Resolve scope and capabilities once.** Inspect the diff/target and run `bin/devkit-resolve --capabilities` (or read `.devkit/toolkit.json` per touched root) under [reviewer-dispatch.md](../../conduct/reviewer-dispatch.md). Handle mixed `docs/plans/**` + code diffs by also running `devkit-plan-reviewer` only when the requested review covers the branch/code change as a whole (not focused logging-only or motion-only audits).
+2. **Select reviewers and specialists.** For full/single-axis reviews, match touched non-core stack leaf reviewers and add generic quality/implementation fallbacks (`review-specialist-fanout.md`) for uncovered scope (including conduct-only plugins), plus risk-gated specialists only when triggered (testing, documentation, visual-reference). Focused logging/motion audits stay scoped to their checklists without full-stack fallback fan-out.
 3. **Execute assessments.**
-   - *Fast mode:* inspect the diff and nearby callers locally in one pass.
-   - *Full / single-axis mode:* launch independent read-only reviewers in one parallel batch (or capacity-bounded waves) when permitted and useful. When harness capacity or tools prevent parallel isolation, perform the requested axis checks sequentially in one context (both axes for full mode; only the requested axis for single-axis mode) without claiming independent verification. Never force two separate repository loads for a single-pass check.
-4. **Optional peer cross-check.** Only for full/high-risk reviews when explicitly requested or authorized by `plugins/core/conduct/cross-agent-review.md` (risk alone never authorizes an external peer or unrestricted subprocess). Tag adopted findings `(via <peer>)`.
-5. **Synthesize and gate.** Deduplicate identical `file:line` + defect findings while keeping quality and behavioral sections distinct. Apply `plugins/core/conduct/review-findings-format.md` (severity, `file:line`, failure scenario, what was actually checked, explicit coverage gaps, and completion gate).
+   - *Fast / logging / motion mode:* inspect the diff, call sites, and active stack checklists locally in one read-only pass (`inputs-grounding-gate.md`; apply `risk-probe-gate.md` on fast passes).
+   - *Full / single-axis mode:* launch independent read-only reviewers in one parallel batch (or capacity-bounded waves) when permitted. When tools/capacity prevent parallel isolation, run requested axis checks sequentially in one context without claiming independent verification.
+4. **Peer cross-check gate.** For non-fast full, single-axis, and logging reviews, apply [cross-agent-review.md](../../conduct/cross-agent-review.md) — mandatory when its gate holds; state the gate outcome explicitly and never silently substitute a peer or run unrestricted. Tag adopted findings `(via <peer>)`. Fast-mode reviews (including quick logging audits) skip peer cross-check unless requested.
+5. **Synthesize and gate.** Deduplicate identical `file:line` + defect findings while keeping quality and behavioral sections distinct. Apply [review-findings-format.md](../../conduct/review-findings-format.md).

@@ -58,12 +58,9 @@ while IFS= read -r name; do
       if [ ! -L "$skill_dest" ]; then
         echo "ERROR: enabled skill destination is occupied by a non-symlink: $skill_dest" >&2
         collision=1
-      else
-        target=$(readlink "$skill_dest")
-        case "$target" in
-          "$TOOLKIT_ROOT"/plugins/*) ;;
-          *) echo "ERROR: enabled skill destination is a user symlink: $skill_dest" >&2; collision=1 ;;
-        esac
+      elif ! is_managed_project_skill_link "$skill_dest" "$TOOLKIT_ROOT"; then
+        echo "ERROR: enabled skill destination is a user symlink: $skill_dest" >&2
+        collision=1
       fi
     fi
   done
@@ -93,13 +90,7 @@ done
 mkdir -p "$skills_dir"
 reaped=0
 for _l in "$skills_dir"/*; do
-  [ -L "$_l" ] || continue
-  target=$(readlink "$_l")
-  case "$(basename "$_l"):$target" in
-    devkit-*--*:*) ;;
-    *:"$TOOLKIT_ROOT"/plugins/*) ;;
-    *) continue ;;
-  esac
+  is_managed_project_skill_link "$_l" "$TOOLKIT_ROOT" || continue
   rm -f "$_l"
   reaped=$((reaped + 1))
 done

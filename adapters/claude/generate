@@ -63,11 +63,43 @@ fi
 # so skill edits still propagate live. Only resolved non-core plugins are linked,
 # so unrelated projects stay clean. Re-run the adapter when the plugin set changes.
 project_skills_dir="$PROJECT_ROOT/.claude/skills"
+# Preflight enabled inline skill destinations before reaping anything so an
+# occupied user directory or live foreign-fork symlink aborts cleanly without
+# mutating the fork (macOS `ln -s SRC DEST` follows an existing directory symlink).
+collision=0
+while IFS= read -r name; do
+  [ -z "$name" ] && continue
+  pdata=$(echo "$plugin_index" | jq --arg name "$name" '.[$name]')
+  skills_rel=$(echo "$pdata" | jq -r '.paths.skills // empty')
+  [ -n "$skills_rel" ] || continue
+  pdir=$(echo "$pdata" | jq -r '._dir')
+  skills_src="$pdir/${skills_rel#./}"
+  [ -d "$skills_src" ] || continue
+  for skill_dir in "$skills_src"/*/; do
+    [ -d "$skill_dir" ] || continue
+    skill_md="$skill_dir/SKILL.md"
+    [ -f "$skill_md" ] || continue
+    devkit_is_subagent "$skill_md" && continue
+    skill_dest="$project_skills_dir/${name}--$(basename "$skill_dir")"
+    if [ -e "$skill_dest" ] || [ -L "$skill_dest" ]; then
+      if [ ! -L "$skill_dest" ]; then
+        echo "ERROR: enabled skill destination is occupied by a non-symlink: $skill_dest" >&2
+        collision=1
+      elif ! is_managed_project_skill_link "$skill_dest" "$TOOLKIT_ROOT"; then
+        echo "ERROR: enabled skill destination is a user symlink: $skill_dest" >&2
+        collision=1
+      fi
+    fi
+  done
+done <<< "$resolved_non_core"
+[ "$collision" -eq 0 ] || exit 1
+
 # Reap any devkit-managed symlinks first (clean slate; handles disabled plugins
-# and skills promoted to subagents), leaving user-authored skill dirs alone.
+# and skills promoted to subagents), leaving user-authored dirs, custom aliases,
+# and live foreign forks alone.
 if [ -d "$project_skills_dir" ]; then
   for entry in "$project_skills_dir"/devkit-*--*; do
-    [ -L "$entry" ] && rm -f "$entry"
+    is_managed_project_skill_link "$entry" "$TOOLKIT_ROOT" && rm -f "$entry"
   done
 fi
 

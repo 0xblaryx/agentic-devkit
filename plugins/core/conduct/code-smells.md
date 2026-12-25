@@ -13,7 +13,7 @@ Check that changed code matches the surrounding code:
 3. **Import ordering** — matches the rest of the project.
 4. **Comment style** — follows project conventions (see `code-comments.md`).
 5. **Error handling** — matches the project's established pattern.
-6. **Logging** — consistent with the rest of the codebase (see `../skills/reviewer-logging` and any stack logging conduct).
+6. **Logging** — consistent with the rest of the codebase (see `logging-observability.md` and any active stack logging conduct).
 
 ## Code smells
 

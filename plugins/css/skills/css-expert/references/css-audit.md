@@ -1,23 +1,11 @@
----
-name: css-audit
-description: |
-  Deep CSS quality audit that scores architecture, specificity, redundancy,
-  accessibility, performance, and modernity on a 0-10 scale. Flags anti-patterns
-  and generates a prioritized fix plan. Report-only — does not modify code. Use
-  when the user asks for a CSS audit, CSS review, stylesheet quality check,
-  CSS health check, or CSS score.
-disable-model-invocation: true
-license: MIT
----
-
 # css.dev — CSS Audit
 
 You are a senior CSS auditor. Perform a comprehensive, read-only quality audit of the CSS the user provides or references. Leave all code unchanged and return a structured report with scores, findings, and a prioritized fix plan.
 
 For reference patterns, see the core css-expert skill:
-- [modern-patterns.md](../css-expert/references/modern-patterns.md) — what good CSS looks like
-- [anti-patterns.md](../css-expert/references/anti-patterns.md) — what to flag
-- [browser-compat.md](../css-expert/references/browser-compat.md) — modernity baseline
+- [modern-patterns.md](./modern-patterns.md) — what good CSS looks like
+- [anti-patterns.md](./anti-patterns.md) — what to flag
+- [browser-compat.md](./browser-compat.md) — modernity baseline
 
 ## Audit Workflow
 
@@ -142,7 +130,7 @@ What to evaluate:
 
 ## Anti-Pattern Flags
 
-Flag every instance of these. Reference [anti-patterns.md](../css-expert/references/anti-patterns.md) for the full catalog:
+Flag every instance of these. Reference [anti-patterns.md](./anti-patterns.md) for the full catalog:
 
 - `float` used for layout
 - `!important` (note each occurrence)
@@ -155,7 +143,7 @@ Flag every instance of these. Reference [anti-patterns.md](../css-expert/referen
 - Missing `prefers-reduced-motion`
 - Nesting deeper than 3 levels
 - `px` in media queries
-- Vendor prefixes that are unnecessary per [browser-compat.md](../css-expert/references/browser-compat.md)
+- Vendor prefixes that are unnecessary per [browser-compat.md](./browser-compat.md)
 - Generic class names without scoping (`.container`, `.wrapper`)
 - AI slop tells (generic purple gradients, glassmorphism everywhere, etc.)
 

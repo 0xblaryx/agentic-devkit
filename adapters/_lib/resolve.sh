@@ -15,6 +15,33 @@ set -euo pipefail
 TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJECT_ROOT="${DEVKIT_PROJECT_ROOT:-$(pwd)}"
 
+# True when <link_path> is a devkit-managed project skill symlink that adapters
+# may reap on regeneration. Preserves live symlinks into a separate user fork
+# even when their basename matches devkit-*--*.
+is_managed_project_skill_link() {
+  local link="$1"
+  local root="${2:-$TOOLKIT_ROOT}"
+  [ -L "$link" ] || return 1
+  local target root_real resolved
+  target="$(readlink "$link")"
+  root_real="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "$root")"
+  case "$target" in
+    /*) ;;
+    *) target="$(dirname "$link")/$target" ;;
+  esac
+  if [ -e "$link" ]; then
+    resolved="$(cd "$target" 2>/dev/null && pwd -P || true)"
+    case "$resolved/" in
+      "$root"/plugins/*|"$root_real"/plugins/*) return 0 ;;
+    esac
+    return 1
+  fi
+  case "$target" in
+    "$root"/plugins/*|"$root_real"/plugins/*|*/agentic-devkit/plugins/*) return 0 ;;
+  esac
+  return 1
+}
+
 # Absolute path to the active toolkit checkout (filesystem ops, symlink targets).
 toolkit_abspath() { printf '%s\n' "$TOOLKIT_ROOT"; }
 

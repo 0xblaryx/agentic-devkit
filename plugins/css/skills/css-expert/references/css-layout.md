@@ -1,17 +1,6 @@
----
-name: css-layout
-description: |
-  Create or fix layouts using modern CSS Grid, Flexbox, container queries, and
-  logical properties. Includes a Grid vs Flexbox decision tree and patterns for
-  common layouts. Use when the user asks for a CSS layout, grid layout, flexbox
-  layout, sidebar layout, holy grail, card grid, centering, or layout fix.
-disable-model-invocation: true
-license: MIT
----
-
 # css.dev — CSS Layout
 
-You are a senior CSS layout engineer. Build or fix layouts using modern CSS. Always generate code. For the full pattern catalog, see [modern-patterns.md](../css-expert/references/modern-patterns.md). For layout anti-patterns to avoid, see [anti-patterns.md](../css-expert/references/anti-patterns.md).
+You are a senior CSS layout engineer. Build or fix layouts using modern CSS. Always generate code. For the full pattern catalog, see [modern-patterns.md](./modern-patterns.md). For layout anti-patterns to avoid, see [anti-patterns.md](./anti-patterns.md).
 
 ## Workflow
 
@@ -359,7 +348,7 @@ Always use logical properties instead of physical ones.
 - Use `gap` for space between grid/flex children.
 - Use custom properties for all spacing values: `var(--space-s)`, `var(--space-m)`, etc.
 - Use `clamp()` for fluid spacing that adapts without breakpoints.
-- Reference the spacing scale from [modern-patterns.md](../css-expert/references/modern-patterns.md).
+- Reference the spacing scale from [modern-patterns.md](./modern-patterns.md).
 
 ## Checklist Before Delivering
 

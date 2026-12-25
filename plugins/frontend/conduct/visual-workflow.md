@@ -19,7 +19,7 @@ Use this shared workflow for reference implementation and visual regression prot
 
 ## 3. Implement and compare
 
-1. Activate `devkit-coder` before edits. Implement the smallest complete page/screen/component change, top-down, with existing primitives and project conventions.
+1. Follow core coding conduct (or `devkit-coder` when available) before edits. Implement the smallest complete page/screen/component change, top-down, with existing primitives and project conventions.
 2. Enumerate every affected route/screen/state × viewport/window/device/runtime configuration using the project's config when present. Include auth, data, theme, scale, locale, orientation, and interaction prerequisites required by the adapter.
 3. Stabilize data, fonts/assets, clocks, animation/caret, and environment through the adapter. Inspect the live structural/layout/accessibility state, classify overflow, occlusion, clipping, broken assets, and stale loading markers, then perform the applicable visual comparison.
 4. Compare complete composition and element inventory before details. Verify resolved spacing values against measured reference values explicitly; a similar screenshot does not prove correct padding or token resolution. Audit each icon's presence, placement, glyph, dimensions, stroke, and color.

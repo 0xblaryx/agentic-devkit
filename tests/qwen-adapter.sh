@@ -40,8 +40,8 @@ grep -Fq 'Invoke `skill` with `devkit-pair`' "$RULE" || fail "missing Qwen pair 
 grep -Fq 'Skill(devkit-core--coder)' "$RULE" && fail "Claude syntax leaked into Qwen rule"
 grep -Fq '{{ACTIVATE_' "$RULE" && fail "unexpanded placeholder in Qwen rule"
 
-# Global pdf core skill linked into ~/.agents/skills (Qwen reads ~/.agents/skills)
-[ -L "$HOME_DIR/.agents/skills/devkit-pdf" ] || fail "devkit-pdf not linked in ~/.agents/skills"
+# Global office-docs core skill linked into ~/.agents/skills (Qwen reads ~/.agents/skills)
+[ -L "$HOME_DIR/.agents/skills/devkit-office-docs" ] || fail "devkit-office-docs not linked in ~/.agents/skills"
 
 # Hooks merged cleanly without clobbering user settings or hooks, and idempotent
 jq -e '.tools.toolSearch.enabled == true' "$QWEN_DIR/settings.json" >/dev/null \

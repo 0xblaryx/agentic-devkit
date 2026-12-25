@@ -46,8 +46,15 @@ directory (`~/.claude/skills/`, `~/.cursor/skills/`, `~/.codex/skills/`, or `~/.
 
 4. **Match the request** against those descriptions. Pick the best-fitting child skill. If several fit, prefer the most
    specific; if none fit, fall back to handling the request directly with the active plugins' conduct. Do not select
-   CSS for backend or behavior-only frontend work. An explicit specialist request selects only that specialist;
-   do not also load its general entry skill.
+   CSS for backend or behavior-only frontend work. When the user requests visual preservation, baseline protection, or
+   a no-appearance-change refactor/token extraction, give `devkit-pixel-build` (Guarded change mode — or
+   [visual-workflow.md](../../../frontend/conduct/visual-workflow.md) directly when `devkit-frontend` is not enabled)
+   priority over CSS specialists and use `css-expert` references only for styling technique. For report-only animation/motion reviews,
+   route to `devkit-review` ([motion.md](../../../frontend/conduct/motion.md#motion-review-mode)) rather than CSS
+   implementation (`css-animate`). When an explicit specialist exists as a standalone skill, load only that specialist;
+   when it lives as a reference under an entry skill (such as `css-a11y`, `css-animate`, `css-audit`, `css-debug`,
+   `css-layout`, `css-refactor`, `css-responsive`, or `css-theme` under `css-expert/references/`), route through the
+   entry skill and open that single specialist reference directly.
 
 5. **Load and apply the child.** Read the matched child skill's full `SKILL.md` body and follow it. Apply
    `plugins/core/conduct/conduct-loading.md`: load only conduct cited by the child or required by a concrete touched

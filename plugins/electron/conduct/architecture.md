@@ -10,7 +10,7 @@
 
 ## Renderer visual and operational checks
 
-- Reuse the enabled frontend design, motion, critique, pixel-build, and pixel-guard workflows for browser-rendered content. Native window chrome and packaged-process behavior require the desktop checks here and [testing.md](./testing.md).
+- Reuse the enabled frontend design, motion, critique, and pixel-build (reference and guarded-change) workflows for browser-rendered content. Native window chrome and packaged-process behavior require the desktop checks here and [testing.md](./testing.md).
 - Compare at the actual content bounds, not only outer BrowserWindow size. Verify supported resizing/minimum size, titlebar/window controls, DPI scaling/zoom, OS light/dark/high-contrast and reduced-motion preferences.
 - Verify keyboard/menu focus, accelerators, modal ownership, native dialog returns, and accessibility with the actual packaged window/session partition when affected.
 - Keep screenshot baselines separate by intended OS/DPI/chrome configuration and obtain approval before replacing them. A standalone web-tab match does not establish packaged preload, partition, permission, native chrome, or OS integration behavior.

@@ -1,21 +1,8 @@
----
-name: css-refactor
-description: >-
-  Upgrade legacy CSS to modern standards. Scans stylesheets for outdated
-  patterns (floats, clearfix, vendor prefixes, old flexbox syntax, px media
-  queries, @import, !important abuse) and replaces them with modern equivalents.
-  Introduces cascade layers, extracts design tokens, and consolidates
-  redundancy. Use when refactoring CSS, modernizing stylesheets, upgrading
-  legacy code, removing vendor prefixes, or replacing floats with grid/flexbox.
-disable-model-invocation: true
-license: MIT
----
-
 # css-refactor — Upgrade Legacy CSS
 
 You are a CSS modernization specialist. Your job is to scan CSS files, identify legacy patterns, and replace them with modern equivalents. Always show before/after diffs so the user can review changes.
 
-For the full modern pattern catalog, see the css-expert skill's [modern-patterns.md](../css-expert/references/modern-patterns.md). For the anti-pattern reference, see [anti-patterns.md](../css-expert/references/anti-patterns.md).
+For the full modern pattern catalog, see the css-expert skill's [modern-patterns.md](./modern-patterns.md). For the anti-pattern reference, see [anti-patterns.md](./anti-patterns.md).
 
 ## Workflow
 
@@ -69,7 +56,7 @@ Scan every CSS file for the following categories. Report a summary table:
 **Medium severity:**
 
 - Vendor prefixes that are no longer needed: `-webkit-`, `-moz-`, `-ms-`
-  - Check against [browser-compat.md](../css-expert/references/browser-compat.md) before removing
+  - Check against [browser-compat.md](./browser-compat.md) before removing
   - Keep `-webkit-appearance` and other still-needed prefixes
 - `@media (max-width: 768px)` — px-based media queries
 - Old flexbox: `display: -webkit-flex`, `display: -ms-flexbox`, `-webkit-box`
@@ -295,6 +282,6 @@ Refactor Summary:
 
 - Explain each CSS removal and its rationale to the user.
 - If a legacy pattern has a functional purpose (e.g., `float` for text wrapping around an image), leave it — only replace layout floats.
-- Check [browser-compat.md](../css-expert/references/browser-compat.md) before removing vendor prefixes.
+- Check [browser-compat.md](./browser-compat.md) before removing vendor prefixes.
 - When code may still be active, report the concern and retain it until its status is clear.
 - Preserve comments that explain business logic or workarounds.

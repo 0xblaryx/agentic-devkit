@@ -12,7 +12,7 @@ Load this document for diagnostics, request/job context, tracing, metrics, or op
 | Error | Operation failed; the process remains usable |
 | Fatal/emergency | Bootstrap or runtime-critical failure requiring shutdown |
 
-- Enrich inherited request/job context at service, repository, client, and handler boundaries with component and operation names plus allowlisted identifiers. Avoid per-method success noise and raw argument dumps.
+- Enrich inherited request/job context at service, repository, client, and handler boundaries with component and operation names plus allowlisted identifiers. Avoid per-method success noise, hot-path/loop log spam without reason, and raw argument dumps; keep log format consistent with existing project conventions.
 - Propagate request/correlation ID and, when tracing exists, trace/span IDs across HTTP, queues, callbacks, and outbound calls. Scope context to the operation; concurrent tenants must not inherit another request's logger fields.
 - Log failures once at their reporting owner with stable code, safe cause/stack, retry attempt, and outcome. Lower layers add useful context without emitting the same failure again.
 - Redact credentials, cookies, tokens, signed URL query strings, personal data, prompts/documents, and full request/response bodies. Bound event size; record lengths or safe hashes instead of blobs.

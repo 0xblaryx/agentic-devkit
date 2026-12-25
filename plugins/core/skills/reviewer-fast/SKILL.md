@@ -16,6 +16,6 @@ When the user named revmux as the review engine, revmux replaces this pass (`plu
 
 ## Procedure
 
-1. Resolve touched plugins and conduct indexes once (`bin/devkit-resolve --capabilities` or `.devkit/toolkit.json`) and open only the risk-relevant conduct rules for the diff.
-2. Inspect the diff and immediate call sites locally for correctness bugs, regressions, security/auth/tenant/DB hazards, and broken contracts.
+1. Resolve touched plugins and conduct indexes once (`bin/devkit-resolve --capabilities` or `.devkit/toolkit.json`) and open each touched plugin's `overview.md` fast-review checklist plus risk-matched conduct for the diff.
+2. Inspect the diff and immediate cross-boundary callers/consumers locally for correctness bugs, regressions, security/auth/tenant/DB hazards, and broken contracts; check the visual-reference gate when a design reference is supplied, and run [risk-probe-gate.md](../../conduct/risk-probe-gate.md) as an internal final pass.
 3. Report findings with severity, `file:line`, failure scenario, and what was checked per `plugins/core/conduct/review-findings-format.md`. Leave fixes to a separate authorized implementation request.

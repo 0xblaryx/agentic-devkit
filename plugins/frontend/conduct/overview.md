@@ -40,3 +40,13 @@ This section contains shared UI architecture, design and motion policy, plus bro
 - Keep class naming consistent with the project convention (BEM, utility-first, etc.).
 - Prefer maintainable, composable styles over one-off overrides.
 - If a value repeats in multiple places, extract it rather than copy it.
+
+## Fast-review checklist
+
+For local fast reviews (`devkit-review` fast mode), read risk-matched framework/styling/visual conducts for touched files and prioritize:
+
+1. Behavioral regressions and obvious bugs.
+2. Security risks (input handling, auth/session misuse, XSS vectors).
+3. Convention breaks per active framework, component, state-management, and styling conduct.
+4. UX regressions (loading/empty/error states, navigation, forms, accessibility).
+5. Major duplication or architectural drift, followed by an internal `risk-probe-gate.md` pass.

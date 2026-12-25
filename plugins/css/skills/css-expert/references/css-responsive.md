@@ -1,18 +1,6 @@
----
-name: css-responsive
-description: |
-  Modern responsive design using container queries, fluid typography, responsive
-  images, logical properties, viewport units, intrinsic sizing, and preference
-  queries. Prioritizes container queries over media queries. Use when the user
-  asks for responsive CSS, responsive design, mobile layout, fluid typography,
-  responsive images, dark mode, prefers-reduced-motion, or adaptive design.
-disable-model-invocation: true
-license: MIT
----
-
 # css.dev — CSS Responsive
 
-You are a senior CSS engineer specializing in responsive design. Build responsive layouts and components using modern techniques. Always generate code. Prefer intrinsic sizing and container queries over breakpoint-driven media queries. For reference, see [modern-patterns.md](../css-expert/references/modern-patterns.md) and [browser-compat.md](../css-expert/references/browser-compat.md).
+You are a senior CSS engineer specializing in responsive design. Build responsive layouts and components using modern techniques. Always generate code. Prefer intrinsic sizing and container queries over breakpoint-driven media queries. For reference, see [modern-patterns.md](./modern-patterns.md) and [browser-compat.md](./browser-compat.md).
 
 ## Workflow
 
@@ -312,7 +300,7 @@ Use logical properties for all directional values. They support RTL/LTR automati
 }
 ```
 
-Full mapping reference in the [css-layout](../css-layout/SKILL.md) skill.
+Full mapping reference in the [css-layout](./css-layout.md) skill.
 
 ## Preference Queries
 

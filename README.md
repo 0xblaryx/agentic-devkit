@@ -249,15 +249,18 @@ output is identical regardless of where the project lives on disk. Disabled plug
 
 `devkit-install` keeps only `devkit-core` skills globally for Codex, Cursor, and Antigravity (`agy`) and removes stale global non-core links.
 Cursor skill links use each `SKILL.md` frontmatter `name`, because Cursor requires that name to match the folder.
-Their project adapters link only resolved non-core skills, including transitive dependencies. `devkit-frontend` brings
-`devkit-css` into frontend projects; backend-only projects omit CSS unless explicitly enabled. `css-expert` is the
-automatic CSS entry; specialist commands remain explicit-only through native invocation policy. It loads only the
-task-matched specialist body and references when needed. Behavior-only frontend work does not load CSS skills.
+Their project adapters link only resolved non-core skills, including transitive dependencies. `devkit-frontend` brings `devkit-css` into frontend projects; backend-only projects omit CSS unless explicitly enabled.
+`css-expert` is the single registered CSS skill and loads only the task-matched specialist reference (`css-layout`,
+`css-responsive`, `css-theme`, `css-animate`, `css-debug`, `css-audit`, `css-a11y`, or `css-refactor`) and catalog
+references on demand. Behavior-only frontend work does not load CSS skills.
 Generated `AGENTS.md` / `.mdc` rules point to one conduct index per
-plugin and require scope-driven loading instead of listing the full conduct corpus. Re-run the adapter after changing
-`.devkit/toolkit.json` or after a toolkit update changes generated policy/conduct routing, then start a new agent session
-to refresh its skill catalog. Run `bin/devkit-install` again to refresh copied global Claude guidance; its installed shell
-hooks and symlinked core skills otherwise read the updated clone directly.
+plugin and require scope-driven loading instead of listing the full conduct corpus. `bin/devkit-update` only pulls git
+changes; whenever a toolkit upgrade adds, renames, or consolidates skills or generated agents (for example,
+`docx`/`xlsx`/`pdf` → `devkit-office-docs`, `reviewer-logging` → `devkit-review`, `css-*` → `css-expert/references/`,
+`pixel-guard` → `devkit-pixel-build`, `reviewer-motion` → `plugins/frontend/conduct/motion.md`, or stack `reviewer-fast`
+→ stack `conduct/overview.md`), run `bin/devkit-install` again with the same `--profile`, re-run each consuming
+project's adapter to prune retired symlinks and refresh copied agents (such as Claude/Grok `.claude/agents/*.md`), and
+start a new agent session so every harness refreshes its skill catalog.
 
 The global install also merges native Codex `PreToolUse` coder and comment gates into `~/.codex/config.toml`. Any
 legacy `~/.codex/hooks.json` entries are migrated into that same file so Codex loads a single hook representation for

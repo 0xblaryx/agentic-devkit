@@ -2,10 +2,11 @@
 name: css-expert
 description: >-
   Use for CSS or visible web styling: implement or debug CSS, or audit, refactor, lay out,
-  adapt, theme, animate, or improve the accessibility of styled interfaces. Do not
-  use for backend-only work or JavaScript/TypeScript behavior changes that do not
-  change presentation, or native styling APIs such as React Native StyleSheet. Route scoped work to one CSS specialist;
-  handle small isolated CSS changes directly. Skip when a CSS specialist is explicitly selected.
+  adapt, theme, animate, or improve the accessibility of styled interfaces (including explicit
+  requests for css-layout, css-responsive, css-theme, css-animate, css-debug, css-audit,
+  css-a11y, or css-refactor). Do not use for backend-only work, JavaScript/TypeScript behavior
+  changes that do not change presentation, or native styling APIs such as React Native StyleSheet.
+  Route scoped work to one CSS specialist reference; handle small isolated CSS changes directly.
 license: MIT
 metadata:
   author: css-dev
@@ -17,27 +18,31 @@ metadata:
 Use this as the automatic entrypoint for work that changes CSS or visible web styling. First identify whether the request
 changes presentation and whether it asks for implementation, diagnosis, or a read-only review. Backend-only work and
 JavaScript/TypeScript behavior changes with no presentation impact do not need CSS guidance. Native styling APIs
-such as React Native StyleSheet use their platform's workflow, not web CSS patterns.
+such as React Native StyleSheet use their platform's workflow, not web CSS patterns. When the request asks for visual
+preservation, approved-baseline protection, or a no-appearance-change refactor/token extraction, let
+`devkit-pixel-build` (Guarded change mode — or [visual-workflow.md](../../../frontend/conduct/visual-workflow.md)
+directly in CSS-only projects without `devkit-frontend`) own baseline approval and visual verification while using a
+CSS reference only for styling technique.
 
-For a clear, scoped task, read the full `SKILL.md` for exactly one primary specialist below and follow its workflow.
-Treat that file as an on-demand resource; do not load every specialist or reference catalog. Add another specialist
-only for a distinct need in scope. For small, isolated tweaks that do not need a specialist workflow, use the shared
-constraints here and stay in this skill.
+For a clear, scoped task — or when the user names one of the specialists explicitly — read the full reference file for
+exactly one primary specialist below and follow its workflow. Treat each file as an on-demand resource; do not load
+every specialist or reference catalog. Add another specialist only for a distinct need in scope. For small, isolated
+tweaks that do not need a specialist workflow, use the shared constraints here and stay in this skill.
 
 | Task | Specialist |
 | --- | --- |
-| Design or implement a layout | [`css-layout`](../css-layout/SKILL.md) |
-| Responsive behavior, fluid sizing, or viewport adaptation | [`css-responsive`](../css-responsive/SKILL.md) |
-| Theme, color system, or design tokens | [`css-theme`](../css-theme/SKILL.md) |
-| CSS motion or transitions | [`css-animate`](../css-animate/SKILL.md) |
-| CSS rendering, cascade, or layout diagnosis | [`css-debug`](../css-debug/SKILL.md) |
-| CSS quality audit or report-only review | [`css-audit`](../css-audit/SKILL.md) |
-| CSS accessibility audit or a specific accessibility defect | [`css-a11y`](../css-a11y/SKILL.md) |
-| Modernize or consolidate legacy CSS | [`css-refactor`](../css-refactor/SKILL.md) |
+| Design or implement a layout | [`css-layout`](./references/css-layout.md) |
+| Responsive behavior, fluid sizing, or viewport adaptation | [`css-responsive`](./references/css-responsive.md) |
+| Theme, color system, or design tokens | [`css-theme`](./references/css-theme.md) |
+| CSS motion or transitions (implementation; read-only motion reviews use `devkit-review` / [motion.md](../../../frontend/conduct/motion.md#motion-review-mode)) | [`css-animate`](./references/css-animate.md) |
+| CSS rendering, cascade, or layout diagnosis | [`css-debug`](./references/css-debug.md) |
+| CSS quality audit or report-only review | [`css-audit`](./references/css-audit.md) |
+| CSS accessibility audit or a specific accessibility defect | [`css-a11y`](./references/css-a11y.md) |
+| Modernize or consolidate legacy CSS | [`css-refactor`](./references/css-refactor.md) |
 
-Specialists remain available through the harness's explicit skill menu. Resolve the loaded skill's symlink to its
-canonical directory before following the relative specialist and reference links. Open a reference
-only when it resolves a concrete pattern, anti-pattern, or browser support question; never load the catalog as a bundle.
+Resolve the loaded skill's symlink to its canonical directory before following the relative specialist and reference
+links. Open a catalog reference (`modern-patterns.md`, `anti-patterns.md`, `browser-compat.md`) only when it resolves a
+concrete pattern, anti-pattern, or browser support question; never load the catalog as a bundle.
 
 ## Shared constraints
 

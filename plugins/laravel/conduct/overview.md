@@ -30,3 +30,13 @@ Open only documents matching the current target; do not read this directory as a
 | Tests or test-case design | [testing/php-testing.md](./testing/php-testing.md), [testing/test-cases.md](./testing/test-cases.md) |
 | Product/dev specifications | Relevant files under [spec/](./spec/) only |
 | Make targets, review checklist, or git workflow | [makefile.md](./makefile.md), [fast_code_review_checklist.md](./fast_code_review_checklist.md), [git.md](./git.md) |
+
+## Fast-review checklist
+
+For local fast reviews (`devkit-review` fast mode), prioritize:
+
+1. Behavioural regressions and obvious bugs.
+2. Security risks (validation, auth, policies, tenant/object permissions).
+3. Laravel convention breaks (FormRequest, policies, Eloquent misuse, unsafe queries/writes).
+4. Frontend UX regressions per co-enabled frontend/framework plugin conduct.
+5. Major duplication or architectural drift, followed by an internal `risk-probe-gate.md` pass.

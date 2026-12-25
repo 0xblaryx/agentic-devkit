@@ -1,25 +1,14 @@
----
-name: css-animate
-description: |
-  Create purposeful, performant CSS motion using transitions, @starting-style,
-  keyframes, scroll-driven animation, and View Transitions. Use when the user
-  asks to implement CSS animation, hover/press feedback, entrance/exit motion,
-  scroll animation, or page transitions. Includes reduced-motion and feel-check
-  verification; use devkit-reviewer-motion for a read-only motion review.
-disable-model-invocation: true
-license: MIT
----
-
 # CSS Animate
 
-Implement CSS motion after deciding that motion improves the interaction. This skill owns CSS technique and
-verification. When `devkit-frontend` is enabled, also apply `plugins/frontend/conduct/motion.md` for shared product and
+Implement CSS motion after deciding that motion improves the interaction. This workflow owns CSS technique and
+verification; for read-only motion reviews, use [motion.md](../../../../frontend/conduct/motion.md#motion-review-mode)
+via `devkit-review`. When `devkit-frontend` is enabled, also apply `plugins/frontend/conduct/motion.md` for shared product and
 interaction policy.
 
 Also consult:
 
-- [modern-patterns.md](../css-expert/references/modern-patterns.md) for current CSS patterns;
-- [browser-compat.md](../css-expert/references/browser-compat.md) for support and fallback decisions.
+- [modern-patterns.md](./modern-patterns.md) for current CSS patterns;
+- [browser-compat.md](./browser-compat.md) for support and fallback decisions.
 
 ## Workflow
 

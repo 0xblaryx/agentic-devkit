@@ -155,6 +155,20 @@ links_to_retired_relocated_core_skill() {
             "devkit-core--$slug"|"devkit-$slug") return 0 ;;
           esac
           ;;
+        docx|xlsx|pdf|reviewer-logging)
+          [ ! -f "$DEVKIT_HOME/plugins/core/skills/$slug/SKILL.md" ] || return 1
+          # Preserve live links to a separate user fork; reap only links into this
+          # managed clone or already-dangling links from a retired relocation.
+          if [ -e "$1" ]; then
+            case "$target" in
+              "$DEVKIT_HOME"/plugins/core/skills/*|"$DEVKIT_HOME_REAL"/plugins/core/skills/*) ;;
+              *) return 1 ;;
+            esac
+          fi
+          case "$base" in
+            "devkit-core--$slug"|"devkit-$slug") return 0 ;;
+          esac
+          ;;
       esac
       ;;
   esac

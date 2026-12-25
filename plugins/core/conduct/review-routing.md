@@ -19,7 +19,8 @@ Run `git diff --name-only <base>` (or scope to the named files/branch) and class
 | "review", "поревьюй" | other spec/PRD markdown, `ralphex` not written | no skill — review directly |
 | "review the branch/code", "поревьюй ветку/изменения целиком" | code | `devkit-review` (full mode: both quality and business-logic axes; compatibility aliases: `devkit-reviewer-deep` + `devkit-reviewer-business-logic`) |
 | "quick/fast review", "быстро глянь" | code | `devkit-review` (local fast mode; alias: `devkit-reviewer-fast`) |
-| "review the logging", "проверь логи", "log audit" | code | `devkit-reviewer-logging` (or `$DEVKIT_HOME/plugins/core/skills/reviewer-logging/SKILL.md` directly if absent from the active catalog) |
+| "review the logging", "проверь логи", "log audit" | code | `devkit-review` (logging audit mode: stack logging conducts, plus [logging-observability.md](./logging-observability.md) for JS/TS or tracing/metrics/observability) |
+| "review the animations", "motion review" | frontend / UI animation code | `devkit-review` (motion review mode: [motion.md](../../frontend/conduct/motion.md#motion-review-mode); takes precedence over `css-animate` for report-only reviews) |
 | "test", "протестируй", "QA", "smoke-test", "прокликай" | running UI or browser flow | `devkit-browser` |
 | "test", "QA", "smoke-test" | API, worker, or backend integration behavior | `devkit-verify` with the project's focused integration/E2E command or runtime probe |
 | "write/add tests" | test implementation | apply core coding conduct (`plugins/core/skills/coder/SKILL.md` if needed), then resolve the active plugin's tester by its declared skill scope; follow project testcase/test policy |
@@ -44,7 +45,7 @@ Run `git diff --name-only <base>` (or scope to the named files/branch) and class
 - **revmux as a subject is not a trigger.** "review the revmux integration", "поревьюй ревмакс-конфиг" and any other
   request whose *target* happens to be revmux route by the rows above like any other code or plan review. Naming a
   review engine and naming a review target are different asks; when the sentence reads both ways, ask.
-- **Mixed diff (`docs/plans/**` AND code):** run the code reviewers **and** `devkit-plan-reviewer`.
+- **Mixed diff (`docs/plans/**` AND code):** for full/branch code reviews, run the code reviewers **and** `devkit-plan-reviewer`; focused logging-only or motion-only audits stay scoped to their checklists.
 - **Fast vs full:** only use `devkit-review` local fast mode (compatibility alias: `devkit-reviewer-fast`) when the user signals speed ("quick", "fast", "just regressions"). Fast mode stays local without peer cross-check; default code review runs full mode (both quality and business-logic axes).
 - **Test ≠ review:** classify the target before routing. Use `devkit-browser` for browser behavior and `devkit-verify` for API/worker execution; neither is a static reviewer. Test implementation follows core coding conduct and uses the active stack tester when available.
 - **Reviewers report; repair workflows edit:** return findings after one complete pass for a plain review. Start a separate

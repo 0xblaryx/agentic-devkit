@@ -68,13 +68,13 @@ printf '%s\n' \
 jq -n --arg coder "sh '$ROOT/plugins/core/hooks/coder-gate.sh'" \
   '{hooks:{Stop:[{hooks:[{type:"command",command:"plannotator",timeout:30}]}],PreToolUse:[{hooks:[{type:"command",command:$coder}]}]}}' \
   > "$codex_home/hooks.json"
-ln -s "$ROOT/plugins/css/skills/css-a11y" "$codex_home/skills/devkit-css--css-a11y"
+ln -s "$ROOT/plugins/css/skills/css-expert" "$codex_home/skills/devkit-css--css-expert"
 ln -s "$ROOT/plugins/core/skills/coder" "$codex_home/skills/devkit-core--retired"
 mkdir -p "$claude_home/skills"
 old_wrong="$TMP_DIR/old/agentic-devkit/plugins/core/skills/wrong"
 mkdir -p "$old_wrong"
 printf -- '---\nname: devkit-wrong\ndescription: Old managed skill.\n---\n' > "$old_wrong/SKILL.md"
-for retired in wrong clarify; do
+for retired in wrong clarify docx xlsx pdf reviewer-logging; do
   ln -s "$ROOT/plugins/core/skills/$retired" "$claude_home/skills/devkit-core--$retired"
   ln -s "$ROOT/plugins/core/skills/$retired" "$codex_home/skills/devkit-core--$retired"
   cursor_retired_source="$ROOT/plugins/core/skills/$retired"
@@ -104,9 +104,9 @@ assert_link "$codex_home/skills/devkit-core--nontech" "$ROOT/plugins/core/skills
 assert_link "$codex_home/skills/devkit-core--task" "$ROOT/plugins/core/skills/task"
 assert_link "$codex_home/skills/devkit-core--lunaqa" "$ROOT/plugins/core/skills/lunaqa"
 assert_link "$codex_home/skills/devkit-core--devkit-router" "$ROOT/plugins/core/skills/devkit-router"
-assert_absent "$codex_home/skills/devkit-css--css-a11y"
+assert_absent "$codex_home/skills/devkit-css--css-expert"
 assert_absent "$codex_home/skills/devkit-core--retired"
-for retired in wrong clarify; do
+for retired in wrong clarify docx xlsx pdf reviewer-logging; do
   assert_absent "$claude_home/skills/devkit-core--$retired"
   assert_absent "$codex_home/skills/devkit-core--$retired"
   assert_absent "$cursor_home/skills/devkit-$retired"
@@ -351,7 +351,7 @@ git -C "$project" init -q
 printf '%s\n' 'project-local-entry' > "$project/.gitignore"
 printf '%s\n' '{"version":1,"enabled":["devkit-laravel","devkit-vue","devkit-inertia","devkit-tailwind"]}' \
   > "$project/.devkit/toolkit.json"
-ln -s "$ROOT/plugins/css/skills/css-a11y" "$project/.codex/skills/devkit-css--css-a11y"
+ln -s "$ROOT/plugins/css/skills/css-expert" "$project/.codex/skills/devkit-css--css-expert"
 ln -s "$ROOT/plugins/express/skills/architect" "$project/.codex/skills/devkit-express--architect"
 
 clean_codex_home="$TMP_DIR/clean-codex-home"
@@ -369,7 +369,7 @@ assert_contains "$project/.gitignore" 'project-local-entry'
 assert_absent "$project/.codex/skills/devkit-core--coder"
 assert_link "$project/.codex/skills/devkit-frontend--pixel-build" "$ROOT/plugins/frontend/skills/pixel-build"
 assert_link "$project/.codex/skills/devkit-laravel--architect" "$ROOT/plugins/laravel/skills/architect"
-assert_link "$project/.codex/skills/devkit-css--css-a11y" "$ROOT/plugins/css/skills/css-a11y"
+assert_link "$project/.codex/skills/devkit-css--css-expert" "$ROOT/plugins/css/skills/css-expert"
 assert_absent "$project/.codex/skills/devkit-express--architect"
 [ -d "$project/.codex/skills/custom-skill" ] || fail "custom skill directory was removed"
 assert_contains "$project/AGENTS.md" '### devkit-core'
@@ -451,13 +451,13 @@ printf '%s\n' '{"version":1,"enabled":["devkit-css"]}' > "$project/.devkit/toolk
 DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/codex/generate" >/dev/null
 DEVKIT_PROJECT_ROOT="$project" bash "$ROOT/adapters/cursor/generate" >/dev/null
 
-assert_link "$project/.codex/skills/devkit-css--css-a11y" "$ROOT/plugins/css/skills/css-a11y"
+assert_link "$project/.codex/skills/devkit-css--css-expert" "$ROOT/plugins/css/skills/css-expert"
 assert_absent "$project/.codex/skills/devkit-frontend--pixel-build"
 assert_absent "$project/.codex/skills/devkit-laravel--architect"
 assert_contains "$project/AGENTS.md" '### devkit-css'
 assert_not_contains "$project/AGENTS.md" '### devkit-laravel'
 [ -d "$project/.codex/skills/custom-skill" ] || fail "custom skill directory was removed"
-assert_link "$project/.cursor/skills/css-a11y" "$ROOT/plugins/css/skills/css-a11y"
+assert_link "$project/.cursor/skills/css-expert" "$ROOT/plugins/css/skills/css-expert"
 assert_absent "$project/.cursor/skills/devkit-pixel-build"
 assert_absent "$project/.cursor/skills/devkit-architect"
 [ -d "$project/.cursor/skills/custom-skill" ] || fail "custom Cursor skill directory was removed"
@@ -469,8 +469,8 @@ done
 
 collision_project="$TMP_DIR/collision-project"
 mkdir -p "$collision_project/.devkit" \
-  "$collision_project/.codex/skills/devkit-css--css-a11y" \
-  "$collision_project/.cursor/skills/css-a11y"
+  "$collision_project/.codex/skills/devkit-css--css-expert" \
+  "$collision_project/.cursor/skills/css-expert"
 printf '%s\n' '{"version":1,"enabled":["devkit-css"]}' > "$collision_project/.devkit/toolkit.json"
 if DEVKIT_PROJECT_ROOT="$collision_project" bash "$ROOT/adapters/codex/generate" >/dev/null 2>&1; then
   fail "Codex adapter accepted an occupied enabled-skill destination"
@@ -478,9 +478,9 @@ fi
 if DEVKIT_PROJECT_ROOT="$collision_project" bash "$ROOT/adapters/cursor/generate" >/dev/null 2>&1; then
   fail "Cursor adapter accepted an occupied enabled-skill destination"
 fi
-[ -d "$collision_project/.codex/skills/devkit-css--css-a11y" ] \
+[ -d "$collision_project/.codex/skills/devkit-css--css-expert" ] \
   || fail "Codex collision path was mutated"
-[ -d "$collision_project/.cursor/skills/css-a11y" ] \
+[ -d "$collision_project/.cursor/skills/css-expert" ] \
   || fail "Cursor collision path was mutated"
 
 own_env_home="$TMP_DIR/own-env-home"
@@ -609,9 +609,11 @@ profile_home="$TMP_DIR/profile-home"
 other_fork="$TMP_DIR/other-fork/plugins/core/skills/dialectic"
 offline_fork="$TMP_DIR/offline-fork/plugins/core/skills/offline-skill"
 named_fork="$TMP_DIR/other/agentic-devkit/plugins/core/skills/fork-only"
-mkdir -p "$other_fork" "$named_fork" "$profile_home/.claude/skills" "$profile_home/.codex/skills" "$profile_home/.cursor/skills" "$profile_home/.agents/skills"
+named_fork_pdf="$TMP_DIR/other/agentic-devkit/plugins/core/skills/pdf"
+mkdir -p "$other_fork" "$named_fork" "$named_fork_pdf" "$profile_home/.claude/skills" "$profile_home/.codex/skills" "$profile_home/.cursor/skills" "$profile_home/.agents/skills"
 printf -- '---\nname: devkit-dialectic\ndescription: user fork dialectic\n---\n' > "$other_fork/SKILL.md"
 printf -- '---\nname: devkit-fork-only\ndescription: user fork-only skill\n---\n' > "$named_fork/SKILL.md"
+printf -- '---\nname: devkit-pdf\ndescription: user fork pdf skill\n---\n' > "$named_fork_pdf/SKILL.md"
 ln -s "$ROOT/plugins/core/skills/coder" "$profile_home/.codex/skills/user-kept"
 ln -s "$ROOT/plugins/core/skills/coder" "$profile_home/.agents/skills/user-kept"
 ln -s "$other_fork" "$profile_home/.claude/skills/devkit-core--dialectic"
@@ -624,6 +626,10 @@ ln -s "$named_fork" "$profile_home/.claude/skills/devkit-core--fork-only"
 ln -s "$named_fork" "$profile_home/.codex/skills/devkit-core--fork-only"
 ln -s "$named_fork" "$profile_home/.cursor/skills/devkit-fork-only"
 ln -s "$named_fork" "$profile_home/.agents/skills/devkit-fork-only"
+ln -s "$named_fork_pdf" "$profile_home/.claude/skills/devkit-core--pdf"
+ln -s "$named_fork_pdf" "$profile_home/.codex/skills/devkit-core--pdf"
+ln -s "$named_fork_pdf" "$profile_home/.cursor/skills/devkit-pdf"
+ln -s "$named_fork_pdf" "$profile_home/.agents/skills/devkit-pdf"
 ln -s "$named_fork" "$profile_home/.cursor/skills/my-custom-fork"
 ln -s "$named_fork" "$profile_home/.agents/skills/my-custom-fork"
 
@@ -631,6 +637,12 @@ HOME="$profile_home" CODEX_HOME="$profile_home/.codex" CURSOR_HOME="$profile_hom
   bash "$ROOT/bin/devkit-install" --profile=full >/dev/null
 assert_link "$profile_home/.codex/skills/devkit-core--review" "$ROOT/plugins/core/skills/review"
 assert_link "$profile_home/.codex/skills/devkit-core--estimate" "$ROOT/plugins/core/skills/estimate"
+assert_link "$profile_home/.codex/skills/devkit-core--office-docs" "$ROOT/plugins/core/skills/office-docs"
+assert_link "$profile_home/.agents/skills/devkit-office-docs" "$ROOT/plugins/core/skills/office-docs"
+assert_link "$profile_home/.claude/skills/devkit-core--pdf" "$named_fork_pdf"
+assert_link "$profile_home/.codex/skills/devkit-core--pdf" "$named_fork_pdf"
+assert_link "$profile_home/.cursor/skills/devkit-pdf" "$named_fork_pdf"
+assert_link "$profile_home/.agents/skills/devkit-pdf" "$named_fork_pdf"
 assert_link "$profile_home/.codex/skills/devkit-core--dialectic" "$other_fork"
 assert_link "$profile_home/.agents/skills/devkit-dialectic" "$other_fork"
 assert_link "$profile_home/.cursor/skills/devkit-dialectic" "$other_fork"
@@ -644,6 +656,12 @@ assert_link "$profile_home/.codex/skills/devkit-core--review" "$ROOT/plugins/cor
 assert_link "$profile_home/.agents/skills/devkit-review" "$ROOT/plugins/core/skills/review"
 assert_link "$profile_home/.codex/skills/devkit-core--estimate" "$ROOT/plugins/core/skills/estimate"
 assert_link "$profile_home/.agents/skills/devkit-estimate" "$ROOT/plugins/core/skills/estimate"
+assert_link "$profile_home/.codex/skills/devkit-core--office-docs" "$ROOT/plugins/core/skills/office-docs"
+assert_link "$profile_home/.agents/skills/devkit-office-docs" "$ROOT/plugins/core/skills/office-docs"
+assert_link "$profile_home/.claude/skills/devkit-core--pdf" "$named_fork_pdf"
+assert_link "$profile_home/.codex/skills/devkit-core--pdf" "$named_fork_pdf"
+assert_link "$profile_home/.cursor/skills/devkit-pdf" "$named_fork_pdf"
+assert_link "$profile_home/.agents/skills/devkit-pdf" "$named_fork_pdf"
 assert_absent "$profile_home/.codex/skills/devkit-core--crosscheck"
 assert_absent "$profile_home/.agents/skills/devkit-crosscheck"
 assert_link "$profile_home/.claude/skills/devkit-core--dialectic" "$other_fork"

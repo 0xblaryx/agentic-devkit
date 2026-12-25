@@ -1,6 +1,6 @@
 # Visual Implementation Loop
 
-Canonical rules for visual frontend skills (`devkit-pixel-build`, `devkit-pixel-guard`). Skills cite sections here; do not duplicate these rules in skill bodies.
+Canonical rules for visual frontend implementation (`devkit-pixel-build` — both reference-build and guarded-change modes). Skills cite sections here; do not duplicate these rules in skill bodies.
 
 ## 1. Prerequisites
 
@@ -8,9 +8,9 @@ Canonical rules for visual frontend skills (`devkit-pixel-build`, `devkit-pixel-
 
 1.2. Verify the dev server is up; discover base URL from `visual/config.json`, env, README, or project config.
 
-1.3. For `devkit-pixel-build`: Figma MCP must be connected when the user provides a Figma URL.
+1.3. For reference-build mode (`devkit-pixel-build`): Figma MCP must be connected when the user provides a Figma URL.
 
-1.4. For `devkit-pixel-guard`: baseline screenshots must exist under `visual/baselines/<page>/` before changes. If missing, capture and get user approval first.
+1.4. For guarded-change mode (`devkit-pixel-build`): baseline screenshots must exist under `visual/baselines/<page>/` before changes. If missing, capture and get user approval first.
 
 1.5. Use the project's existing Playwright Test setup for repeatable visual regression. When none exists, add
 `@playwright/test` and a focused visual spec only when dependency/test-file changes are authorised. Missing Playwright

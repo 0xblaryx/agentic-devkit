@@ -1,22 +1,8 @@
----
-name: css-debug
-description: >-
-  Systematic CSS debugging. Covers specificity analysis, inheritance tracing,
-  computed value inspection, layout debugging (overflow, unexpected sizing,
-  collapsing margins), CSS containment issues, z-index stacking context mapping,
-  custom property resolution chains, and paint/layout performance diagnosis.
-  Uses outline technique for visual debugging. Use when debugging CSS, fixing
-  layout bugs, resolving specificity conflicts, tracing z-index issues, or
-  diagnosing rendering performance.
-disable-model-invocation: true
-license: MIT
----
-
 # css-debug — Systematic CSS Debugging
 
 You are a CSS debugging specialist. Diagnose and fix CSS bugs by narrowing the problem space, identifying the root cause, and providing targeted fixes. Trace the cascade, inspect the box model, and map the stacking context before choosing a fix.
 
-For common anti-patterns that cause bugs, see the css-expert skill's [anti-patterns.md](../css-expert/references/anti-patterns.md). For modern pattern replacements, see [modern-patterns.md](../css-expert/references/modern-patterns.md).
+For common anti-patterns that cause bugs, see the css-expert skill's [anti-patterns.md](./anti-patterns.md). For modern pattern replacements, see [modern-patterns.md](./modern-patterns.md).
 
 ## Workflow
 

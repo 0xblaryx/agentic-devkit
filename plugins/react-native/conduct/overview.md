@@ -18,4 +18,8 @@ Apply these rules to native clients, including Expo projects. Inspect installed 
 - Preserve native accessibility roles/labels, dynamic type, safe areas, keyboard behavior, and touch targets. NativeWind is a native styling adapter; browser CSS and DOM accessibility rules do not automatically apply.
 - Treat Expo Go, development builds, native release builds, and browser export as distinct verification surfaces. State which one was checked.
 
+## Fast-review checklist
+
+For local fast reviews (`devkit-review` fast mode): trace changed behavior through route/deep-link entry, session restoration, screen/hooks, API/store operations, native permissions, and app lifecycle. Prioritize broken behavior, missing authorization, unsafe state changes, duplicate side effects, and native/UI boundary regressions; trace affected callers/consumers, keep browser and native verification surfaces distinct, and finish with `risk-probe-gate.md` as an internal final pass.
+
 Sources: [Expo SDK versions](https://docs.expo.dev/versions/), [React Native accessibility](https://reactnative.dev/docs/accessibility).

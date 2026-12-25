@@ -100,6 +100,15 @@ Prefer project tokens. When none exist, these are useful starting points:
 5. Verify gestures on a real target device when device physics or scrolling materially affects the result.
 6. Check for layout shifts, dropped frames, and delayed input before declaring the motion polished.
 
+## Motion review mode
+
+Read-only review workflow for focused animation or interaction-motion reviews (`"review the animations"`, `"motion review"`):
+
+1. Read `plugins/frontend/conduct/overview.md` and this document. Identify the framework, motion libraries, existing duration/easing/spring tokens, and interaction frequency of changed surfaces.
+2. Ground every judgment in the animation diff and its triggering interaction/state code. Resolve the target runtime and its interaction/visual adapter via `plugins/frontend/conduct/visual-workflow.md` §1 to inspect reduced-motion behavior, input/gesture interruption, frame/resource cost, and host context; report any targeted verification gap rather than guessing from a different runtime.
+3. Check: concrete purpose for frequency; responsive timing/easing; coherent spatial origin; interruptibility on rapid re-triggers; no continuous layout thrashing or huge paint areas; reduced-motion preserves essential feedback; touch/coarse-pointer hover safety; token reuse; content remains visible if animation fails.
+4. Emit findings under `plugins/core/conduct/review-findings-format.md` citing `file:line`, triggering interaction, observed risk/defect, smallest correction (property/range/token), and browser/device verification step when material. End with an explicit `Approve` or `Block` verdict (block only on user-visible interaction failure, serious accessibility/performance risk, or feel-breaking high-frequency motion). Keep the review read-only.
+
 ## Provenance
 
 Adapted from the focused decision framework and review vocabulary in

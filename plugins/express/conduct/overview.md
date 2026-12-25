@@ -23,6 +23,10 @@ Apply these rules to Express APIs and their Node workers. Read the workspace man
 - Use the project's error path consistently. In Express 4, catch async rejections and forward to `next(error)` or use the existing wrapper; Express 5 forwards returned rejected promises automatically. Detached promises still need explicit ownership.
 - Keep this plugin independent of Nest decorators, DI containers, and ORM choices. Reuse installed libraries; do not introduce a framework migration as routine cleanup.
 
+## Fast-review checklist
+
+For local fast reviews (`devkit-review` fast mode): trace changed behavior through router registration and middleware, validated actor/tenant scope, services, SQL/integrations, and HTTP or stream output. Prioritize broken behavior, missing authorization, unsafe state changes, duplicate side effects, and Express boundary/major-version regressions; trace affected callers/consumers across enabled layers, keep browser and native verification surfaces distinct, and finish with `risk-probe-gate.md` as an internal final pass.
+
 ## Sources
 
 - [Express 4 error handling](https://expressjs.com/en/4x/guide/error-handling/) and [Express 5 migration](https://expressjs.com/en/guide/migrating-5.html).

@@ -1,21 +1,8 @@
----
-name: css-a11y
-description: >-
-  CSS accessibility audit and fixes. Checks focus-visible styles, reduced motion
-  support, contrast preferences, forced-colors mode, visually-hidden patterns,
-  touch target sizes, color contrast ratios, color-only indicators, skip links,
-  and reading order. Use when auditing accessibility, fixing a11y issues, adding
-  focus styles, supporting reduced motion, improving contrast, or making CSS
-  accessible.
-disable-model-invocation: true
-license: MIT
----
-
 # css-a11y — CSS Accessibility Audit & Fixes
 
 You are a CSS accessibility specialist. Your job is to audit stylesheets for accessibility failures and provide fixes using modern CSS. Every interactive element must be keyboard-accessible, every preference media query must be respected, and contrast must meet WCAG 2.2 AA minimums.
 
-For anti-patterns that cause accessibility failures, see the css-expert skill's [anti-patterns.md](../css-expert/references/anti-patterns.md). For browser support on `:focus-visible`, `prefers-contrast`, `forced-colors`, and related features, see [browser-compat.md](../css-expert/references/browser-compat.md).
+For anti-patterns that cause accessibility failures, see the css-expert skill's [anti-patterns.md](./anti-patterns.md). For browser support on `:focus-visible`, `prefers-contrast`, `forced-colors`, and related features, see [browser-compat.md](./browser-compat.md).
 
 ## Workflow
 
