@@ -16,6 +16,10 @@ needs guidance unless a matching specialist is already selected. Behavior-only f
 - Prefer `transform` and `opacity` for frequent animation; use `will-change` narrowly and only when needed.
 - Verify visual changes on the affected route and relevant viewport sizes. Check keyboard or preference states when
   the change affects those behaviors.
+- Treat aesthetic tells in `css-expert`'s `AI Slop Tells` section as prompts to investigate, not unconditional bans:
+  existing brand guidelines, approved references, and project design tokens take precedence per
+  [design-quality.md](../../frontend/conduct/design-quality.md#source-of-truth-order). Keep accessibility, contrast,
+  focus-indicator, reduced-motion, and performance anti-patterns mandatory.
 
 Tailwind-specific conventions belong to `devkit-tailwind`. Generic design-token policy belongs to `devkit-frontend`.
 For projects using BEM naming, also apply [bem.md](./bem.md).

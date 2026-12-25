@@ -25,7 +25,8 @@ Start with `conduct-loading.md`, then open only the documents routed by the acti
 | Running commands, spawning CLIs, or a hung shell | [shell-invocation.md](./shell-invocation.md) |
 | agterm previews, pane communication, worker observation or restart safety | [agterm.md](./agterm.md) |
 | Model family selection and runtime version resolution | [model-routing.md](./model-routing.md) |
-| Communication style | [communication-style.md](./communication-style.md) |
+| Communication style (internal technical) | [communication-style.md](./communication-style.md) |
+| Visitor-facing site and product copy (EN/RU anti-slop) | [site-copy.md](./site-copy.md) |
 | Browser QA | [browser-qa-rules.md](./browser-qa-rules.md) |
 | Browser, API, worker or native runtime evidence and handoffs | [runtime-qa-evidence.md](./runtime-qa-evidence.md) |
 | Generated files, media, notifications or activity telemetry | [qa-output-verification.md](./qa-output-verification.md) |

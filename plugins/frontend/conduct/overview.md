@@ -19,7 +19,8 @@ This section contains shared UI architecture, design and motion policy, plus bro
 ## Routing
 
 - Reference implementation, guarded visual changes, or choosing runtime verification tools → [visual-workflow.md](./visual-workflow.md); resolve the surface/host adapter before applying mechanics.
-- Visual direction, redesign preservation, hierarchy, and anti-slop review → [design-quality.md](./design-quality.md).
+- Visual direction, redesign preservation, hierarchy, assets/imagery, and anti-slop review → [design-quality.md](./design-quality.md).
+- Visitor-facing site and product copy (EN/RU grounding and anti-slop) → [site-copy.md](../../core/conduct/site-copy.md).
 - Animation purpose, timing, physicality, interruption, and reduced-motion behavior → [motion.md](./motion.md).
 - Visual implementation, screenshot comparison, and baseline approval → [visual-implementation.md](./visual-implementation.md).
 - Deterministic local visual baselines and Playwright Test diff triage → [playwright-visual-regression.md](./playwright-visual-regression.md).
@@ -48,5 +49,5 @@ For local fast reviews (`devkit-review` fast mode), read risk-matched framework/
 1. Behavioral regressions and obvious bugs.
 2. Security risks (input handling, auth/session misuse, XSS vectors).
 3. Convention breaks per active framework, component, state-management, and styling conduct.
-4. UX regressions (loading/empty/error states, navigation, forms, accessibility).
+4. UX regressions (loading/empty/error states, navigation, forms, accessibility, and misleading or ungrounded visitor-facing copy/assets per `site-copy.md` and `design-quality.md`).
 5. Major duplication or architectural drift, followed by an internal `risk-probe-gate.md` pass.

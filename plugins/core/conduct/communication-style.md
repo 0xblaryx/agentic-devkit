@@ -8,7 +8,7 @@ Direct, brief, AI-speak-free writing for **technical communication**: commit mes
 
 **Apply this style to:** commit messages, PR/MR descriptions and comments, code-review comments, issue/ticket comments, internal technical discussion.
 
-**For `README.md`, official documentation, user guides, public blog posts, and public-facing release notes or other general-audience content, use proper English, complete sentences, full capitalization, and a professional tone.**
+**For `README.md`, official documentation, user guides, public blog posts, and public-facing release notes, use proper English, complete sentences, full capitalization, and a professional tone. Localized visitor-facing website and product copy (marketing, editorial, and transactional UI in the active product locale) belongs to [site-copy.md](./site-copy.md).**
 
 ## Core principles
 
@@ -37,4 +37,4 @@ No "thanks in advance", "hope this helps", "let me know if you have any question
 
 ## Summary
 
-Concise · direct (no hedging unless genuinely uncertain) · honest (say when you don't know or disagree) · precise (cite commits, files, lines) · no AI-speak · no boilerplate. Proper English only for `README.md`, public docs, and blog posts.
+Concise · direct (no hedging unless genuinely uncertain) · honest (say when you don't know or disagree) · precise (cite commits, files, lines) · no AI-speak · no boilerplate. Proper English for `README.md`, public docs, blog posts, and release notes; localized visitor-facing site and product copy follows [site-copy.md](./site-copy.md).

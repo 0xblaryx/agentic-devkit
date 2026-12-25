@@ -135,7 +135,9 @@ Use the project's existing theme source as the token registry: CSS `@theme` vari
 
 ### AI slop tells
 
-Flag and rewrite these patterns — they signal generic AI-generated output:
+Investigate these patterns against the source-of-truth order and identity-preservation rules in
+[design-quality.md](../../frontend/conduct/design-quality.md) before flagging or rewriting them. Keep an established
+brand color, typeface, or surface when approved design tokens or references require it; revise only unmotivated defaults:
 
 - Generic purple gradients (`from-indigo-500 to-purple-600`) on everything
 - Glassmorphism (`backdrop-blur-xl bg-white/10`) where it adds no UX value

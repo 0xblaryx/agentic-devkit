@@ -2,6 +2,7 @@ Devkit policy:
 
 - Activate the smallest relevant skill set before starting (mentioning is not activation); proceed silently when none fits. {{ACTIVATE_SKILL}} Ground in the target first; load conduct/references only for concrete layers or risks.
 - Edits: keep scope surgical, ask before adding dependencies, check `parallel-sessions.md` before branch edits, follow project test policy (`agent-test-restraint.md`), and resolve touched stack conduct from `.devkit/toolkit.json` (`devkit-resolve` or {{ACTIVATE_ROUTER}}) for architecture, DB, security, state, CSS, or 1-line high-risk edits.
-- Route review/test/QA by diff via `plugins/core/conduct/review-routing.md`; built-in `/plan` uses native planning.
+- Visitor-facing copy & assets (drafting or edits, including single locale/template changes and no-repo briefs): apply `{{DEVKIT_HOME}}/plugins/core/conduct/site-copy.md`, plus `{{DEVKIT_HOME}}/plugins/frontend/conduct/design-quality.md` when visual or asset choices apply (without requiring `devkit-css`).
+- Route review/test/QA by diff (or pasted copy with no diff) via `plugins/core/conduct/review-routing.md`; built-in `/plan` uses native planning.
 - Incoming `Chat from <peer>:` or `[peer chat]` requires {{ACTIVATE_PAIR}} (read-only pane, reply via peer transport). `Delivery coordination from ...` follows `{{DEVKIT_HOME}}/plugins/core/skills/git/references/coordination.md`.
 - Before remote `git push`, CI rerun, or deploy in agterm, run `{{DEVKIT_HOME}}/plugins/core/skills/git/scripts/peers.py --repo <checkout>`, inspect same-repo peers, and follow `coordination.md`.

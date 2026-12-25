@@ -57,8 +57,7 @@ Evaluate the interface as a whole before polishing isolated details:
 3. **Typography:** readable line length, coherent type roles, deliberate scale, and no clipping or overflow.
 4. **Color:** sufficient contrast, consistent semantic meaning, and an accent strategy tied to the identity.
 5. **Components:** cards, pills, dividers, shadows, and decoration earn their role instead of becoming default wrappers.
-6. **Content:** realistic copy and data; no fake metrics, decorative status, or placeholder product claims presented as
-   fact.
+6. **Content:** realistic, grounded copy and data under [site-copy.md](../../core/conduct/site-copy.md); no fake metrics, decorative status, or placeholder product claims presented as fact.
 7. **States:** loading, empty, error, disabled, focus, hover, active, and success states match the surrounding product.
 8. **Responsive behavior:** the hierarchy and composition reflow intentionally rather than merely shrinking.
 
@@ -87,9 +86,32 @@ and complete element inventory were not checked explicitly.
 - Report every unexplained delta with the reference, route/state, viewport, expected value or appearance, actual value
   or appearance, and screenshot evidence. Do not claim a match for reference states or viewports that were not checked.
 
+## Assets, imagery, and icons
+
+Classify every visual asset by role before sourcing, generating, or keeping it: **evidence** (real product state or
+proof), **explanation** (diagram or walkthrough), **function** (icon or control cue), or **atmosphere** (intentional
+brand mood). Omit decorative filler when it adds no information or identity cue.
+
+- **Evidence requires real material:** use approved screenshots, live product captures, or verified photography. Never
+  fabricate dashboards, growth charts, customer portraits, or product states presented as proof.
+- **Brief illustrations explicitly:** when commissioning or generating artwork, specify subject, action, framing,
+  lighting, palette tied to project tokens, protected crop area (never let CTAs or headlines cover the subject), and
+  exclusions.
+- **Separate rendering defects from aesthetic motifs:** flag observable defects directly — mangled in-image lettering,
+  clipped or unreadable SVG detail at display size, unintended stroke/perspective inconsistency inside one icon set,
+  contrast loss, or broken crops. Investigate stylistic motifs (glossy 3D renders, heavy lighting, icons-in-tinted-boxes,
+  or decorative emoji eyebrows like `🚀`/`✨`/`⚡`) against approved brand identity and function under the
+  source-of-truth order rather than applying blanket aesthetic bans or guessing asset authorship from pixels.
+- **Keep editable text in the UI:** render headlines, labels, and localized copy in DOM/UI elements rather than baking
+  them into raster images or static SVGs.
+- **Inspect rendered pixels and semantics:** check actual images at desktop and mobile breakpoints (including Cyrillic
+  or long-string crops), confirm rights/source, and set role-specific `alt` text (`alt=""` for purely decorative
+  assets).
+
 ## Anti-slop check
 
-AI slop is repetition without a reason, not a specific color or style. Check at two levels:
+AI slop is repetition without a reason, not a specific color or style. Check visual choices here and visitor-facing
+copy under [site-copy.md](../../core/conduct/site-copy.md) at two levels:
 
 - **Category reflex:** could the palette, hero, component structure, and typography be predicted from the industry alone?
 - **Anti-reflex reflex:** after avoiding the obvious default, did the design fall into another fashionable template?
