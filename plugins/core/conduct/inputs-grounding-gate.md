@@ -26,4 +26,4 @@ Apply at the start of every skill that depends on project context (planners, rev
 - Treating "the file probably exists" or "the convention is probably X" as grounded.
 - Replacing a missing expected outcome with `TBD`, a guessed assertion, or a passing result.
 
-See `plugins/core/skills/plan-reviewer/SKILL.md` (Steps 2 and 3.5–3.6) for the full pattern and `plugins/core/conduct/research-first.md` for the implementation-side counterpart.
+See `plugins/core/skills/plan-reviewer/SKILL.md` (Steps 2 and 3.5–3.6) for the full grounding pattern.

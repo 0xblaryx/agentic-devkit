@@ -26,33 +26,8 @@ fallback instructions when a connector is unavailable; keep credentials out of o
 
 ## Estimation follow-up
 
-Select this path when the user requests an estimate or re-estimate, including obvious misspellings such as `estimage`
-and `reestimage`, or asks to answer an estimation request in the linked discussion. Complete the tracker interactions
-even when the calculation is performed as a separate part of the request.
-
-1. **Read the current task.** Apply workflow step 1 to resolve the exact task and complete discussion. Read linked
-   specifications, attachments, the current estimate field, and later scope decisions. For a comment anchor, read that
-   comment in the full discussion. Identify what changed since the latest scoped estimate.
-2. **Finish the calculation and draft before writing.** Pass the current scope, earlier estimate and new evidence to
-   [devkit-estimate](../estimate/SKILL.md). Complete its calculation and final checks before publishing. Use its
-   paste-ready result for the comment and keep working calculations in the session. Record whether the figure is total
-   implementation time or remaining work before selecting the tracker field value.
-   Estimation alone requires no implementation, deployment, or remote smoke checks; the QA reporting gates below
-   apply to claims of completed fixes. Do not use `devkit-comment`'s verified-fix format for an estimation reply.
-3. **Publish the result.** Running this workflow for estimation authorizes one estimate comment and an estimate-field
-   update on each named task, unless the user requests draft-only, comment-only, or another explicit restriction.
-   Discover the tracker's actual estimate field, unit, and total-versus-remaining meaning through tool schemas,
-   metadata, and project policy. Select the single figure matching that field and the confirmed scope; do not sum
-   mutually exclusive options or put remaining time into a total estimate field. If scope or field semantics leave
-   multiple materially different values, ask only about that ambiguity before the affected write. Keep a supported
-   comment update independent of an unavailable or ambiguous estimate field and report any incomplete field update.
-   Post a concise estimate with its scope and material prerequisites; for re-estimation, explain the change from the
-   previous figure. Skip an equivalent comment already posted for the same scope and evidence. Update only the
-   estimate field, preserving status, assignees, spent time, and unrelated fields. Honor project mention policy.
-4. **Read back both updates.** Verify the saved comment and numeric estimate with its unit against the intended result.
-   If a write has an uncertain result, inspect the task before retrying to avoid duplicate comments. Report the task
-   link, estimate, and verified comment/field outcome in chat, including any blocker. A chat-only estimate does not
-   complete this path unless the user requested draft-only output. Stop here; skip the implementation workflow below.
+For estimation or re-estimation requests (including misspellings such as `estimage` / `reestimage`), load and follow
+[references/estimation.md](references/estimation.md) and stop there (skipping the implementation/deployment workflow below).
 
 ## Implementation workflow
 
@@ -281,38 +256,15 @@ For an explanatory question, answer the question first; do not infer a requested
 
 ## Boundaries
 
-- Invoke this skill for multi-task tracker QA repair requests such as “fix QA issues in these tasks” and “исправь
-  замечания QA”, including reconciliation after fixes are already complete and tasks with no QA remarks.
-  Keep that reconciliation in this workflow; invoke `devkit-comment` alone for a fix-report-only request. Invoke
-  `devkit-task` for a full specification-to-pushed-branch pipeline.
-- Route estimate and re-estimate follow-ups through **Estimation follow-up**. Preparing an estimate does not complete
-  the requested tracker interactions.
-- Follow the current task discussion over stale task descriptions and earlier QA remarks.
-- Distinguish spec requirements and real defects from out-of-spec QA inventions, risky unapproved heuristics, and
-  cosmetic-only breakage under synthetic stress inputs per [QA remark triage](references/qa-triage.md); never silently
-  implement `reject` or `clarify` items or post unapproved pushback in the tracker.
-- Keep unrelated CI failures, baseline test failures, deployment diagnostics and investigation notes in the user
-  conversation. Do not post them to the requested task or to other feature tasks, create tickets for them, or tag owners
-  as an ancillary action of this workflow. A generic request to "hand off blockers" is not authorization for tracker
-  writes or mentions; a separate tracker request must identify its destination and intended content.
-- Use the task description as the report source only after confirming that the complete discussion contains no QA
-  remarks or QA questions.
-- Draft or post implementation and bugfix reports only after deployment is green and focused checks of the claimed fixes
-  pass on the deployed remote target, unless the user explicitly waives the missing gate. Local checks alone are insufficient.
-  Deploy (when fixes are uncommitted or undeployed) and verify automatically when the destination (`production`,
-  `staging`, or both) is clear from the prompt, the environment where the active issue emerged, or release context;
-  ask the user only after checking that context when the destination remains unclear instead of stopping as blocked, and
-  immediately deploy and verify every target they choose — never treat a destination reply as verification evidence or
-  a waiver, and never dead-end on "not deployed yet".
-  For hidden or disabled features, empty states that cannot be safely populated, and unavailable test prerequisites,
-  use step 6's user fallback and keep the tracker comment withheld — never post a comment noting that remote verification
-  was skipped or not performed.
-  Keep deployment blockers and pending-deployment wording out of tracker comments. When this gate blocks a comment,
-  report in chat and withhold the tracker write; do not redirect it to another task or reclassify it as a diagnostic handoff.
-- Do not post a comment when the user asked only for a draft. For implementation reports, require unreported verified
-  completed work unless posting an operator-approved declined-only QA reply with no fix or deployment claims.
-- Do not move tasks to “Testing” merely because code or tests are complete; require explicit user authorization.
-- Do not deploy to an unconfirmed destination when `staging` vs `production` is unclear, and never change production
-  data as part of this workflow. Establish server availability through deployment and environment evidence before
-  claiming it.
+- Keep authority separate: invoke `devkit-comment` alone for report-only updates (never triggers fixes, QA, or deploy),
+  `devkit-followup` for multi-task QA repair/estimation follow-ups, and `devkit-task` for full spec-to-branch pipelines.
+- Three distinct facts never imply one another: user invocation grants the workflow's actions (`"no deploy"` /
+  draft-only restrictions survive handoffs and retries), current issue context selects the destination from known
+  project targets, and observed remote success unlocks tracker publication.
+- Keep unrelated CI/baseline failures, deployment diagnostics, and blocker handoffs in user chat — never post them to
+  tasks or create tickets/mentions without a separate explicit tracker request naming destination and content.
+- When remote verification is blocked by a hidden/disabled feature, empty state, or missing prerequisite, keep the
+  tracker reply withheld — never post a comment noting that remote verification was skipped or not performed.
+- Require explicit user authorization before changing a task's status to “Testing” or waiving deployment/remote checks;
+  never mutate production data.
 

@@ -354,7 +354,7 @@ assert_contains "$ROOT/plugins/core/conduct/review-specialist-fanout.md" 'Every 
 assert_contains "$ROOT/plugins/core/conduct/review-specialist-fanout.md" 'tests or test fixtures changed'
 assert_contains "$ROOT/plugins/core/conduct/review-specialist-fanout.md" 'human documentation changed'
 assert_contains "$ROOT/plugins/core/conduct/code-smells.md" 'Pass-through layers'
-assert_contains "$ROOT/plugins/core/conduct/overview.md" '[review-gate.md](./review-gate.md)'
+assert_contains "$ROOT/plugins/core/conduct/overview.md" '[verification-loop.md](./verification-loop.md)'
 assert_contains "$ROOT/plugins/core/conduct/conduct-loading.md" 'Preserve applicable safety, security, approval, destructive-operation'
 assert_contains "$ROOT/plugins/core/conduct/docker-deployment.md" 'source-code bind mounts'
 assert_contains "$ROOT/plugins/core/conduct/docker-deployment.md" 'backup failure alerts wired'

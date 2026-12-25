@@ -1,6 +1,6 @@
 # MCP Economy
 
-Keep the model-visible MCP tool surface small. Hosts with deferred discovery load schemas on demand; eager hosts load every exposed schema upfront. Measure the active client's behavior before changing configuration. Extends `context-management.md` §MCP and tool discipline and `token-optimization.md` §Anti-patterns.
+Keep the model-visible MCP tool surface small. Hosts with deferred discovery load schemas on demand; eager hosts load every exposed schema upfront. Measure the active client's behavior before changing configuration. Extends `context-management.md` §MCP and tool discipline.
 
 ## Enable only what the task needs
 
