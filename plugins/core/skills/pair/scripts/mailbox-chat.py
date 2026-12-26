@@ -1097,20 +1097,30 @@ def deliver(sid: str, pane: str, codex: str) -> dict[str, Any]:
     return result
 
 
-def find_codex_pid(start: int) -> int | None:
-    """the nearest ancestor of `start`, itself included, whose command is codex."""
+def find_ancestor_pid(start: int, name: str) -> int | None:
+    """the nearest ancestor of `start`, itself included, whose command basename is `name`."""
     pid = start
     for _ in range(6):
         res = run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], timeout=5)
         parts = res.stdout.split(None, 1)
         if res.returncode != 0 or len(parts) < 2:
             return None
-        if os.path.basename(parts[1].strip()) == "codex":
+        if os.path.basename(parts[1].strip()) == name:
             return pid
         pid = int(parts[0])
         if pid <= 1:
             return None
     return None
+
+
+def find_codex_pid(start: int) -> int | None:
+    """the nearest ancestor of `start`, itself included, whose command is codex."""
+    return find_ancestor_pid(start, "codex")
+
+
+def find_agy_pid(start: int) -> int | None:
+    """the nearest ancestor of `start`, itself included, whose command is agy (handles Linux /bin/sh -c fork)."""
+    return find_ancestor_pid(start, "agy")
 
 
 def process_argv(pid: int) -> list[str] | None:
@@ -1238,8 +1248,9 @@ def agy_hook() -> int:
     if sid and pane:
         try:
             event = hook_event()
-            pid = os.getppid()
-            if Agy.interactive(pid):
+            ppid = os.getppid()
+            pid = ppid if Agy.interactive(ppid) else find_agy_pid(ppid)
+            if pid is not None and Agy.interactive(pid):
                 answer = Agy(sid, pane).hook(event, pid)
         except Exception as e:  # noqa: BLE001 - a hook failure must not disturb agy's turn
             answer = {}

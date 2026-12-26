@@ -1613,6 +1613,7 @@ class AgyTest(StateTest):
         for name, argv, stdin, injects in cases:
             with self.subTest(name), mock.patch.object(mc, "process_argv", return_value=argv), \
                     mock.patch.object(mc.os, "getppid", return_value=os.getpid()), \
+                    mock.patch.object(mc, "find_agy_pid", return_value=None), \
                     mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}), \
                     mock.patch.object(mc.sys, "stdin", io.StringIO(stdin)), \
                     mock.patch.object(mc.sys, "stdout", new_callable=io.StringIO) as out:
@@ -1620,6 +1621,21 @@ class AgyTest(StateTest):
                 self.register()
                 self.assertEqual(mc.main(["agy-hook"]), 0)
                 self.assertEqual("injectSteps" in json.loads(out.getvalue()), injects)
+
+    def test_agy_hook_finds_agy_ancestor_through_sh_wrapper(self):
+        self.mail("hello from codex")
+        sh_pid = 999998
+        agy_pid = os.getpid()
+        with mock.patch.object(mc.os, "getppid", return_value=sh_pid), \
+                mock.patch.object(mc, "find_agy_pid", return_value=agy_pid), \
+                mock.patch.object(mc, "process_argv",
+                                  side_effect=lambda p: ["/bin/sh", "-c", "mailbox-chat.py agy-hook"] if p == sh_pid else ["agy"]), \
+                mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}), \
+                mock.patch.object(mc.sys, "stdin", io.StringIO(json.dumps(self.event("PreInvocation")))), \
+                mock.patch.object(mc.sys, "stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(mc.main(["agy-hook"]), 0)
+            self.assertIn("injectSteps", json.loads(out.getvalue()))
+            self.assertEqual(self.state()["pid"], agy_pid)
 
     def test_agy_hook_failure_still_prints_an_empty_answer(self):
         self.register()

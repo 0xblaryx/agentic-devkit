@@ -56,6 +56,32 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(dispatched[0]["payload"]["paneID"], "p2")
 
+    def test_serve_once_polls_pending_mailboxes_when_events_stream_is_quiet(self):
+        import io
+        class FakeProc:
+            def __init__(self):
+                self.stdout = io.StringIO("")
+                self._polls = 0
+            def poll(self):
+                self._polls += 1
+                return None if self._polls == 1 else 0
+            def terminate(self):
+                pass
+            def wait(self, timeout=None):
+                return 0
+            def kill(self):
+                pass
+
+        reconciles = []
+        with patch.object(bridge.subprocess, "Popen", return_value=FakeProc()), \
+                patch.object(bridge.select, "select", return_value=([], [], [])), \
+                patch.object(bridge, "has_codex_registrations", return_value=True), \
+                patch.object(bridge, "reconcile_pending", side_effect=lambda **kw: reconciles.append(kw) or 0):
+            bridge.serve_once(agtermctl="/bin/ctl", mailbox_chat="/bin/mb.py",
+                              codex="/bin/codex", socket="/tmp/ag.sock", poll_interval=0.01)
+        # Once on startup + once on quiet select timeout!
+        self.assertEqual(len(reconciles), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

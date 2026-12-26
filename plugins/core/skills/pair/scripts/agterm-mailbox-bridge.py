@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import pwd
+import select
 import subprocess
 import sys
 import time
@@ -21,6 +22,24 @@ from typing import Any
 def default_socket() -> str:
     pw_dir = pwd.getpwuid(os.getuid()).pw_dir
     return os.path.join(pw_dir, ".local", "state", "agterm", "agterm.sock")
+
+
+def mailbox_state_dir() -> str:
+    pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+    if sys.platform == "darwin":
+        return os.path.join(pw_dir, "Library", "Application Support", "agterm-mailbox-chat")
+    return os.path.join(pw_dir, ".local", "state", "agterm-mailbox-chat")
+
+
+def has_codex_registrations(state_dir: str | None = None) -> bool:
+    folder = state_dir or mailbox_state_dir()
+    try:
+        return any(
+            name.startswith("codex-") and name.endswith(".json") and not name.endswith("-delivered.json")
+            for name in os.listdir(folder)
+        )
+    except OSError:
+        return False
 
 
 def dispatch_event(event: dict[str, Any], *, mailbox_chat: str, codex: str, socket: str) -> int:
@@ -72,7 +91,8 @@ def reconcile_pending(*, agtermctl: str, mailbox_chat: str, codex: str, socket: 
     return dispatched
 
 
-def serve_once(*, agtermctl: str, mailbox_chat: str, codex: str, socket: str) -> None:
+def serve_once(*, agtermctl: str, mailbox_chat: str, codex: str, socket: str,
+               poll_interval: float = 1.0) -> None:
     proc = subprocess.Popen(
         [agtermctl, "events", "--kind", "message", "--json", "--socket", socket],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -81,7 +101,19 @@ def serve_once(*, agtermctl: str, mailbox_chat: str, codex: str, socket: str) ->
     try:
         reconcile_pending(agtermctl=agtermctl, mailbox_chat=mailbox_chat, codex=codex, socket=socket)
         assert proc.stdout is not None
-        for line in proc.stdout:
+        while True:
+            ready, _, _ = select.select([proc.stdout], [], [], poll_interval)
+            if not ready:
+                if proc.poll() is not None:
+                    break
+                # agterm-server 0.49.0 does not emit `message` events on msg.send; poll pending
+                # mailboxes periodically whenever at least one Codex pane is registered.
+                if has_codex_registrations():
+                    reconcile_pending(agtermctl=agtermctl, mailbox_chat=mailbox_chat, codex=codex, socket=socket)
+                continue
+            line = proc.stdout.readline()
+            if not line:
+                break
             line = line.strip()
             if not line:
                 continue
@@ -107,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mailbox-chat", default=os.path.join(pw_dir, ".local/bin/mailbox-chat.py"))
     parser.add_argument("--codex", default=os.path.join(pw_dir, ".local/bin/codex"))
     parser.add_argument("--socket", default=default_socket())
+    parser.add_argument("--poll-interval", type=float, default=1.0,
+                        help="Seconds between pending mailbox checks when events stream is quiet")
     parser.add_argument("--once", action="store_true", help="Reconcile pending mail once and exit")
     args = parser.parse_args(argv)
     if args.once:
@@ -116,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     while True:
         try:
             serve_once(agtermctl=args.agtermctl, mailbox_chat=args.mailbox_chat,
-                       codex=args.codex, socket=args.socket)
+                       codex=args.codex, socket=args.socket, poll_interval=args.poll_interval)
         except Exception as exc:  # noqa: BLE001
             sys.stderr.write(f"bridge stream error: {exc}\n")
             sys.stderr.flush()
