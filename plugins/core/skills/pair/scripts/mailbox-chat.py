@@ -30,8 +30,13 @@ from typing import Any
 
 AGTERMCTL = os.environ.get("AGTERMCTL") or "agtermctl"
 # outside the temp dirs agent sandboxes may write, since unsandboxed hooks act on what it holds; the account's
-# home, not $HOME, which a command run through an allow rule can set
-STATE_DIR = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library", "Application Support", "agterm-mailbox-chat")
+# home, not $HOME or $XDG_STATE_HOME, which a command run through an allow rule can set
+_PW_DIR = pwd.getpwuid(os.getuid()).pw_dir
+STATE_DIR = (
+    os.path.join(_PW_DIR, "Library", "Application Support", "agterm-mailbox-chat")
+    if sys.platform == "darwin"
+    else os.path.join(_PW_DIR, ".local", "state", "agterm-mailbox-chat")
+)
 BODY_LIMIT = 64 * 1024
 LABEL = "[peer chat]"
 DELIVERY_LABEL = "[delivery coord]"
@@ -456,11 +461,27 @@ class Courier:
     """
 
     LOCK_SECONDS = 30
+    DELIVERED_LIMIT = 256
 
     def __init__(self, sid: str, pane: str) -> None:
         self.sid = sid
         self.pane = pane
         self.path = state_path(f"codex-{pane}.json")
+        self.delivered_path = state_path(f"codex-{pane}-delivered.json")
+
+    def _delivered_ids(self, thread: str) -> list[str]:
+        data = read_json(self.delivered_path) or {}
+        if data.get("session") != self.sid or data.get("thread") != thread:
+            return []
+        ids = data.get("ids")
+        return [str(i) for i in ids if isinstance(i, (str, int))] if isinstance(ids, list) else []
+
+    def _record_delivered(self, thread: str, ids: list[str]) -> None:
+        write_json(self.delivered_path, {
+            "session": self.sid,
+            "thread": thread,
+            "ids": ids[-self.DELIVERED_LIMIT:],
+        })
 
     def registration(self) -> dict[str, Any] | None:
         """the thread a live codex registered in this pane; None when there is none or its codex is gone."""
@@ -503,6 +524,9 @@ class Courier:
 
     def drain(self, reg: dict[str, Any], codex: str) -> int:
         identity = f"{self.sid}:{self.pane}"
+        thread = str(reg["thread"])
+        delivered_list = self._delivered_ids(thread)
+        delivered_set = set(delivered_list)
         delivered = 0
         while True:
             out = agtermctl("msg", "read", "--json", "--as", identity)
@@ -510,14 +534,27 @@ class Courier:
             if not messages:
                 return delivered
             for m in messages:
+                mid = str(m["id"])
+                if mid in delivered_set:
+                    agtermctl("msg", "ack", "--as", identity, m["id"])
+                    delivered_set.discard(mid)
+                    delivered_list = [i for i in delivered_list if i != mid]
+                    self._record_delivered(thread, delivered_list)
+                    continue
                 if not pid_alive(reg.get("pid")):
                     raise ChatError(f"the codex in pane {self.pane} exited after {delivered} delivered; "
                                     "the rest stays in the mailbox")
-                res = run([codex, "queue", "--thread", str(reg["thread"]), "--message", render(m)], timeout=60)
+                res = run([codex, "queue", "--thread", thread, "--message", render(m)], timeout=60)
                 if res.returncode != 0:
                     detail = (res.stderr or res.stdout).strip()
                     raise ChatError(f"codex queue failed after {delivered} delivered: {detail}")
+                delivered_list.append(mid)
+                delivered_set.add(mid)
+                self._record_delivered(thread, delivered_list)
                 agtermctl("msg", "ack", "--as", identity, m["id"])
+                delivered_set.discard(mid)
+                delivered_list = [i for i in delivered_list if i != mid]
+                self._record_delivered(thread, delivered_list)
                 delivered += 1
 
 
@@ -1077,7 +1114,19 @@ def find_codex_pid(start: int) -> int | None:
 
 
 def process_argv(pid: int) -> list[str] | None:
-    """the process's argv with its real boundaries, from macOS KERN_PROCARGS2; ps joins them."""
+    """the process's argv with its real boundaries (macOS KERN_PROCARGS2 or Linux /proc/<pid>/cmdline)."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                raw = f.read()
+        except OSError:
+            return None
+        if not raw:
+            return None
+        parts = raw.rstrip(b"\0").split(b"\0")
+        return [a.decode("utf-8", "replace") for a in parts] if parts else None
+    if sys.platform != "darwin":
+        return None
     libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
     size = ctypes.c_size_t(0)
@@ -1096,7 +1145,17 @@ def process_argv(pid: int) -> list[str] | None:
 
 
 def executable_path(pid: int) -> str | None:
-    """the absolute path of the process's executable, from macOS proc_pidpath."""
+    """the absolute path of the process's executable (macOS proc_pidpath or Linux /proc/<pid>/exe)."""
+    if sys.platform.startswith("linux"):
+        try:
+            target = os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+        if not target or target.endswith(" (deleted)"):
+            return None
+        return target
+    if sys.platform != "darwin":
+        return None
     libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
     buf = ctypes.create_string_buffer(4096)
     if libproc.proc_pidpath(pid, buf, ctypes.sizeof(buf)) <= 0:

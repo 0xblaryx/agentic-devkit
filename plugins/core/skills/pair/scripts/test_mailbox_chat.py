@@ -1643,6 +1643,44 @@ class AgyTest(StateTest):
         sent = self.fake.mailboxes[f"{SID}:{RIGHT}"]
         self.assertEqual(sent[-1]["body"], "[delivery coord] run 123 green")
 
+    def test_courier_drain_dedups_message_after_ack_failure_and_next_message(self):
+        self.register_codex(RIGHT)
+        self.mail("msg A")
+        fail_first_ack = {"armed": True}
+        orig_ctl = mc.agtermctl
+
+        def flaky_ctl(*args, **kwargs):
+            if args[:2] == ("msg", "ack") and fail_first_ack["armed"]:
+                fail_first_ack["armed"] = False
+                raise mc.ChatError("transient ack error")
+            return orig_ctl(*args, **kwargs)
+
+        with mock.patch.object(mc, "agtermctl", side_effect=flaky_ctl):
+            with self.assertRaises(mc.ChatError):
+                mc.Courier(SID, RIGHT).deliver("codex")
+            queued = [c for c in self.fake.calls if c[1] == "queue"]
+            self.assertEqual(len(queued), 1)
+            # Second message B arrives while A is still unacked; A must NOT be queued again!
+            self.mail("msg B")
+            count = mc.Courier(SID, RIGHT).deliver("codex")
+            self.assertEqual(count, 1)
+            queued = [c for c in self.fake.calls if c[1] == "queue"]
+            self.assertEqual(len(queued), 2)
+            self.assertIn("msg A", queued[0][-1])
+            self.assertIn("msg B", queued[1][-1])
+
+
+class LinuxProcTest(unittest.TestCase):
+    def test_linux_proc_argv_and_exe(self):
+        with mock.patch.object(mc.sys, "platform", "linux"), \
+                mock.patch("builtins.open", mock.mock_open(read_data=b"/usr/local/bin/codex\x00--no-daemon\x00")), \
+                mock.patch("os.readlink", return_value="/usr/local/bin/codex"):
+            self.assertEqual(mc.process_argv(1234), ["/usr/local/bin/codex", "--no-daemon"])
+            self.assertEqual(mc.executable_path(1234), "/usr/local/bin/codex")
+        with mock.patch.object(mc.sys, "platform", "linux"), \
+                mock.patch("os.readlink", return_value="/usr/local/bin/codex (deleted)"):
+            self.assertIsNone(mc.executable_path(1234))
+
 
 if __name__ == "__main__":
     unittest.main()
