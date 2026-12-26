@@ -106,6 +106,9 @@ class ActionTests(unittest.TestCase):
             return json.dumps(dict(result=dict(tree=dict(workspaces=[dict(id="ws1", sessions=self.tree_sessions)]))))
         if args[0] == "ssh":
             cmd = args[-1]
+            if "trustedWorkspaces" in cmd:
+                self.event("pretrust")
+                return ""
             if " accepted " in cmd:
                 self.event("accepted_check")
                 if not self.accepted_on_remote:
@@ -128,6 +131,7 @@ class ActionTests(unittest.TestCase):
         self.assertTrue(command.startswith("cd /tmp/task/checkout && codex login status && AGENT_HANDOFF_PROVIDER=codex exec codex "), command)
         self.assertIn(" bind ", command)
         self.assertIn(" accept ", command)
+        self.assertLess(self.events.index("pretrust"), self.events.index("launch"))
         self.assertLess(self.events.index("verify"), self.events.index("release"))
         self.assertLess(self.events.index("release"), self.events.index("move_row"))
         self.assertLess(self.events.index("select_row"), self.events.index("close"))

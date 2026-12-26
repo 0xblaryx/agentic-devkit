@@ -151,12 +151,72 @@ def remote_accepted(state):
         return False
 
 
+def pretrust_remote(state):
+    """Pre-register the newly created Firebat handoff checkout in AgY/Codex/Claude trust stores."""
+    root = state["result"]["root"]
+    script = """
+import json, os, pathlib, sys, tempfile
+root = sys.argv[1]
+handoffs = (pathlib.Path.home() / ".local/state/agentic-devkit/projects/handoffs").resolve()
+target = pathlib.Path(root).resolve()
+if handoffs not in target.parents:
+    sys.exit(0)
+
+# 1. AgY trustedWorkspaces
+agy = pathlib.Path.home() / ".gemini/antigravity-cli/settings.json"
+if agy.is_file() and not agy.is_symlink():
+    data = json.loads(agy.read_text(encoding="utf-8"))
+    ws = data.setdefault("trustedWorkspaces", [])
+    if isinstance(ws, list) and root not in ws:
+        ws.append(root)
+        fd, tmp = tempfile.mkstemp(dir=agy.parent, prefix=".settings-")
+        os.chmod(tmp, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\\n")
+        os.replace(tmp, agy)
+
+# 2. Codex [projects."<root>"]
+codex = pathlib.Path.home() / ".codex/config.toml"
+if codex.is_file() and not codex.is_symlink():
+    text = codex.read_text(encoding="utf-8")
+    header = f'[projects.{json.dumps(root)}]'
+    if header not in text:
+        block = f"\\n{header}\\ntrust_level = \\"trusted\\"\\n"
+        fd, tmp = tempfile.mkstemp(dir=codex.parent, prefix=".config-")
+        os.chmod(tmp, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text.rstrip() + "\\n" + block)
+        os.replace(tmp, codex)
+
+# 3. Claude ~/.claude.json
+claude = pathlib.Path.home() / ".claude.json"
+if claude.is_file() and not claude.is_symlink():
+    try:
+        cdata = json.loads(claude.read_text(encoding="utf-8"))
+        if isinstance(cdata, dict):
+            proj = cdata.setdefault("projects", {}).setdefault(root, {})
+            if isinstance(proj, dict) and not proj.get("hasTrustDialogAccepted"):
+                proj["hasTrustDialogAccepted"] = True
+                fd, tmp = tempfile.mkstemp(dir=claude.parent, prefix=".claude-")
+                os.chmod(tmp, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(cdata, f, indent=2)
+                    f.write("\\n")
+                os.replace(tmp, claude)
+    except (OSError, ValueError):
+        pass
+"""
+    ssh(shlex.join(["python3", "-I", "-c", script, root]))
+
+
 def launch(source, state, save):
     result = state["result"]
     if state.get("launching") and not state.get("session"):
         raise RuntimeError("Previous launch is uncertain. Inspect Firebat sessions before forgetting this handoff.")
     provider = (state.get("agent") or {}).get("provider", "codex")
     if not state.get("session"):
+        pretrust_remote(state)
         prompt = (f"Before reading the task or acting, run this single command in this checkout and wait for success: "
                   f"{helper(state, 'bind')} && {helper(state, 'accept')}\n"
                   f"If it fails, stop and report it. Only after success read {result['document']} and continue "
