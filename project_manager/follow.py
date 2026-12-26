@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -14,6 +15,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 POLL_SECONDS = 30
 ERRORS = (ValueError, OSError, subprocess.SubprocessError)
+CODEX_VALUE_FLAGS = frozenset({
+    "-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
+    "-i", "--image", "-m", "--model", "--local-provider", "-p", "--profile",
+    "-s", "--sandbox", "-C", "--cd", "--add-dir", "-a", "--ask-for-approval",
+})
 
 
 def parse(job):
@@ -23,9 +29,11 @@ def parse(job):
     return match.groups()
 
 
-def command(*args):
-    return subprocess.run(args, capture_output=True, text=True, check=True, timeout=20,
-                          env=dict(os.environ, GH_PROMPT_DISABLED="1")).stdout
+def command(*args, env=None):
+    merged = dict(os.environ, GH_PROMPT_DISABLED="1")
+    if env:
+        merged.update(env)
+    return subprocess.run(args, capture_output=True, text=True, check=True, timeout=20, env=merged).stdout
 
 
 def status(job):
@@ -40,6 +48,126 @@ def status(job):
         return conclusion
 
 
+def _mailbox_state_dir():
+    override = os.environ.get("MAILBOX_STATE_DIR")
+    if override:
+        return Path(override)
+    pw_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    if sys.platform == "darwin":
+        return pw_dir / "Library/Application Support/agterm-mailbox-chat"
+    return pw_dir / ".local/state/agterm-mailbox-chat"
+
+
+def _read_json_file(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _proc_env(pid):
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        raw = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return None
+    env = {}
+    for entry in raw.split(b"\0"):
+        if b"=" in entry:
+            key, val = entry.split(b"=", 1)
+            env[key.decode("utf-8", "replace")] = val.decode("utf-8", "replace")
+    return env
+
+
+def _is_codex_daemon(pid):
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    if not raw:
+        return False
+    argv = [a.decode("utf-8", "replace") for a in raw.rstrip(b"\0").split(b"\0")]
+    i = 1
+    while i < len(argv) and argv[i].startswith("-"):
+        i += 2 if argv[i] in CODEX_VALUE_FLAGS else 1
+    return i < len(argv) and argv[i] == "app-server"
+
+
+def matching_receiver(binding, pinned=None):
+    """Return live matching mailbox receiver metadata for a pane-bound handoff, or None."""
+    if not isinstance(binding, dict):
+        return None
+    session, pane = binding.get("session"), binding.get("pane")
+    if not session or not pane:
+        return None
+    provider = binding.get("provider", "codex")
+    state_dir = _mailbox_state_dir()
+    rec = None
+    if provider == "codex":
+        reg = _read_json_file(state_dir / f"codex-{pane}.json")
+        if not reg or reg.get("session") != session or not reg.get("thread"):
+            return None
+        pid = reg.get("pid")
+        if not _pid_alive(pid) or _is_codex_daemon(pid):
+            return None
+        rec = dict(provider="codex", id=str(reg["thread"]), pid=pid)
+    elif provider == "agy":
+        reg = _read_json_file(state_dir / f"agy-{pane}.json")
+        if not reg or reg.get("session") != session or not reg.get("conversation"):
+            return None
+        pid = reg.get("pid")
+        if not _pid_alive(pid):
+            return None
+        rec = dict(
+            provider="agy",
+            id=str(reg["conversation"]),
+            pid=pid,
+            busy=(state_dir / f"agy-{pane}.busy").exists(),
+            endpoint=bool(reg.get("endpoint")),
+        )
+    elif provider == "claude":
+        reg = _read_json_file(state_dir / f"claude-{pane}.json")
+        if not reg:
+            return None
+        pid = reg.get("pid")
+        if not _pid_alive(pid):
+            return None
+        rec = dict(provider="claude", id=f"pid:{pid}", pid=pid)
+    else:
+        return None
+
+    env = _proc_env(rec["pid"])
+    if env is None and sys.platform.startswith("linux"):
+        return None
+    if env is not None:
+        if env.get("AGTERM_SESSION_ID") != session or env.get("AGTERM_PANE_ID") != pane:
+            return None
+        if binding.get("shell_bind"):
+            if env.get("AGENT_HANDOFF_ROLE") != "writer" or env.get("AGENT_HANDOFF_TOKEN") != binding.get("token"):
+                return None
+
+    if pinned is not None:
+        if rec["provider"] != pinned.get("provider") or rec["id"] != pinned.get("id"):
+            return None
+    return rec
+
+
 def _agterm_target(binding):
     ctl = shutil.which("agtermctl") or "/home/dev/.local/bin/agtermctl"
     session, pane = binding.get("session"), binding.get("pane")
@@ -48,6 +176,51 @@ def _agterm_target(binding):
     sock = binding.get("socket") or os.environ.get("AGTERM_SOCKET")
     extra = ["--socket", sock] if sock else []
     return ctl, session, (pane, extra)
+
+
+def _mailbox_chat_bin():
+    return shutil.which("mailbox-chat.py") or "/home/dev/.local/bin/mailbox-chat.py"
+
+
+def _wake_receiver(binding, rec):
+    """Trigger the receiver's registered wake path without resending mail."""
+    if not rec:
+        return
+    provider = rec.get("provider")
+    if provider == "agy":
+        if rec.get("busy") or not rec.get("endpoint"):
+            return
+    elif provider != "codex":
+        return
+    session, pane = binding.get("session"), binding.get("pane")
+    if not session or not pane:
+        return
+    env = {"AGTERM_SESSION_ID": session, "AGTERM_PANE_ID": pane}
+    if binding.get("socket"):
+        env["AGTERM_SOCKET"] = binding["socket"]
+    try:
+        command(_mailbox_chat_bin(), "deliver", "--pane", pane, env=env)
+    except ERRORS:
+        pass
+
+
+def _message_acked(binding, message_id):
+    """Return True when message_id is confirmed absent from the pane's unread mailbox."""
+    ctl, session, meta = _agterm_target(binding)
+    if not ctl or not session:
+        return False
+    pane, extra = meta
+    raw = command(ctl, "msg", "read", "--json", "--as", f"{session}:{pane}", *extra)
+    data = json.loads(raw)
+    result = data.get("result") if isinstance(data, dict) else None
+    if not isinstance(result, dict):
+        raise ValueError("Invalid msg read response")
+    messages = result.get("messages") or []
+    ids = {str(m.get("id")) for m in messages if isinstance(m, dict) and m.get("id") is not None}
+    if str(message_id) in ids:
+        return False
+    # If more than one page remains unread, the message may sit behind the oldest page.
+    return not result.get("remaining")
 
 
 def announce(binding, message):
@@ -68,16 +241,22 @@ def notify(binding, message):
     """Deliver post-accept completion notice out-of-band (never types into a PTY)."""
     if isinstance(binding, str):
         binding = {"provider": "codex", "thread": binding}
-    provider = binding.get("provider", "codex")
-    if provider == "codex":
-        command("codex", "queue", "--thread", binding["thread"], "--message", message)
-        return
     ctl, session, meta = _agterm_target(binding)
-    if not ctl or not session:
-        raise ValueError("Missing agterm session identity")
-    pane, extra = meta
-    command(ctl, "msg", "send", message, "--to", f"{session}:{pane}", *extra)
-    announce(binding, message)
+    if ctl and session:
+        pane, extra = meta
+        raw = command(ctl, "msg", "send", message, "--to", f"{session}:{pane}", "--json", *extra)
+        data = json.loads(raw)
+        result = data.get("result") if isinstance(data, dict) else None
+        msg_id = (result or {}).get("messageID") or (result or {}).get("id")
+        if not msg_id:
+            raise ValueError("Missing agterm messageID")
+        announce(binding, message)
+        return str(msg_id)
+    provider = binding.get("provider", "codex")
+    if provider == "codex" and binding.get("thread"):
+        command("codex", "queue", "--thread", binding["thread"], "--message", message)
+        return None
+    raise ValueError("Missing agterm session identity")
 
 
 def is_accepted_file():
@@ -85,19 +264,89 @@ def is_accepted_file():
     return receipt.is_file() and not receipt.is_symlink()
 
 
-def check(pending, binding, persist=None):
+def check(pending, binding, persist=None, *, completed=None, sent=None, receiver_box=None):
+    pane_bound = isinstance(binding, dict) and bool(binding.get("session") and binding.get("pane"))
+    if not pane_bound:
+        for job in pending.copy():
+            try:
+                result = status(job)
+                if result:
+                    notify(binding, f"[background done] GitHub Actions {job} finished with {result}. Inspect the run.")
+                else:
+                    continue
+            except ERRORS:
+                continue
+            pending.remove(job)
+            if persist:
+                persist()
+        return
+
+    completed = {} if completed is None else completed
+    sent = {} if sent is None else sent
+    receiver_box = {} if receiver_box is None else receiver_box
+
+    # Pin the initial matching writer receiver as soon as it registers, even before any job finishes,
+    # so a subsequent /clear or conversation swap cannot hijack the first completion.
+    if receiver_box.get("pinned") is None:
+        early_rec = matching_receiver(binding)
+        if early_rec is not None:
+            receiver_box["pinned"] = {"provider": early_rec["provider"], "id": early_rec["id"], "pid": early_rec["pid"]}
+            if persist:
+                persist()
+
     for job in pending.copy():
         try:
-            result = status(job)
-            if result:
-                notify(binding, f"[background done] GitHub Actions {job} finished with {result}. Inspect the run.")
-            else:
+            if job not in completed:
+                result = status(job)
+                if not result:
+                    continue
+                completed[job] = result
+                if persist:
+                    persist()
+            result = completed[job]
+            rec = matching_receiver(binding, pinned=receiver_box.get("pinned"))
+            if rec is None:
                 continue
+            if receiver_box.get("pinned") is None:
+                receiver_box["pinned"] = {"provider": rec["provider"], "id": rec["id"], "pid": rec["pid"]}
+                if persist:
+                    persist()
+            entry = sent.get(job)
+            if rec.get("provider") == "codex":
+                # Deliver directly to the verified, pinned Codex thread so unread pane-mailbox mail
+                # can never be drained into a different thread after /clear.
+                msg = f"[background done] GitHub Actions {job} finished with {result}. Inspect the run."
+                command("codex", "queue", "--thread", rec["id"], "--message", msg)
+                announce(binding, msg)
+                pending.remove(job)
+                completed.pop(job, None)
+                if persist:
+                    persist()
+                continue
+            if entry is None:
+                # Idle AgY without a registered agentapi endpoint cannot be woken; hold durably.
+                if rec.get("provider") == "agy" and not rec.get("busy") and not rec.get("endpoint"):
+                    continue
+                msg = f"[background done] GitHub Actions {job} finished with {result}. Inspect the run."
+                msg_id = notify(binding, msg)
+                entry = {"id": msg_id, "receiver": rec["id"]}
+                sent[job] = entry
+                if persist:
+                    persist()
+                _wake_receiver(binding, rec)
+            else:
+                if entry.get("receiver") != rec["id"]:
+                    continue
+                if not _message_acked(binding, entry["id"]):
+                    _wake_receiver(binding, rec)
+            if _message_acked(binding, entry["id"]) and matching_receiver(binding, pinned=receiver_box.get("pinned")):
+                pending.remove(job)
+                sent.pop(job, None)
+                completed.pop(job, None)
+                if persist:
+                    persist()
         except ERRORS:
             continue
-        pending.remove(job)
-        if persist:
-            persist()
 
 
 def write(name, value):
@@ -138,20 +387,25 @@ def identity(token):
 def caller(token):
     if Path.cwd() != _checkout_path():
         raise ValueError("Register from the handoff checkout")
-    value = (os.environ.get("CODEX_THREAD_ID") or os.environ.get("AGY_CONVERSATION_ID")
-             or os.environ.get("AGENT_CONVERSATION_ID") or os.environ.get("AGTERM_SESSION_ID"))
-    if not value:
-        raise ValueError("Missing agent conversation identity")
     provider = os.environ.get("AGENT_HANDOFF_PROVIDER", "codex")
     if provider not in {"codex", "agy", "claude", "cursor-agent", "grok", "qwen"}:
         raise ValueError("Unsupported agent provider")
-    session = os.environ.get("AGTERM_SESSION_ID") if provider != "codex" else None
-    pane = os.environ.get("AGTERM_PANE_ID") if provider != "codex" else None
-    if provider != "codex" and (not session or not pane):
+    codex_thread = os.environ.get("CODEX_THREAD_ID")
+    shell_bind = os.environ.get("AGENT_HANDOFF_SHELL_BIND") == "1"
+    value = (codex_thread or os.environ.get("AGY_CONVERSATION_ID")
+             or os.environ.get("AGENT_CONVERSATION_ID") or os.environ.get("AGTERM_SESSION_ID"))
+    if not value:
+        raise ValueError("Missing agent conversation identity")
+    use_agterm = shell_bind or provider != "codex" or not codex_thread
+    session = os.environ.get("AGTERM_SESSION_ID") if use_agterm else None
+    pane = os.environ.get("AGTERM_PANE_ID") if use_agterm else None
+    if use_agterm and (not session or not pane):
         raise ValueError("Missing agterm session identity")
     record = dict(identity(token), thread=str(uuid.UUID(value)), provider=provider,
                   session=session, pane=pane)
-    if provider != "codex" and os.environ.get("AGTERM_SOCKET"):
+    if shell_bind:
+        record["shell_bind"] = True
+    if use_agterm and os.environ.get("AGTERM_SOCKET"):
         record["socket"] = os.environ["AGTERM_SOCKET"]
     return record
 
@@ -174,6 +428,10 @@ def registration(token):
     expected = dict(identity(token), thread=thread,
                     provider=binding.get("provider", "codex"),
                     session=binding.get("session"), pane=binding.get("pane"))
+    if "shell_bind" in binding:
+        if not isinstance(binding["shell_bind"], bool):
+            raise ValueError("Invalid shell_bind flag")
+        expected["shell_bind"] = binding["shell_bind"]
     if "socket" in binding:
         expected["socket"] = binding["socket"]
     if binding != expected:
@@ -190,6 +448,12 @@ def state(binding):
         raise ValueError("Invalid monitor identity")
     if not isinstance(record["pending"], list) or not set(record["pending"]) <= set(binding["runs"]):
         raise ValueError("Invalid pending runs")
+    if "completed" in record and not isinstance(record["completed"], dict):
+        raise ValueError("Invalid completed state")
+    if "sent" in record and not isinstance(record["sent"], dict):
+        raise ValueError("Invalid sent state")
+    if "receiver" in record and record["receiver"] is not None and not isinstance(record["receiver"], dict):
+        raise ValueError("Invalid receiver state")
     return record
 
 
@@ -218,24 +482,47 @@ def supervise(token):
         binding = registration(token)
         prior = state(binding)
         pending = prior["pending"] if prior else binding["runs"].copy()
+        completed = dict(prior.get("completed") or {}) if prior else {}
+        sent = dict(prior.get("sent") or {}) if prior else {}
+        receiver_box = {"pinned": dict(prior["receiver"]) if prior and prior.get("receiver") else None}
         if not pending:
             return
         for job in pending:
-            status(job)
+            if job not in completed:
+                status(job)
         generation = uuid.uuid4().hex
         with (ROOT / generation).open("x") as lease:
             fcntl.flock(lease, fcntl.LOCK_EX)
 
             def persist():
-                write("monitor.json", dict(binding=binding, generation=generation, pending=pending))
+                payload = dict(binding=binding, generation=generation, pending=pending)
+                if completed:
+                    payload["completed"] = completed
+                if sent:
+                    payload["sent"] = sent
+                if receiver_box.get("pinned"):
+                    payload["receiver"] = receiver_box["pinned"]
+                write("monitor.json", payload)
 
             persist()
             announce(binding, "Firebat monitoring GitHub Actions: " + ", ".join(pending))
+            pane_bound = bool(binding.get("session") and binding.get("pane"))
+            next_poll = 0.0
             while pending:
                 if is_accepted_file():
-                    check(pending, binding, persist)
+                    if pane_bound and receiver_box.get("pinned") is None:
+                        rec = matching_receiver(binding)
+                        if rec is not None:
+                            receiver_box["pinned"] = {"provider": rec["provider"], "id": rec["id"], "pid": rec["pid"]}
+                            persist()
+                    now = time.monotonic()
+                    if now >= next_poll:
+                        check(pending, binding, persist, completed=completed, sent=sent, receiver_box=receiver_box)
+                        next_poll = time.monotonic() + POLL_SECONDS
                 if pending:
-                    time.sleep(POLL_SECONDS)
+                    fast = pane_bound and (not is_accepted_file() or receiver_box.get("pinned") is None)
+                    sleep_for = min(POLL_SECONDS, 0.5) if fast else POLL_SECONDS
+                    time.sleep(sleep_for)
         (ROOT / generation).unlink()
 
 
@@ -260,6 +547,23 @@ def accepted(token):
     receipt = ROOT / "registration/accepted.json"
     if not receipt.is_file() or receipt.is_symlink() or json.loads(receipt.read_text()) != record:
         raise ValueError("Takeover not yet accepted")
+    return binding
+
+
+def pinned(token):
+    """Verify takeover acceptance and that watched pane-bound receivers match their pinned target."""
+    binding = accepted(token)
+    if not binding["runs"] or not (binding.get("session") and binding.get("pane")):
+        return binding
+    record = state(binding)
+    if not record:
+        raise ValueError("Monitor state missing")
+    if not record["pending"]:
+        return binding
+    if not record.get("receiver"):
+        raise ValueError("Remote watcher receiver not pinned yet")
+    if matching_receiver(binding, pinned=record["receiver"]) is None:
+        raise ValueError("Remote watcher receiver no longer matches pinned conversation")
     return binding
 
 
@@ -328,7 +632,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         commands = {"bind": bind, "supervise": supervise, "takeover": takeover, "verify": verify,
-                    "release": release, "accept": accept, "accepted": accepted}
+                    "release": release, "accept": accept, "accepted": accepted, "pinned": pinned}
         commands[sys.argv[1]](sys.argv[2])
     except (KeyError, TypeError, IndexError, *ERRORS) as error:
         if sys.argv[1:2] == ["release"]:

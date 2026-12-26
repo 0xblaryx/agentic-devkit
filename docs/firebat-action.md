@@ -80,10 +80,38 @@ key=$(printf %s "$HANDOFF_ID" | sha256sum | cut -d' ' -f1)
 ls -la "${XDG_STATE_HOME:-$HOME/.local/state}/agentic-devkit/projects/handoffs/$key"
 ```
 
-`transfer.json` records the verified copy. The new Codex process receives write access to the checkout and a private
-`registration` directory. Its `binding.json` identifies the remote conversation. `monitor.json` tracks pending workflow IDs. The action
-checks the running monitor's lock before retiring any local watcher.
-A leftover file alone cannot establish readiness.
+`transfer.json` records the verified copy. Before starting the remote agent
+CLI, the Firebat launch shell runs `follow.py bind` and `follow.py accept`
+with `AGENT_HANDOFF_SHELL_BIND=1` inside the bound remote pane, writing
+`registration/binding.json` (`session`, `pane`, `token`, `provider`) and
+waiting for Mac release. `monitor.json` tracks pending GitHub workflow IDs
+and durable delivery state. The action checks both the running monitor's lock
+and the live remote `accept` gate process in the bound pane before retiring
+any local watcher. A leftover file alone cannot establish readiness.
+
+`registration/accepted.json` proves that takeover authorization succeeded in
+the bound remote pane — not that the remote agent CLI booted cleanly. After
+release, `devkit-move-task` verifies the live writer process in that bound
+pane (`AGENT_HANDOFF_ROLE=writer`, `AGENT_HANDOFF_TOKEN`, `AGTERM_SESSION_ID`,
+`AGTERM_PANE_ID`, and process generation) before launching any paired peer or
+closing the local row. If the remote CLI fails to start (for example, exit
+127 or auth failure) or exits before close, the local row stays open and the
+journal remains in `accepted` state with **Reconcile & resume** available.
+Note that **Reconcile & resume** re-checks the bound writer process
+(`AGENT_HANDOFF_ROLE=writer` + `AGENT_HANDOFF_TOKEN`), so starting the CLI
+manually in the fallback shell will not satisfy the automated probe — if the
+launched CLI exited and you prefer to continue manually in the Firebat
+terminal, verify the Firebat checkout and choose **Clear record only** on Mac
+(or close the Firebat session and start a fresh transfer).
+
+If the pre-release `accept` gate times out or is interrupted before release,
+reopening **Move task to Firebat** first verifies via SSH that neither
+`release.json` nor `accepted.json` exists and that the bound pane is idle,
+then offers **Restart Firebat gate** in the same pane (`agtermctl session
+restart --pane-id`), preserving the bound pane ID and any active remote
+watcher monitor. If SSH or receipt state is uncertain, recovery stops with
+the journal intact. Transfers with GitHub watchers withhold **Cancel & clear
+record** during missing-gate recovery so retired watchers are never abandoned.
 
 ## Watchers and runners
 
@@ -94,26 +122,40 @@ may be invisible. Leave unrelated work running on a powered Mac.
 
 For GitHub Actions, use `codex-notify-on-exit` to launch
 `gh run watch RUN -R OWNER/REPO --interval N --exit-status` directly.
-Firebat needs authenticated `gh` and `codex` on its noninteractive SSH path.
-Review the repository and run ID before confirming. The helper checks GitHub
-access and queues a registration notice. The Mac verifies the remote thread
-and monitor, retires one matching local watcher at a time and confirms exit.
-The workflow itself keeps running. Only the repository, run ID and outcome
-are used for remote monitoring. Keep logs outside the checkout. Review
-arbitrary filenames and commits for secrets before approving the Git copy.
-Include any follow-up instructions in your summary.
+Transferring active GitHub watchers requires an auto-wakeable Firebat
+receiver (`codex` or `claude`), authenticated `gh`, `mailbox-chat.py` on
+`PATH`, the provider's mailbox hook (`codex-hook` or `claude-hook`), and
+`agterm-mailbox-bridge.service` for Codex; watched Codex sessions always
+launch with `--no-daemon`. (AgY does not auto-register its idle doorbell
+endpoint, so active watcher transfers are rejected for AgY until supported.)
+Review the repository and run ID before confirming. The Mac checks Firebat
+receiver capability before retiring local watchers, verifies the remote
+accept gate and monitor, retires one matching local watcher at a time and
+confirms exit. The workflow itself keeps running. Only the repository, run ID
+and outcome are used for remote monitoring. Keep logs outside the checkout.
+Review arbitrary filenames and commits for secrets before approving the Git
+copy.
 
 The source agent provider is preserved on Firebat while native conversation
-history stays local unless you explicitly opt in to include redacted transcript
-excerpts in `HANDOFF.md`. No handoff prompts or monitor notices are typed into
-live panes; post-accept GitHub run completions are delivered out-of-band via
-`codex queue` or `agtermctl msg send`.
+history stays local (a redacted transcript excerpt is included in
+`HANDOFF.md` by default). No handoff prompts or monitor notices are typed
+into live panes; post-accept GitHub run completions are held durably in
+`monitor.json` until the bound writer receiver registers and is pinned right
+after acceptance (which `devkit-move-task` verifies for watched moves before
+declaring takeover ready). For Codex, completions are delivered directly to
+the pinned thread via `codex queue --thread <id>` so a later `/clear` cannot
+drain an unread notice into a new thread. For Claude, receiver identity is
+PID-based (rejecting a restarted process/pane, though same-PID conversation
+switches such as `/clear` are not isolated by conversation ID); completions
+are sent once with `messageID` retained and cleared from `pending` only after
+confirmed acknowledgement.
 
 If registration times out or a trust prompt remains open, keep the Mac
 awake. Resolve it and resume verification from the original pane. Monitoring
 retries temporary errors every 30 seconds. A Firebat reboot can interrupt
-monitoring. A crash between queuing a notice and recording delivery can
-duplicate a notification.
+monitoring. If the remote pane is restarted with a different thread or
+conversation, the monitor refuses to misroute pending completions to the
+unrelated session.
 
 ## Lineika benchmarks
 

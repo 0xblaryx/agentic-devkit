@@ -400,6 +400,19 @@ def expect_drain(job, run_folder, nonce):
         tmp.unlink(missing_ok=True)
 
 
+def github_retired(session, pane, job):
+    """Return True only when a signalled GitHub watcher worker, child, and marker are all gone."""
+    if not isinstance(job, dict) or job.get("kind") != "github":
+        return False
+    pid = job.get("pid")
+    child = job.get("child")
+    if job in inventory(session, pane):
+        return False
+    table = _processes()
+    return (pid not in table and child not in table
+            and not (ACTIVE_ROOT / session / f"{pid}.json").exists())
+
+
 def cancel_github(session, pane, job):
     if job.get("kind") != "github" or job not in inventory(session, pane):
         return False
