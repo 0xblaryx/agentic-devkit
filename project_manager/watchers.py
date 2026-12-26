@@ -1,5 +1,6 @@
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -8,13 +9,15 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import checkpoint
+from . import checkpoint, handoff
 from .core import ProjectError
 
 
 STOP_SECONDS = 8
+AGENTS = ("codex", "claude", "agy", "cursor-agent", "agent", "grok", "qwen")
 ACTIVE_ROOT = Path(tempfile.gettempdir()) / "codex-notify-active"
 STATE_ROOT = Path(tempfile.gettempdir()) / "agterm-watchers"
+MAILBOX_STATE = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Application Support/agterm-mailbox-chat"
 WORKER = Path.home() / ".local/bin/codex-notify-on-exit"
 GITHUB = re.compile(r"(?:/\S+/)?gh run watch ([1-9][0-9]*) -R "
                     r"([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*) --interval [1-9][0-9]* --exit-status")
@@ -156,14 +159,17 @@ def _infrastructure(pid, exe):
     cmd = _command(pid)
     if exe == "node":
         return bool(re.fullmatch(
-            r"\S+ \S*/(?:shadcn(?:-vue)?/dist/index\.js mcp|"
-            r"chrome-devtools-mcp/(?:build/src/index|out/Default/gen/src/telemetry/watchdog/main)\.js(?: .*)?|"
+            r"\S+ \S*/(?:(?:shadcn(?:-vue)?/dist/index\.js|node_modules/\.bin/shadcn(?:-vue)?) mcp|"
+            r"(?:chrome-devtools-mcp/(?:build/src/(?:index|bin/chrome-devtools-mcp)|"
+            r"out/Default/gen/src/(?:bin/chrome-devtools-mcp|telemetry/watchdog/main))\.js|"
+            r"node_modules/\.bin/chrome-devtools-mcp)(?: .*)?|"
             r"agentic-devkit/adapters/_lib/mcp-sse\.mjs https?://127\.0\.0\.1:\d+/\S*|"
-            r"@mobilenext/mobile-mcp/lib/index\.js)", cmd))
+            r"(?:@mobilenext/mobile-mcp/lib/index\.js|node_modules/\.bin/mcp-server-mobile))", cmd))
     if re.match(r"\S+ -(?:c|m)(?: |$)", cmd):
         return False
     return bool(re.search(r"/(?:lazy_browser[-\w]*\.py|quotio-statusline\.py|devkit-projects mcp|"
-                          r"agterm-harness-hook\.py|chrome-devtools-mcp(?:/build/src/index\.js)?)(?: |$)", cmd))
+                          r"agterm-harness-hook\.py|mailbox-chat\.py (?:claude|agy|codex|copilot)-hook|"
+                          r"chrome-devtools-mcp(?:/build/src/index\.js)?)(?: |$)", cmd))
 
 
 def _target(pid, table):
@@ -191,8 +197,7 @@ def inventory(session, pane):
     if leader not in table:
         raise ProjectError("The local pane changed. Keep the Mac awake.")
     local = _descendants(leader, table)
-    agents = ("codex", "claude", "agy", "cursor-agent", "grok", "qwen")
-    if Path(table[leader][3]).name.lstrip("-") not in (*agents, "zsh", "bash", "sh", "fish", "login"):
+    if Path(table[leader][3]).name.lstrip("-") not in (*AGENTS, "zsh", "bash", "sh", "fish", "login"):
         local.add(leader)
     state = STATE_ROOT / session
     jobs = [*_hooks(state, table), *_hooks(state / "panes" / pane, table)]
@@ -228,12 +233,147 @@ def inventory(session, pane):
     for pid in local - covered:
         parent, _, start, command = table[pid]
         exe = command if command.startswith("npm exec ") else Path(command).name.lstrip("-")
-        if parent == leader and exe in agents:
+        if parent == leader and exe in AGENTS:
             continue
         if _infrastructure(pid, exe):
             continue
         jobs.append(dict(kind="runner", pid=pid, lstart=start, **_target(pid, table)))
     return sorted(jobs, key=lambda item: (item["pid"], item["kind"]))
+
+
+def mailbox_busy(pane):
+    """Return True when a live mailbox-chat receiver marks `pane` busy."""
+    if not pane or not re.fullmatch(r"[\w.-]+", pane, re.ASCII):
+        return False
+    table = None
+    for prefix in ("claude", "agy"):
+        busy_file = MAILBOX_STATE / f"{prefix}-{pane}.busy"
+        if not busy_file.exists() or busy_file.is_symlink():
+            continue
+        record = _read(MAILBOX_STATE / f"{prefix}-{pane}.json")
+        pid = record.get("pid")
+        if type(pid) is not int or pid <= 1:
+            continue
+        if table is None:
+            table = _processes()
+        if pid in table:
+            return True
+    return False
+
+
+def local_drain_eligible(path, pid):
+    """Verify Lineika benchmark drain eligibility strictly locally (no SSH)."""
+    root = Path(handoff._git(path, "rev-parse", "--show-toplevel")).resolve()
+    head = handoff._git(root, "rev-parse", "HEAD")
+    dirty = handoff._git(root, "status", "--porcelain=v1", "--untracked-files=normal")
+    if dirty:
+        raise ProjectError("Drain requires a clean local Lineika checkout.")
+    folder, nonce = checkpoint.active(root, head, pid)
+    return root, head, folder, nonce
+
+
+def stoppable_jobs(session, pane, *, protected_pids=()):
+    """Build a positive ownership list of uniquely pane-owned non-agent jobs safe to stop.
+
+    Never includes pid<=1, pid=0 sentinels, external --watch-pid targets, detached watchers,
+    GitHub gh-run-watch workers/children, pane leaders, direct agents, or MCP infrastructure.
+    """
+    if any(not value or value in (".", "..") or not re.fullmatch(r"[\w.-]+", value, re.ASCII)
+           for value in (session, pane)):
+        raise ProjectError("Invalid watcher pane")
+    leader = _leader(session, pane)
+    table = _processes()
+    if leader not in table:
+        raise ProjectError("The local pane changed. Keep the Mac awake.")
+    local = _descendants(leader, table)
+    protected = {leader, os.getpid(), *protected_pids}
+    for job in inventory(session, pane):
+        if job.get("kind") == "github":
+            protected.add(job["pid"])
+            if job.get("child"):
+                protected.add(job["child"])
+            protected.update(_descendants(job["pid"], table))
+    results = []
+    for pid in sorted(local):
+        if pid <= 1 or pid in protected:
+            continue
+        parent, pgid, start, command = table[pid]
+        exe = command if command.startswith("npm exec ") else Path(command).name.lstrip("-")
+        if parent == leader and exe in AGENTS:
+            continue
+        if _infrastructure(pid, exe):
+            continue
+        results.append(dict(
+            pid=pid, ppid=parent, pgid=pgid, lstart=start, exe=exe,
+            label=f"PID {pid}: {Path(exe).name}",
+        ))
+    return results
+
+
+def stop_local(session, pane, *, agent=None, interrupt_agent=False, protected_pids=(),
+               term_seconds=5.0, interrupt_seconds=8.0):
+    """Stop verified pane-owned non-agent jobs (SIGTERM->SIGKILL) and optionally SIGINT a pinned agent."""
+    leader = _leader(session, pane)
+    targets = stoppable_jobs(session, pane, protected_pids=protected_pids)
+    if targets:
+        table = _processes()
+        local = _descendants(leader, table)
+        validated = {}
+        for item in targets:
+            pid = item["pid"]
+            info = table.get(pid)
+            if not info or pid <= 1 or pid not in local or info[2] != item["lstart"]:
+                continue
+            validated[pid] = (info[1], info[2], info[3])
+        pgid_members = {}
+        for pid, (_, pgid, *_) in table.items():
+            pgid_members.setdefault(pgid, set()).add(pid)
+        signaled_pgids = set()
+        for pid, (pgid, _, _) in validated.items():
+            if pgid > 1 and pgid not in signaled_pgids and pgid_members.get(pgid) and pgid_members[pgid] <= set(validated):
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                signaled_pgids.add(pgid)
+            elif pgid not in signaled_pgids:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        deadline = time.monotonic() + term_seconds
+        survivors = dict(validated)
+        while survivors and time.monotonic() < deadline:
+            table = _processes()
+            survivors = {
+                pid: meta for pid, meta in survivors.items()
+                if pid in table and table[pid][2] == meta[1]
+            }
+            if survivors:
+                time.sleep(0.2)
+        if survivors:
+            table = _processes()
+            for pid, (_, start, exe) in survivors.items():
+                info = table.get(pid)
+                if info and info[2] == start and info[3] == exe:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+            time.sleep(0.2)
+    interrupted = False
+    if interrupt_agent and agent and type(agent.get("pid")) is int and agent["pid"] > 1:
+        table = _processes()
+        info = table.get(agent["pid"])
+        if info and info[2] == agent.get("start"):
+            try:
+                os.kill(agent["pid"], signal.SIGINT)
+                interrupted = True
+            except (ProcessLookupError, PermissionError):
+                pass
+            if interrupted and interrupt_seconds > 0:
+                time.sleep(min(1.0, interrupt_seconds))
+    return dict(stopped=[item["pid"] for item in targets], interrupted=interrupted)
 
 
 def expect_drain(job, run_folder, nonce):

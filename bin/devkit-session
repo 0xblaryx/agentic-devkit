@@ -10,111 +10,23 @@ import subprocess
 import sys
 from urllib.parse import quote, unquote
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-MAX_BYTES = 4 * 1024 * 1024
-MAX_RECORDS = 2000
-MAX_SOURCES = 500
-TEXT_LIMIT = 700
-GENERATED = ("# AGENTS.md instructions", "<environment_context>", "<INSTRUCTIONS>",
-             "<system-reminder>", "Base directory for this skill:", "Chat from ", "[peer chat]")
-
-
-class RecoveryError(Exception):
-    pass
-
-
-def clean(value, limit=TEXT_LIMIT):
-    text = str(value)
-    text = re.sub(r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----", "[REDACTED PRIVATE KEY]", text, flags=re.S)
-    text = re.sub(r"(?i)\b(Bearer)\s+[^\s\"'<>]+", r"\1 [REDACTED]", text)
-    text = re.sub(r"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret)\s*[=:]\s*)[\"']?[^\s\"',;<>]+", r"\1[REDACTED]", text)
-    text = re.sub(r"\b(?:sk-[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b", "[REDACTED]", text)
-    text = re.sub(r"(https?://)[^\s/@]+:[^\s/@]+@", r"\1[REDACTED]@", text)
-    text = re.sub(r"\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]", "", text)
-    text = " ".join(text.split())
-    return text[:limit] + (" … [excerpt clipped]" if len(text) > limit else "")
-
-
-def within(root, value):
-    try:
-        path = Path(value).expanduser().resolve()
-        return path == root or root in path.parents
-    except (TypeError, ValueError, OSError):
-        return False
-
-
-def project_cwd(record):
-    if isinstance(record.get("cwd"), str):
-        return record["cwd"]
-    payload = record.get("payload")
-    if record.get("type") in {"session_meta", "turn_context"} and isinstance(payload, dict):
-        return payload.get("cwd")
-    params = record.get("params")
-    if isinstance(params, dict):
-        if isinstance(params.get("cwd"), str):
-            return params["cwd"]
-        update = params.get("update")
-        if isinstance(update, dict) and isinstance(update.get("cwd"), str):
-            return update["cwd"]
-    return None
-
-
-def read_records(path, warnings):
-    if path.suffix in {".db", ".zst"}:
-        warnings.append("SQLite/binary or compressed history is not decoded; supply an ordered JSONL transcript.")
-        return []
-    before = path.stat()
-    with path.open("rb") as stream:
-        clipped = before.st_size > MAX_BYTES
-        if clipped:
-            stream.seek(-MAX_BYTES, 2)
-            stream.readline()
-        data = stream.read(MAX_BYTES)
-    if clipped:
-        warnings.append("Earlier history omitted by the source byte cap; the original goal may be unavailable.")
-    raw_lines = data.splitlines()
-    if len(raw_lines) > MAX_RECORDS:
-        warnings.append("Earlier records omitted by the record cap.")
-        raw_lines = raw_lines[-MAX_RECORDS:]
-    records = []
-    malformed = 0
-    for raw in raw_lines:
-        try:
-            record = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
-            malformed += 1
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-        else:
-            malformed += 1
-    if malformed:
-        warnings.append(f"Skipped {malformed} malformed or unsupported records; the stream may be truncated.")
-    if path.suffix == ".txt":
-        warnings.append("Plain-text history has no verified role boundaries; export JSONL before recovering message content.")
-    after = path.stat()
-    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        warnings.append("The transcript changed during recovery; request a fresh snapshot before relying on its stopping point.")
-    return records
-
-
-def metadata(path):
-    if path.suffix in {".db", ".zst"}:
-        return {}
-    with path.open("rb") as stream:
-        data = stream.read(65536)
-    for raw in data.splitlines():
-        try:
-            record = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if not isinstance(record, dict):
-            continue
-        cwd = project_cwd(record)
-        if cwd:
-            payload = record.get("payload", {})
-            return {"cwd": cwd, "id": payload.get("id") if isinstance(payload, dict) else None}
-    return {}
+from project_manager.session_context import (
+    GENERATED,
+    MAX_BYTES,
+    MAX_RECORDS,
+    MAX_SOURCES,
+    RecoveryError,
+    TEXT_LIMIT,
+    clean,
+    extract,
+    metadata,
+    project_cwd,
+    read_records,
+    text_content,
+    within,
+)
 
 
 def candidate(path, project, scoped, warnings):
@@ -262,119 +174,6 @@ def discover(args, project):
         if examined > MAX_SOURCES:
             break
     return sorted(paths.values(), key=lambda item: (item["updated_at"], item["path"]), reverse=True), list(dict.fromkeys(warnings))
-
-
-def text_content(content):
-    if isinstance(content, str):
-        return content
-    if not isinstance(content, list):
-        return ""
-    return "\n".join(block.get("text", "") for block in content if isinstance(block, dict)
-                     and block.get("type") in {"text", "input_text", "output_text"} and isinstance(block.get("text"), str))
-
-
-def extract(records, tool, project, warnings):
-    turns = []
-    paths = set()
-    outcomes = []
-    stream_role = None
-    stream_text = ""
-    in_scope = not any(w.startswith(("Earlier history omitted", "Earlier records omitted")) for w in warnings)
-
-    def add(role, text):
-        if not text or not isinstance(text, str):
-            return
-        if role == "user":
-            stripped = text.lstrip()
-            if stripped.startswith(GENERATED):
-                return
-            match = re.fullmatch(r"\s*<user_query>(.*?)</user_query>\s*", text, re.S)
-            if match:
-                text = match.group(1)
-        cleaned = clean(text)
-        if cleaned and (not turns or turns[-1] != (role, cleaned)):
-            turns.append((role, cleaned))
-
-    def flush():
-        nonlocal stream_role, stream_text
-        if stream_role:
-            add(stream_role, stream_text)
-        stream_role, stream_text = None, ""
-
-    for record in records:
-        cwd = project_cwd(record)
-        if cwd:
-            scoped = within(project, cwd)
-            if scoped != in_scope:
-                flush()
-            in_scope = scoped
-        if not in_scope:
-            warnings.append("Out-of-scope or context-unknown records were omitted.")
-            continue
-        kind = record.get("type")
-        if kind == "compacted" or kind == "system" and record.get("subtype") == "compact_boundary":
-            warnings.append("The source contains a compaction boundary; earlier decisions may be missing.")
-        if tool == "grok":
-            params = record.get("params", {})
-            update = params.get("update", {}) if isinstance(params, dict) else {}
-            if not isinstance(update, dict):
-                continue
-            event = update.get("sessionUpdate")
-            role = {"user_message_chunk": "user", "agent_message_chunk": "assistant"}.get(event)
-            content = update.get("content", {})
-            if role and isinstance(content, dict) and content.get("type") == "text":
-                if stream_role != role:
-                    flush()
-                    stream_role = role
-                stream_text += content.get("text", "")
-            elif event in {"tool_call", "tool_call_update"}:
-                flush()
-                status = update.get("status")
-                if status in {"completed", "failed"}:
-                    outcomes.append({"tool": "Grok tool", "reported_status": status})
-            continue
-        if tool == "agy":
-            source_kind = record.get("source")
-            content = record.get("content")
-            if kind == "USER_INPUT" and source_kind == "USER_EXPLICIT" and isinstance(content, str):
-                req = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", content, re.S)
-                add("user", req.group(1) if req else content)
-            elif kind == "PLANNER_RESPONSE" and source_kind == "MODEL" and isinstance(content, str):
-                add("assistant", content)
-            continue
-        payload = record.get("payload", {}) if tool == "codex" else record
-        if not isinstance(payload, dict):
-            continue
-        if tool == "codex" and kind == "event_msg":
-            role = {"user_message": "user", "agent_message": "assistant"}.get(payload.get("type"))
-            if role:
-                add(role, payload.get("message", ""))
-            continue
-        message = payload.get("message", payload)
-        if not isinstance(message, dict):
-            continue
-        role = message.get("role", payload.get("role", kind))
-        if role not in {"user", "assistant"} or record.get("isMeta") or record.get("isSidechain"):
-            continue
-        if role == "assistant" and message.get("phase", payload.get("phase")) in {"analysis", "commentary"}:
-            continue
-        add(role, text_content(message.get("content")))
-        for block in message.get("content", []) if isinstance(message.get("content"), list) else []:
-            if not isinstance(block, dict) or block.get("type") != "tool_use":
-                continue
-            inputs = block.get("input", {})
-            if isinstance(inputs, dict):
-                path = inputs.get("file_path", inputs.get("path"))
-                if isinstance(path, str) and within(project, path):
-                    paths.add(str(Path(path).resolve()))
-    flush()
-    users = [text for role, text in turns if role == "user"]
-    reports = [text for role, text in turns if role == "assistant"]
-    return {"earliest_available_user_request": users[0] if users else None,
-            "latest_user_request": users[-1] if users else None,
-            "recent_assistant_reports": reports[-3:], "relevant_paths": sorted(paths)[:20],
-            "recorded_tool_outcomes": outcomes[-8:],
-            "open_work_and_next_action": "Derive from the bounded claims above, reconcile with current files, and state uncertainty; no semantic stopping point was inferred."}
 
 
 def current_state(project):

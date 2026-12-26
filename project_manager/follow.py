@@ -40,30 +40,49 @@ def status(job):
         return conclusion
 
 
+def _agterm_target(binding):
+    ctl = shutil.which("agtermctl") or "/home/dev/.local/bin/agtermctl"
+    session, pane = binding.get("session"), binding.get("pane")
+    if not session or not pane:
+        return None, None, None
+    sock = binding.get("socket") or os.environ.get("AGTERM_SOCKET")
+    extra = ["--socket", sock] if sock else []
+    return ctl, session, (pane, extra)
+
+
+def announce(binding, message):
+    """Best-effort passive status/HUD announcement (never types into any pane)."""
+    if not isinstance(binding, dict):
+        return
+    ctl, session, meta = _agterm_target(binding)
+    if not ctl or not session:
+        return
+    _, extra = meta
+    try:
+        command(ctl, "session", "hud", "open", "--target", session, "--hide-after", "10", message[:240], *extra)
+    except ERRORS:
+        pass
+
+
 def notify(binding, message):
+    """Deliver post-accept completion notice out-of-band (never types into a PTY)."""
     if isinstance(binding, str):
         binding = {"provider": "codex", "thread": binding}
     provider = binding.get("provider", "codex")
     if provider == "codex":
         command("codex", "queue", "--thread", binding["thread"], "--message", message)
         return
-    ctl = shutil.which("agtermctl") or "/home/dev/.local/bin/agtermctl"
-    session, pane = binding.get("session"), binding.get("pane")
-    if not session or not pane:
+    ctl, session, meta = _agterm_target(binding)
+    if not ctl or not session:
         raise ValueError("Missing agterm session identity")
-    target = ["--target", session, "--pane-id", pane]
-    sock = binding.get("socket") or os.environ.get("AGTERM_SOCKET")
-    if sock:
-        target += ["--socket", sock]
-    command(ctl, "session", "type", message, *target)
-    for attempt in range(3):
-        time.sleep(0.2)
-        try:
-            command(ctl, "session", "type", "\r", *target)
-            break
-        except ERRORS:
-            if attempt == 2:
-                raise
+    pane, extra = meta
+    command(ctl, "msg", "send", message, "--to", f"{session}:{pane}", *extra)
+    announce(binding, message)
+
+
+def is_accepted_file():
+    receipt = ROOT / "registration/accepted.json"
+    return receipt.is_file() and not receipt.is_symlink()
 
 
 def check(pending, binding, persist=None):
@@ -187,18 +206,18 @@ def supervise(token):
             return
         for job in pending:
             status(job)
-        thread = binding["thread"]
         generation = uuid.uuid4().hex
         with (ROOT / generation).open("x") as lease:
             fcntl.flock(lease, fcntl.LOCK_EX)
-            notify(binding, "Firebat is monitoring GitHub Actions " + ", ".join(pending) + ". Do not rerun these jobs.")
 
             def persist():
                 write("monitor.json", dict(binding=binding, generation=generation, pending=pending))
 
             persist()
+            announce(binding, "Firebat monitoring GitHub Actions: " + ", ".join(pending))
             while pending:
-                check(pending, binding, persist)
+                if is_accepted_file():
+                    check(pending, binding, persist)
                 if pending:
                     time.sleep(POLL_SECONDS)
         (ROOT / generation).unlink()
@@ -216,6 +235,16 @@ def authorization(binding):
     if record["binding"] != binding or not re.fullmatch("[0-9a-f]{32}", record["nonce"]):
         raise ValueError("Mismatched release")
     return record
+
+
+def accepted(token):
+    """Verify durable takeover acceptance against release nonce and active binding."""
+    binding = verify(token)
+    record = authorization(binding)
+    receipt = ROOT / "registration/accepted.json"
+    if not receipt.is_file() or receipt.is_symlink() or json.loads(receipt.read_text()) != record:
+        raise ValueError("Takeover not yet accepted")
+    return binding
 
 
 def release(token):
@@ -264,7 +293,7 @@ def takeover(token):
         except FileNotFoundError:
             time.sleep(1)
     else:
-        raise ValueError("Remote Codex has not registered its thread")
+        raise ValueError("Remote agent has not registered its session")
     if ready(binding):
         return
     proc = subprocess.Popen([sys.executable, "-I", __file__, "supervise", token], cwd=ROOT, start_new_session=True,
@@ -283,7 +312,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         commands = {"bind": bind, "supervise": supervise, "takeover": takeover, "verify": verify,
-                    "release": release, "accept": accept}
+                    "release": release, "accept": accept, "accepted": accepted}
         commands[sys.argv[1]](sys.argv[2])
     except (KeyError, TypeError, IndexError, *ERRORS) as error:
         if sys.argv[1:2] == ["release"]:

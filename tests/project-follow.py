@@ -84,17 +84,24 @@ fi
             self.cli("verify")
             self.cli("takeover")
             log = self.root / "received"
-            self.assertEqual(len(log.read_text().splitlines()), 1)
+            # No pre-release codex queue injection before accepted.json exists.
+            self.assertFalse(log.exists())
+            with ThreadPoolExecutor(2) as pool:
+                accepting = pool.submit(self.cli, "accept")
+                time.sleep(0.15)
+                self.cli("release", cwd=self.root)
+                accepting.result()
+            self.cli("accepted", cwd=self.root)
         finally:
             (self.root / "complete").touch()
         for _ in range(40):
-            if len(log.read_text().splitlines()) >= 2:
+            if log.exists() and len(log.read_text().splitlines()) >= 1:
                 break
             time.sleep(0.1)
         self.cli("verify")
         self.cli("takeover")
         replies = log.read_text().splitlines()
-        self.assertEqual(len(replies), 2)
+        self.assertEqual(len(replies), 1)
         self.assertIn("success", replies[-1])
         self.assertIn(self.thread, replies[-1])
         (self.root / "runs.json").write_text('["team/project/456"]')
@@ -114,7 +121,12 @@ fi
                 worker.kill()
         self.cli("verify", False)
         (self.root / "complete").touch()
+        (self.root / "registration/accepted.json").write_text("{}")
         self.cli("takeover")
+        for _ in range(40):
+            if (self.root / "received").exists() and "[background done]" in (self.root / "received").read_text():
+                break
+            time.sleep(0.1)
         self.cli("verify")
         self.assertEqual((self.root / "received").read_text().count("[background done]"), 1)
 
@@ -166,7 +178,7 @@ fi
             self.assertFalse(pending)
             self.assertIn("failure", notify.call_args.args[-1])
 
-    def test_non_codex_detached_worker(self):
+    def test_non_codex_detached_worker_uses_msg_send_never_session_type(self):
         (self.root / "agtermctl").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> agterm-received\n')
         (self.root / "agtermctl").chmod(0o700)
         session = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
@@ -184,36 +196,29 @@ fi
             res = subprocess.run([sys.executable, "-I", self.helper, "verify", self.token],
                                  env=ssh_env, cwd=self.root, start_new_session=True, timeout=8, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stderr)
+            (self.root / "registration/accepted.json").write_text("{}")
         finally:
             (self.root / "complete").touch()
         log = self.root / "agterm-received"
         for _ in range(40):
-            if log.exists() and log.read_bytes().count(b"session type \r --target ") >= 2:
+            if log.exists() and "msg send " in log.read_text():
                 break
             time.sleep(0.1)
-        raw = log.read_bytes()
-        lines = raw.decode().split("\n")
-        self.assertTrue(any("Firebat is monitoring" in line and "--socket" not in line for line in lines), lines)
-        self.assertTrue(any("[background done]" in line and "success" in line for line in lines), lines)
-        self.assertGreaterEqual(raw.count(b"session type \r --target "), 2, lines)
+        text = log.read_text()
+        self.assertIn("msg send ", text)
+        self.assertIn("[background done]", text)
+        self.assertIn(f"--to {session}:{pane}", text)
+        self.assertNotIn("session type", text)
 
-    def test_notify_retries_carriage_return_without_retyping(self):
+    def test_notify_non_codex_uses_mailbox_not_pty_typing(self):
         calls = []
-
-        def fake_command(*args):
-            calls.append(args)
-            if len(calls) == 2:
-                raise subprocess.CalledProcessError(1, args)
-            return ""
-
         binding = {"provider": "agy", "session": "s1", "pane": "p1"}
-        with patch.object(follow, "command", side_effect=fake_command), \
-                patch.object(follow.time, "sleep"), \
+        with patch.object(follow, "command", side_effect=lambda *a: calls.append(a) or ""), \
                 patch("shutil.which", return_value="/usr/local/bin/agtermctl"):
             follow.notify(binding, "hello")
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[0][3], "hello")
-        self.assertEqual([c[3] for c in calls[1:]], ["\r", "\r"])
+        self.assertEqual(calls[0][1:4], ("msg", "send", "hello"))
+        self.assertEqual(calls[0][4:6], ("--to", "s1:p1"))
+        self.assertFalse(any(c[1:3] == ("session", "type") for c in calls))
 
 
 if __name__ == "__main__":

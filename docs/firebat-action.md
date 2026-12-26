@@ -30,20 +30,35 @@ Run `agtermctl keymap check ~/.config/agterm/keymap.conf` and then
 
 ## Use it
 
-1. From the local project pane, select **Move task to Firebat** in the command
-   palette or press **Control-Shift-F**. The action uses the pane's reported
-   working directory. Check that path and branch before approving.
-2. Pause the local agent and save your files before confirming. If the preview
-   is stale, cancel and start again. For the full path lists, run
-   `bin/devkit-transfer --path /absolute/path/to/checkout` in the devkit repo.
-3. Enter the goal, work completed, constraints, and next checks without
-   credentials. **Copy and launch** requests one attached session in the
-   originating window. Esc cancels before transfer.
-4. Leave the local agent paused. Review any remote trust prompts. The action
-   waits for the new Codex thread to register from the checkout and checks
-   the attached session, process, source files and watcher state again.
-   Confirm useful work has begun before closing the lid. A checkpoint
-   transfer leaves the benchmark paused.
+1. From a local primary or split pane (not scratch or an overlay), select
+   **Move task to Firebat** or press **Control-Shift-F**. The action acquires
+   ordered session + worktree locks and verifies positive idle state before any
+   SSH preview.
+2. If local work is still active, choose **Wait for idle**, **Stop all
+   processes** (destructive: terminates verified pane-owned local jobs while
+   preserving `gh run watch`, MCP infrastructure, pane leaders, and
+   untransferred same-root siblings; stopped runs do not auto-resume), or
+   Lineika's cooperative drain when eligible.
+3. Confirm the transfer. `HANDOFF.md` is generated deterministically from the
+   verified Git snapshot plus the redacted tail of the active pane's transcript
+   (when bound to a trusted store). No prompts are typed into your local agent.
+4. Confirm with **Move to Firebat** (replaces this row via immediate checked
+   close `--expect-companions ''`, no ⌘Z undo, when zero companions and no
+   untransferred surfaces exist) or **Move (keep local)**. Once Firebat accepts,
+   the Firebat row takes the same sidebar slot and name so subsequent actions go
+   directly to Firebat.
+
+## Paired sessions
+
+When both `left` and `right` split panes run pairable agents (`claude`, `agy`,
+`codex`) in the same worktree, the action asks which pane is **sole writer** and
+which is the **read-only peer**. After the Firebat writer accepts takeover, the
+action opens a matching remote split and launches the peer by verified `paneID`
+(Codex uses `--no-daemon --sandbox read-only`; Claude uses
+`--permission-mode plan`). Firebat paired mode requires `mailbox-chat.py` on
+`PATH`, harness hooks, and `agterm-mailbox-bridge.service` for Codex wakeups. If
+Firebat paired setup is incomplete or peer startup fails after primary
+acceptance, the local row is preserved with a warning.
 
 ## Interrupted transfers
 
@@ -88,7 +103,11 @@ are used for remote monitoring. Keep logs outside the checkout. Review
 arbitrary filenames and commits for secrets before approving the Git copy.
 Include any follow-up instructions in your summary.
 
-The source agent is preserved when native history cannot be transferred. Codex receives the request through its queue. AgY, Claude, Cursor, Grok and Qwen receive the request through their active agterm pane. Each provider submits the same bounded summary format. Manual entry remains available when an agent does not acknowledge.
+The source agent provider is preserved on Firebat while native conversation
+history stays local unless you explicitly opt in to include redacted transcript
+excerpts in `HANDOFF.md`. No handoff prompts or monitor notices are typed into
+live panes; post-accept GitHub run completions are delivered out-of-band via
+`codex queue` or `agtermctl msg send`.
 
 If registration times out or a trust prompt remains open, keep the Mac
 awake. Resolve it and resume verification from the original pane. Monitoring

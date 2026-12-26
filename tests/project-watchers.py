@@ -126,6 +126,15 @@ class WatcherTests(unittest.TestCase):
         self.table[21] = (12, 21, "time", "npm exec @mobilenext/mobile-mcp@latest")
         self.table[22] = (21, 22, "time", "node")
         self.commands[22] = "node /home/test/node_modules/@mobilenext/mobile-mcp/lib/index.js"
+        self.table[26] = (12, 26, "time", "npm exec shadcn@latest mcp")
+        self.table[27] = (26, 27, "time", "node")
+        self.commands[27] = "node /home/test/.npm/_npx/hash/node_modules/.bin/shadcn mcp"
+        self.table[28] = (21, 28, "time", "node")
+        self.commands[28] = "node /home/test/.npm/_npx/hash/node_modules/.bin/mcp-server-mobile"
+        self.table[29] = (15, 29, "time", "node")
+        self.commands[29] = "node /home/test/.npm/_npx/hash/node_modules/.bin/chrome-devtools-mcp --headless"
+        self.table[31] = (12, 31, "time", "Python")
+        self.commands[31] = "python3 /home/test/.agents/skills/devkit-pair/scripts/mailbox-chat.py claude-hook"
         self.assertEqual(self.jobs(), [])
         self.table[23] = (12, 23, "time", "php")
         self.commands[23] = "php artisan queue:work"
@@ -133,7 +142,33 @@ class WatcherTests(unittest.TestCase):
         self.commands[24] = "php artisan boost:mcp --extra"
         self.table[25] = (12, 25, "time", "node")
         self.commands[25] = "node /tmp/other/adapters/_lib/mcp-sse.mjs http://127.0.0.1:3030/__mcp/sse"
-        self.assertEqual([j["pid"] for j in self.jobs()], [23, 24, 25])
+        self.table[30] = (12, 30, "time", "node")
+        self.commands[30] = "node /home/test/.npm/_npx/hash/node_modules/.bin/shadcn add button"
+        self.assertEqual([j["pid"] for j in self.jobs()], [23, 24, 25, 30])
+
+    def test_stoppable_jobs_excludes_external_and_github_and_pid0(self):
+        # PID 12 is a GitHub watcher with child 14; PID 20 is an external --watch-pid target; PID 30 is pane-owned.
+        self.table[15] = (10, 15, "start", "codex")
+        self.table[30] = (15, 30, "later", "node")
+        self.commands[30] = "node scripts/build.js"
+        self.table[20] = (1, 20, "later", "sleep")
+        self.commands[20] = "sleep 999"
+        stoppable = watchers.stoppable_jobs("session", "pane")
+        self.assertEqual([item["pid"] for item in stoppable], [30])
+        self.assertNotIn("build.js", stoppable[0]["label"])
+
+    def test_stop_local_never_signals_pid0_or_protected_or_shared_pgid(self):
+        self.file.unlink()
+        self.table[15] = (10, 15, "start", "codex")
+        self.table[30] = (15, 15, "later", "node")  # shares pgid 15 with agent!
+        self.commands[30] = "node build.js"
+        with patch("os.killpg") as killpg, patch.object(watchers.time, "sleep"):
+            watchers.stop_local("session", "pane", term_seconds=0.0)
+        killpg.assert_not_called()
+        self.kill.assert_any_call(30, signal.SIGTERM)
+        for call in self.kill.call_args_list:
+            self.assertGreater(call.args[0], 1)
+            self.assertNotEqual(call.args[0], 15)
 
     def test_direct_pane_process(self):
         self.file.unlink()
