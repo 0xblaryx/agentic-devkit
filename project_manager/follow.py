@@ -162,6 +162,8 @@ def matching_receiver(binding, pinned=None):
             if env.get("AGENT_HANDOFF_ROLE") != "writer" or env.get("AGENT_HANDOFF_TOKEN") != binding.get("token"):
                 return None
 
+    if binding.get("expected_thread") and rec["id"] != binding["expected_thread"]:
+        return None
     if pinned is not None:
         if rec["provider"] != pinned.get("provider") or rec["id"] != pinned.get("id"):
             return None
@@ -405,6 +407,9 @@ def caller(token):
                   session=session, pane=pane)
     if shell_bind:
         record["shell_bind"] = True
+    expected_thread = os.environ.get("AGENT_HANDOFF_EXPECTED_THREAD")
+    if expected_thread:
+        record["expected_thread"] = str(uuid.UUID(expected_thread))
     if use_agterm and os.environ.get("AGTERM_SOCKET"):
         record["socket"] = os.environ["AGTERM_SOCKET"]
     return record
@@ -432,6 +437,8 @@ def registration(token):
         if not isinstance(binding["shell_bind"], bool):
             raise ValueError("Invalid shell_bind flag")
         expected["shell_bind"] = binding["shell_bind"]
+    if "expected_thread" in binding:
+        expected["expected_thread"] = str(uuid.UUID(str(binding["expected_thread"])))
     if "socket" in binding:
         expected["socket"] = binding["socket"]
     if binding != expected:

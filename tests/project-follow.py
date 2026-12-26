@@ -440,6 +440,52 @@ print(json.dumps({{"doorbell": "rang"}}))
                 stored = follow.json.loads((self.root / "monitor.json").read_text())
                 self.assertEqual(stored["receiver"]["id"], "T1")
 
+    def test_expected_thread_rejects_wrong_thread_t2_registering_before_t1(self):
+        mailbox_dir = self.root / "mailbox"
+        mailbox_dir.mkdir(mode=0o700)
+        session = "217ADE16-C64A-45C1-B951-6EF20BE789F0"
+        pane = "18E24AB0-D6CE-4587-80D3-C467257326A1"
+        t1 = "01a2b293-2b26-756d-98e7-3308e84e08a1"
+        t2 = "01a2b293-2b26-756d-98e7-3308e84e08a2"
+        bind_env = dict(
+            PATH=str(self.root), AGENT_HANDOFF_PROVIDER="codex", AGENT_HANDOFF_SHELL_BIND="1",
+            AGENT_HANDOFF_EXPECTED_THREAD=t1, AGTERM_SESSION_ID=session, AGTERM_PANE_ID=pane,
+        )
+        res = subprocess.run([sys.executable, "-I", self.helper, "bind", self.token],
+                             env=bind_env, cwd=self.checkout, start_new_session=True, timeout=8, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        writer_env = {
+            "AGTERM_SESSION_ID": session, "AGTERM_PANE_ID": pane,
+            "AGENT_HANDOFF_ROLE": "writer", "AGENT_HANDOFF_TOKEN": self.token,
+        }
+        with patch.object(follow, "ROOT", self.root), \
+                patch.dict(os.environ, {"MAILBOX_STATE_DIR": str(mailbox_dir)}), \
+                patch.object(follow, "_proc_env", return_value=writer_env):
+            binding = follow.registration(self.token)
+            self.assertEqual(binding["expected_thread"], t1)
+            # T2 registers first -> must NOT be pinned or receive completion!
+            (mailbox_dir / f"codex-{pane}.json").write_text(
+                f'{{"session":"{session}","thread":"{t2}","pid":{os.getpid()}}}'
+            )
+            pending = ["team/project/123"]
+            completed, sent, receiver_box = {}, {}, {}
+            with patch.object(follow, "status", return_value="success"), \
+                    patch.object(follow, "command") as cmd:
+                follow.check(pending, binding, completed=completed, sent=sent, receiver_box=receiver_box)
+            self.assertEqual(pending, ["team/project/123"])
+            self.assertIsNone(receiver_box.get("pinned"))
+            cmd.assert_not_called()
+
+            # Once expected T1 registers -> pins T1 and delivers directly to T1!
+            (mailbox_dir / f"codex-{pane}.json").write_text(
+                f'{{"session":"{session}","thread":"{t1}","pid":{os.getpid()}}}'
+            )
+            with patch.object(follow, "command", return_value="") as cmd:
+                follow.check(pending, binding, completed=completed, sent=sent, receiver_box=receiver_box)
+            self.assertEqual(pending, [])
+            self.assertEqual(receiver_box["pinned"]["id"], t1)
+            self.assertEqual(cmd.call_args_list[0].args[:4], ("codex", "queue", "--thread", t1))
+
     def test_pane_delivery_retains_sent_id_without_duplicate_send_and_rings_agy_doorbell(self):
         mailbox_dir = self.root / "mailbox"
         mailbox_dir.mkdir(mode=0o700)

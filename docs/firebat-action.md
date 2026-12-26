@@ -1,10 +1,11 @@
 # Move task to Firebat
 
 The Mac action copies a Git snapshot to a project-manager worktree on
-`dev-blaryx`. A new Codex conversation reads your summary from a private
-`HANDOFF.md` beside that checkout. Conversation history, local processes,
-and unsaved editor buffers stay on the Mac. Services require separate startup
-through the project manager.
+`dev-blaryx`. Eligible Codex sessions can resume natively from a rewritten
+copy of their local rollout JSONL; summary-only Codex moves and other
+providers start fresh from a private redacted `HANDOFF.md` beside that
+checkout. Local processes and unsaved editor buffers stay on the Mac.
+Services require separate startup through the project manager.
 
 ## Configure agterm
 
@@ -41,7 +42,12 @@ Run `agtermctl keymap check ~/.config/agterm/keymap.conf` and then
    Lineika's cooperative drain when eligible.
 3. Confirm the transfer. `HANDOFF.md` is generated deterministically from the
    verified Git snapshot plus the redacted tail of the active pane's transcript
-   (when bound to a trusted store). No prompts are typed into your local agent.
+   (when bound to a trusted store). For eligible Codex sessions, the confirm
+   dialog defaults to native resume (copying the full unredacted local rollout
+   to `~/.codex/sessions` at `0600`, retained if the move is cancelled after
+   upload) and offers **Summary only** to transfer only the redacted
+   `HANDOFF.md` without copying the rollout. No prompts are typed into your
+   local agent.
 4. Confirm with **Move to Firebat** (replaces this row via immediate checked
    close `--expect-companions ''`, no ⌘Z undo, when zero companions and no
    untransferred surfaces exist) or **Move (keep local)**. Once Firebat accepts,
@@ -136,19 +142,34 @@ and outcome are used for remote monitoring. Keep logs outside the checkout.
 Review arbitrary filenames and commits for secrets before approving the Git
 copy.
 
-The source agent provider is preserved on Firebat while native conversation
-history stays local (a redacted transcript excerpt is included in
-`HANDOFF.md` by default). No handoff prompts or monitor notices are typed
-into live panes; post-accept GitHub run completions are held durably in
+The source agent provider is preserved on Firebat. For **Codex** sessions
+with a trusted, fully validated local rollout JSONL (`<= 32 MiB`) and
+Firebat `codex-hook` installed, the action re-mints a fresh UUIDv7 thread ID,
+structurally rewrites only metadata and generated environment records to the
+Firebat worktree path, uploads it atomically (`0600`, no-clobber, symlink-safe
+FD walk) to `~/.codex/sessions/...` on Firebat without touching
+`state_5.sqlite`, verifies the uploaded rollout digest pre-release, and
+launches `codex resume --no-daemon -C <worktree> <new-id>`. Readiness and
+pre-close verification require positive `SessionStart` registration of that
+exact reminted thread ID on the bound writer PID. Note that native Codex
+resume copies the full unredacted local rollout before launch (retained at
+`0600` on Firebat if the transfer is cancelled or interrupted after upload)
+and does not guarantee provider prompt-cache reuse; choose **Summary only** in
+the confirm dialog to transfer only the redacted `HANDOFF.md` snapshot and
+excerpt. Malformed or ineligible Codex rollouts and all other providers
+(AgY, Claude, Cursor, Grok, Qwen) start fresh from the redacted `HANDOFF.md`
+snapshot and transcript excerpt. No handoff prompts or monitor notices are
+typed into live panes; post-accept GitHub run completions are held durably in
 `monitor.json` until the bound writer receiver registers and is pinned right
 after acceptance (which `devkit-move-task` verifies for watched moves before
 declaring takeover ready). For Codex, completions are delivered directly to
 the pinned thread via `codex queue --thread <id>` so a later `/clear` cannot
-drain an unread notice into a new thread. For Claude, receiver identity is
-PID-based (rejecting a restarted process/pane, though same-PID conversation
-switches such as `/clear` are not isolated by conversation ID); completions
-are sent once with `messageID` retained and cleared from `pending` only after
-confirmed acknowledgement.
+drain an unread notice into a new thread (and native resume enforces the exact
+expected reminted thread before pinning or sending). For Claude, receiver
+identity is PID-based (rejecting a restarted process/pane, though same-PID
+conversation switches such as `/clear` are not isolated by conversation ID);
+completions are sent once with `messageID` retained and cleared from `pending`
+only after confirmed acknowledgement.
 
 If registration times out or a trust prompt remains open, keep the Mac
 awake. Resolve it and resume verification from the original pane. Monitoring

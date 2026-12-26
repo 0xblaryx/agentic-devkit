@@ -53,6 +53,8 @@ class ActionTests(unittest.TestCase):
         self.remote_bound_origin = "srv-left"
         self.pinned_ok = True
         self.peer_running_on_remote = True
+        self.rollout_verify_ok = True
+        self.codex_hook_ready = True
         self.tree_sessions = [
             dict(
                 id="src", name="Demo Task", cwd="/my checkout", split=False,
@@ -163,6 +165,15 @@ class ActionTests(unittest.TestCase):
                     raise RuntimeError("remote gate vanished")
                 self.event("verify")
                 return "401:12000"
+            if "codex-hook" in cmd and "config.toml" in cmd:
+                if not self.codex_hook_ready:
+                    raise RuntimeError("codex-hook missing")
+                return ""
+            if "Uploaded Codex rollout modified before release" in cmd:
+                self.event("verify_rollout")
+                if not self.rollout_verify_ok:
+                    raise RuntimeError("Uploaded Codex rollout modified before release")
+                return ""
             if " pinned " in cmd:
                 self.event("pinned_check")
                 if not self.pinned_ok:
@@ -471,13 +482,13 @@ class ActionTests(unittest.TestCase):
         # 1. Only reviewer alive -> writer mode MUST fail!
         import subprocess, sys
         res_writer = subprocess.run(
-            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", ""],
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "", ""],
             capture_output=True, text=True,
         )
         self.assertNotEqual(res_writer.returncode, 0, res_writer.stdout)
         # 2. Only bind alive -> gate mode MUST fail!
         res_gate = subprocess.run(
-            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "gate", "P-WRITER", ""],
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "gate", "P-WRITER", "", ""],
             capture_output=True, text=True,
         )
         self.assertNotEqual(res_gate.returncode, 0, res_gate.stdout)
@@ -493,17 +504,45 @@ class ActionTests(unittest.TestCase):
         )
         (wr / "stat").write_text("9003 (codex) S " + "0 " * 18 + "77777 0\n")
         res_ok = subprocess.run(
-            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", ""],
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "", ""],
             capture_output=True, text=True,
         )
         self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
         self.assertEqual(res_ok.stdout.strip(), "9003:77777")
         # 4. Wrong expected_gen -> MUST fail!
         res_bad_gen = subprocess.run(
-            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "9003:99999"],
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "9003:99999", ""],
             capture_output=True, text=True,
         )
         self.assertNotEqual(res_bad_gen.returncode, 0)
+        # 5. Native resume expected_thread checks: unready (no registration), wrong thread T2, and exact T1!
+        t1 = "01a2b293-2b26-756d-98e7-3308e84e08a1"
+        t2 = "01a2b293-2b26-756d-98e7-3308e84e08a2"
+        mailbox_dir = tmp / "mailbox"
+        mailbox_dir.mkdir()
+        (wr / "cmdline").write_bytes(f"codex\0resume\0--no-daemon\0-C\0{root}\0{t1}\0Moved {doc}\0".encode())
+        probe_env = dict(os.environ, MAILBOX_STATE_DIR=str(mailbox_dir))
+        # Unready (no SessionStart registration yet) -> MUST fail even without watchers!
+        res_unready = subprocess.run(
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "", t1],
+            capture_output=True, text=True, env=probe_env,
+        )
+        self.assertNotEqual(res_unready.returncode, 0)
+        # Wrong thread T2 registered -> MUST fail!
+        (mailbox_dir / "codex-P-WRITER.json").write_text(json.dumps(dict(session="S-REM", thread=t2, pid=9003)))
+        res_wrong_tid = subprocess.run(
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "", t1],
+            capture_output=True, text=True, env=probe_env,
+        )
+        self.assertNotEqual(res_wrong_tid.returncode, 0)
+        # Exact T1 registered on matching writer PID -> PASSES!
+        (mailbox_dir / "codex-P-WRITER.json").write_text(json.dumps(dict(session="S-REM", thread=t1, pid=9003)))
+        res_tid_ok = subprocess.run(
+            [sys.executable, "-I", "-c", patched_probe, str(root), str(doc), token, "codex", "writer", "P-WRITER", "", t1],
+            capture_output=True, text=True, env=probe_env,
+        )
+        self.assertEqual(res_tid_ok.returncode, 0, res_tid_ok.stderr)
+        self.assertEqual(res_tid_ok.stdout.strip(), "9003:77777")
 
     def test_watched_move_requires_receiver_pin_and_rechecks_before_close(self):
         # 1. Unpinned at wait_for_writer -> fails and keeps phase=accepted.
@@ -729,6 +768,157 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertNotIn("new=Clear & start new", seen[0])
         self.assertIn("Local GitHub watcher retirement is in flight", seen[0])
+
+    def test_codex_native_resume_uploads_rewritten_rollout_and_launches_codex_resume(self):
+        import hashlib, shlex, subprocess, sys
+        codex_home = self.tmp / ".codex"
+        day_dir = codex_home / "sessions/2026/12/26"
+        day_dir.mkdir(parents=True)
+        src_tid = "01a2b28b-ac7a-73d1-99c9-2fed2ff0031a"
+        rollout = day_dir / f"rollout-2026-12-26T16-30-27-{src_tid}.jsonl"
+        rollout.write_text("\n".join([
+            json.dumps({"type": "session_meta", "payload": {
+                "id": src_tid, "session_id": src_tid, "cwd": "/my checkout",
+                "runtime_workspace_roots": ["/my checkout"],
+            }}),
+            json.dumps({"type": "turn_context", "payload": {"cwd": "/my checkout"}}),
+            json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}}),
+        ]) + "\n")
+        mark = session_context.watermark(rollout)
+        self.default_agent = dict(self.default_agent, thread=src_tid, transcript=str(rollout), watermark=mark)
+        self.agent.return_value = self.default_agent
+        self.jobs.return_value = [self.job]
+        self.reply = dict(result="answered", id="move_keep")
+        uploads = []
+
+        def fake_upload(cmd, data):
+            self.event("upload_rollout")
+            uploads.append((cmd, data))
+            return ""
+
+        with patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}), \
+                patch("project_manager.session_context.turn_idle", return_value=("idle", mark)), \
+                patch.dict(action.__globals__, ssh_upload=fake_upload):
+            action()
+
+        ask_call = next(c for c in self.calls if c[1] == "ask")
+        self.assertIn("codex · native resume", " ".join(ask_call))
+        self.assertIn("retained on cancel", " ".join(ask_call))
+        self.assertIn("move_summary=", " ".join(ask_call))
+        self.assertEqual(len(uploads), 1)
+        self.assertLess(self.events.index("pretrust"), self.events.index("upload_rollout"))
+        self.assertLess(self.events.index("upload_rollout"), self.events.index("launch"))
+        self.assertLess(self.events.index("verify_rollout"), self.events.index("retire"))
+        self.assertLess(self.events.index("verify_rollout"), self.events.index("release"))
+
+        # Assert exact UUID equality across uploaded relpath, rewritten session_meta, launch argv, bind env, and verify!
+        upload_argv = shlex.split(uploads[0][0])
+        actual_relpath = upload_argv[-2]
+        actual_sha = upload_argv[-1]
+        uploaded_meta = json.loads(uploads[0][1].decode("utf-8").split("\n")[0])
+        reminted_id = uploaded_meta["payload"]["id"]
+        self.assertNotEqual(reminted_id, src_tid)
+        self.assertIn(reminted_id, actual_relpath)
+        self.assertEqual(hashlib.sha256(uploads[0][1]).hexdigest(), actual_sha)
+        launch = next(c for c in self.calls if c[1:3] == ("session", "new"))
+        command = launch[launch.index("--command") + 1]
+        self.assertIn(f"AGENT_HANDOFF_EXPECTED_THREAD={reminted_id}", command)
+        self.assertIn(f"codex resume --no-daemon -C /tmp/task/checkout {reminted_id} ", command)
+        self.assertIn("/tmp/task/HANDOFF.md", command)
+        verify_writer_cmd = next(c[-1] for c in self.calls if c[0] == "ssh" and " accepted " in c[-1] and "AGENT_HANDOFF_ROLE" in c[-1])
+        self.assertIn(reminted_id, verify_writer_cmd)
+
+        # Verify CODEX_ROLLOUT_UPLOAD & CODEX_ROLLOUT_VERIFY directly against the ACTUAL relpath/UUID:
+        upload_src = action.__globals__["CODEX_ROLLOUT_UPLOAD"]
+        verify_src = action.__globals__["CODEX_ROLLOUT_VERIFY"]
+        fake_home = self.tmp / "remote-home"
+        fake_home.mkdir()
+        payload = uploads[0][1]
+        env = dict(os.environ, CODEX_UPLOAD_HOME=str(fake_home))
+        r1 = subprocess.run([sys.executable, "-I", "-c", upload_src, actual_relpath, actual_sha],
+                            input=payload, capture_output=True, env=env)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        dest = fake_home / ".codex/sessions" / actual_relpath
+        self.assertTrue(dest.is_file())
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+        # Pre-release verify passes on intact 0600 file.
+        rv1 = subprocess.run([sys.executable, "-I", "-c", verify_src, actual_relpath, actual_sha, reminted_id],
+                             capture_output=True, env=env)
+        self.assertEqual(rv1.returncode, 0, rv1.stderr)
+        # Idempotent retry on 0600 identical bytes passes.
+        r2 = subprocess.run([sys.executable, "-I", "-c", upload_src, actual_relpath, actual_sha],
+                            input=payload, capture_output=True, env=env)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        # Non-private existing 0644 target MUST fail!
+        dest.chmod(0o644)
+        r_mode = subprocess.run([sys.executable, "-I", "-c", upload_src, actual_relpath, actual_sha],
+                                input=payload, capture_output=True, env=env)
+        self.assertNotEqual(r_mode.returncode, 0)
+        rv_mode = subprocess.run([sys.executable, "-I", "-c", verify_src, actual_relpath, actual_sha, reminted_id],
+                                 capture_output=True, env=env)
+        self.assertNotEqual(rv_mode.returncode, 0)
+        dest.chmod(0o600)
+        # Concurrent different winner MUST NOT be overwritten!
+        other = b'{"different":true}\n'
+        r3 = subprocess.run([sys.executable, "-I", "-c", upload_src, actual_relpath, hashlib.sha256(other).hexdigest()],
+                            input=other, capture_output=True, env=env)
+        self.assertNotEqual(r3.returncode, 0)
+        self.assertEqual(dest.read_bytes(), payload)  # untouched!
+        # Tampered rollout pre-release MUST fail verify!
+        dest.write_bytes(payload + b'{"tampered":true}\n')
+        rv_tamper = subprocess.run([sys.executable, "-I", "-c", verify_src, actual_relpath, actual_sha, reminted_id],
+                                   capture_output=True, env=env)
+        self.assertNotEqual(rv_tamper.returncode, 0)
+        # Redirected symlink at .codex/sessions MUST fail!
+        sym_home = self.tmp / "sym-home"
+        outside_dir = self.tmp / "outside-sessions"
+        outside_dir.mkdir()
+        (sym_home / ".codex").mkdir(parents=True)
+        (sym_home / ".codex/sessions").symlink_to(outside_dir)
+        r_sym = subprocess.run([sys.executable, "-I", "-c", upload_src, actual_relpath, actual_sha],
+                               input=payload, capture_output=True, env=dict(os.environ, CODEX_UPLOAD_HOME=str(sym_home)))
+        self.assertNotEqual(r_sym.returncode, 0)
+
+    def test_codex_summary_only_skips_rollout_upload_and_tampered_rollout_blocks_watcher_retire(self):
+        codex_home = self.tmp / ".codex"
+        day_dir = codex_home / "sessions/2026/12/26"
+        day_dir.mkdir(parents=True)
+        src_tid = "01a2b28b-ac7a-73d1-99c9-2fed2ff0031a"
+        rollout = day_dir / f"rollout-2026-12-26T16-30-27-{src_tid}.jsonl"
+        rollout.write_text("\n".join([
+            json.dumps({"type": "session_meta", "payload": {"id": src_tid, "cwd": "/my checkout"}}),
+            json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}}),
+        ]) + "\n")
+        mark = session_context.watermark(rollout)
+        self.default_agent = dict(self.default_agent, thread=src_tid, transcript=str(rollout), watermark=mark)
+        self.agent.return_value = self.default_agent
+        # 1. Choosing Summary only skips upload and launches fresh codex without codex resume!
+        self.reply = dict(result="answered", id="move_summary")
+        uploads = []
+        with patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}), \
+                patch("project_manager.session_context.turn_idle", return_value=("idle", mark)), \
+                patch.dict(action.__globals__, ssh_upload=lambda c, d: uploads.append((c, d)) or ""):
+            action()
+        self.assertEqual(uploads, [])
+        launch = next(c for c in self.calls if c[1:3] == ("session", "new"))
+        command = launch[launch.index("--command") + 1]
+        self.assertNotIn("codex resume", command)
+        self.assertNotIn("close", self.events)
+
+        # 2. Tampered rollout on Firebat before release blocks watcher retirement and release!
+        self.setUp()
+        self.default_agent = dict(self.default_agent, thread=src_tid, transcript=str(rollout), watermark=mark)
+        self.agent.return_value = self.default_agent
+        self.jobs.return_value = [self.job]
+        self.reply = dict(result="answered", id="move_keep")
+        self.rollout_verify_ok = False
+        with patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}), \
+                patch("project_manager.session_context.turn_idle", return_value=("idle", mark)), \
+                patch.dict(action.__globals__, ssh_upload=lambda c, d: ""):
+            with self.assertRaisesRegex(RuntimeError, "modified before release"):
+                action()
+        self.assertNotIn("retire", self.events)
+        self.assertNotIn("release", self.events)
 
     def test_legacy_journal_uses_legacy_verification_and_refuses_unlaunched_legacy(self):
         # 1. In-flight legacy journal (no shell_bind, session set) uses legacy_gate mode, not shell gate.

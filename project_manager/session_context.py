@@ -1,13 +1,22 @@
+import hashlib
 import json
 import os
 import re
+import secrets
+import stat
 import subprocess
+import time
+import uuid
 from pathlib import Path
 
 from . import core
 
 
 MAX_BYTES = 4 * 1024 * 1024
+MAX_ROLLOUT_BYTES = 32 * 1024 * 1024
+CODEX_PATH_KEYS = frozenset({"cwd", "workdir", "runtime_workspace_roots", "writable_roots", "workspace_roots", "roots"})
+CODEX_POLICY_CONTAINERS = frozenset({"permission_profile", "sandbox_policy", "thread_settings", "session_meta", "turn_context"})
+ENV_CWD_TAG = re.compile(r"(<cwd>)(.*?)(</cwd>)", re.S)
 MAX_RECORDS = 2000
 MAX_SOURCES = 500
 TEXT_LIMIT = 700
@@ -486,3 +495,256 @@ def render_handoff(git_digest_text, *, excerpts=None, note=None, roles=None):
     combined = "\n\n".join(sections)
     combined = clip_utf8(combined, MAX_SUMMARY_BYTES)
     return normalize_summary(combined)
+
+
+def uuidv7():
+    """Generate an RFC 9562 UUIDv7 string suitable for Codex rollout session IDs."""
+    ms = int(time.time() * 1000) & ((1 << 48) - 1)
+    rand_a = secrets.randbits(12)
+    rand_b = secrets.randbits(62)
+    val = (ms << 80) | (0x7 << 76) | (rand_a << 64) | (0x2 << 62) | rand_b
+    h = f"{val:032x}"
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+
+
+def _remap_path_prefix(value, old_roots, target_root):
+    if not isinstance(value, str):
+        return value
+    for old in old_roots:
+        if value == old:
+            return target_root
+        if value.startswith(old + "/"):
+            return target_root + value[len(old):]
+    return value
+
+
+def _rewrite_policy_paths(obj, *, old_roots, target_root, in_policy=False):
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            next_policy = in_policy or (k in CODEX_POLICY_CONTAINERS)
+            if k in CODEX_PATH_KEYS:
+                if isinstance(v, str):
+                    out[k] = _remap_path_prefix(v, old_roots, target_root)
+                elif isinstance(v, list):
+                    out[k] = [_remap_path_prefix(x, old_roots, target_root) if isinstance(x, str) else
+                              _rewrite_policy_paths(x, old_roots=old_roots, target_root=target_root, in_policy=next_policy)
+                              for x in v]
+                else:
+                    out[k] = _rewrite_policy_paths(v, old_roots=old_roots, target_root=target_root, in_policy=next_policy)
+            elif k == "path" and in_policy and isinstance(v, str):
+                out[k] = _remap_path_prefix(v, old_roots, target_root)
+            else:
+                out[k] = _rewrite_policy_paths(v, old_roots=old_roots, target_root=target_root, in_policy=next_policy)
+        return out
+    if isinstance(obj, list):
+        return [_rewrite_policy_paths(x, old_roots=old_roots, target_root=target_root, in_policy=in_policy)
+                for x in obj]
+    return obj
+
+
+def _rewrite_codex_record(rec, *, source_thread, target_thread, old_roots, target_root):
+    """Structurally rewrite ONLY Codex metadata and generated environment records, leaving prose/tool output intact."""
+    rtype = rec.get("type")
+    pl = rec.get("payload")
+    if not isinstance(pl, dict):
+        return rec
+    if rtype == "session_meta":
+        new_pl = _rewrite_policy_paths(pl, old_roots=old_roots, target_root=target_root, in_policy=True)
+        if new_pl.get("id") == source_thread:
+            new_pl["id"] = target_thread
+        if new_pl.get("session_id") == source_thread:
+            new_pl["session_id"] = target_thread
+        new_pl.setdefault("forked_from_id", source_thread)
+        return {**rec, "payload": new_pl}
+    if rtype == "turn_context":
+        new_pl = _rewrite_policy_paths(pl, old_roots=old_roots, target_root=target_root, in_policy=True)
+        return {**rec, "payload": new_pl}
+    if rtype == "world_state":
+        state = pl.get("state")
+        if isinstance(state, dict):
+            new_state = {}
+            for k, v in state.items():
+                if k == "cwd" and isinstance(v, str):
+                    new_state[k] = _remap_path_prefix(v, old_roots, target_root)
+                elif k in ("cwd", "permissions", "sandbox_policy", "permission_profile"):
+                    new_state[k] = _rewrite_policy_paths(v, old_roots=old_roots, target_root=target_root, in_policy=True)
+                else:
+                    new_state[k] = v
+            return {**rec, "payload": {**pl, "state": new_state}}
+        return rec
+    if rtype == "event_msg":
+        new_pl = dict(pl)
+        if new_pl.get("thread_id") == source_thread:
+            new_pl["thread_id"] = target_thread
+        if new_pl.get("type") == "thread_settings_applied" and isinstance(new_pl.get("thread_settings"), dict):
+            new_pl["thread_settings"] = _rewrite_policy_paths(
+                new_pl["thread_settings"], old_roots=old_roots, target_root=target_root, in_policy=True,
+            )
+        return {**rec, "payload": new_pl}
+    if rtype == "response_item" and pl.get("type") == "message" and pl.get("role") in ("user", "developer", "system"):
+        content = pl.get("content")
+        if isinstance(content, list):
+            changed = False
+            new_content = []
+            for item in content:
+                if (isinstance(item, dict) and isinstance(item.get("text"), str)
+                        and item["text"].lstrip().startswith("<environment_context>")
+                        and "</environment_context>" in item["text"]
+                        and "<cwd>" in item["text"]):
+                    head, sep, tail = item["text"].partition("</environment_context>")
+                    updated_head = ENV_CWD_TAG.sub(
+                        lambda m: m.group(1) + _remap_path_prefix(m.group(2), old_roots, target_root) + m.group(3),
+                        head,
+                    )
+                    updated = updated_head + sep + tail
+                    if updated != item["text"]:
+                        changed = True
+                        item = {**item, "text": updated}
+                new_content.append(item)
+            if changed:
+                return {**rec, "payload": {**pl, "content": new_content}}
+    return rec
+
+
+def _codex_rollout_relpath(transcript_path, source_thread):
+    store = trusted_stores("codex")[0]
+    target = Path(transcript_path)
+    rel = target.resolve().relative_to(store)
+    parts = rel.parts
+    if not parts or any(p in ("", ".", "..") for p in parts):
+        raise core.ProjectError("Invalid Codex rollout relative path")
+    if source_thread not in parts[-1] or not parts[-1].endswith(".jsonl"):
+        raise core.ProjectError("Codex rollout filename does not match source thread")
+    return rel
+
+
+def _read_bounded_rollout(transcript_path, *, expected_watermark):
+    """Open trusted rollout with O_NOFOLLOW, verify fstat watermark before/after, and read bounded LF lines."""
+    if expected_watermark is None:
+        raise core.ProjectError("Missing Codex rollout watermark")
+    if not is_trusted_transcript("codex", transcript_path):
+        raise core.ProjectError("Codex rollout is missing or outside trusted store")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(transcript_path, flags)
+    except OSError as exc:
+        raise core.ProjectError("Codex rollout unreadable") from exc
+    try:
+        st_before = os.fstat(fd)
+        if not stat.S_ISREG(st_before.st_mode):
+            raise core.ProjectError("Codex rollout is not a regular file")
+        mark_before = [st_before.st_dev, st_before.st_ino, st_before.st_size, st_before.st_mtime_ns]
+        if mark_before != expected_watermark:
+            raise core.ProjectError("Codex rollout changed since idle gate")
+        if st_before.st_size <= 0 or st_before.st_size > MAX_ROLLOUT_BYTES:
+            raise core.ProjectError(f"Codex rollout size outside 1..{MAX_ROLLOUT_BYTES} bytes")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_ROLLOUT_BYTES:
+                raise core.ProjectError(f"Codex rollout exceeds {MAX_ROLLOUT_BYTES // (1024 * 1024)} MiB limit")
+            chunks.append(chunk)
+        st_after = os.fstat(fd)
+        mark_after = [st_after.st_dev, st_after.st_ino, st_after.st_size, st_after.st_mtime_ns]
+        if mark_after != mark_before:
+            raise core.ProjectError("Codex rollout changed while reading")
+    finally:
+        os.close(fd)
+    try:
+        raw_text = b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise core.ProjectError("Codex rollout is not valid UTF-8") from exc
+    # Split JSONL strictly on LF so literal U+2028/U+2029/U+0085 inside JSON strings never break records.
+    lines = raw_text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _parse_codex_rollout_records(lines, source_thread):
+    saw_meta = False
+    records = []
+    for raw_line in lines:
+        if raw_line.endswith("\r"):
+            raw_line = raw_line[:-1]
+        if not raw_line:
+            continue
+        try:
+            rec = json.loads(raw_line)
+        except ValueError as exc:
+            raise core.ProjectError("Malformed JSONL in Codex rollout") from exc
+        if not isinstance(rec, dict):
+            raise core.ProjectError("Invalid Codex rollout JSONL record")
+        if rec.get("type") == "session_meta":
+            pl = rec.get("payload")
+            if not isinstance(pl, dict) or pl.get("id") != str(source_thread):
+                raise core.ProjectError("Codex rollout session_meta ID mismatch")
+            saw_meta = True
+        records.append(rec)
+    if not saw_meta:
+        raise core.ProjectError("Codex rollout missing session_meta header")
+    return records
+
+
+def can_resume_codex(agent):
+    """Return True only when a Codex agent has a fully valid, trusted, watermark-pinned rollout."""
+    if not isinstance(agent, dict) or agent.get("provider") != "codex":
+        return False
+    thread = agent.get("thread")
+    transcript = agent.get("transcript")
+    mark = agent.get("watermark")
+    if not thread or not transcript or mark is None:
+        return False
+    try:
+        uuid.UUID(str(thread))
+        _codex_rollout_relpath(transcript, str(thread))
+        lines = _read_bounded_rollout(transcript, expected_watermark=mark)
+        _parse_codex_rollout_records(lines, str(thread))
+    except (OSError, ValueError, core.ProjectError):
+        return False
+    return True
+
+
+def prepare_codex_rollout(transcript_path, *, source_thread, target_thread, source_root, target_root,
+                          expected_watermark):
+    """Validate and structurally rewrite a Codex rollout JSONL for native resume on Firebat."""
+    uuid.UUID(str(source_thread))
+    uuid.UUID(str(target_thread))
+    rel = _codex_rollout_relpath(transcript_path, str(source_thread))
+    lines = _read_bounded_rollout(transcript_path, expected_watermark=expected_watermark)
+    records = _parse_codex_rollout_records(lines, str(source_thread))
+
+    old_roots = []
+    for candidate in (str(source_root), str(Path(source_root).resolve())):
+        cleaned = candidate.rstrip("/")
+        if cleaned and cleaned not in old_roots:
+            old_roots.append(cleaned)
+    old_roots.sort(key=len, reverse=True)
+    clean_target = str(target_root).rstrip("/")
+
+    out_lines = [
+        json.dumps(
+            _rewrite_codex_record(
+                rec,
+                source_thread=str(source_thread),
+                target_thread=str(target_thread),
+                old_roots=old_roots,
+                target_root=clean_target,
+            ),
+            ensure_ascii=False,
+        )
+        for rec in records
+    ]
+
+    new_name = rel.name.replace(str(source_thread), str(target_thread))
+    if "/" in new_name or new_name in ("", ".", "..") or str(target_thread) not in new_name:
+        raise core.ProjectError("Invalid rewritten Codex rollout filename")
+    remote_relpath = str(rel.with_name(new_name))
+    data = ("\n".join(out_lines) + "\n").encode("utf-8")
+    digest = hashlib.sha256(data).hexdigest()
+    return remote_relpath, data, digest
