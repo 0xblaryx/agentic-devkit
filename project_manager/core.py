@@ -409,10 +409,13 @@ def _detach_shared_worktree_env(project):
 
 def _prepare_worktree(project):
     settings = project["_worktree_template"]
+    worktree_root = Path(project["root"])
+    if worktree_root.is_symlink() or not worktree_root.is_dir():
+        raise ProjectError(f"Worktree directory no longer exists for {project['id']}: {worktree_root}")
+    worktree_root = worktree_root.resolve()
     if settings.get("setup") and project.get("_guard"):
         _admit(project, project["services"])
     source_root = Path(project["_worktree_source_root"]).resolve()
-    worktree_root = Path(project["root"]).resolve()
     composer_project = (source_root / "composer.json").is_file() or (worktree_root / "composer.json").is_file()
 
     if composer_project:

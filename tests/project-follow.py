@@ -220,6 +220,16 @@ fi
         self.assertEqual(calls[0][4:6], ("--to", "s1:p1"))
         self.assertFalse(any(c[1:3] == ("session", "type") for c in calls))
 
+    def test_bind_uses_external_checkout_recorded_in_request(self):
+        external = self.root.parent / (self.root.name + "-wt")
+        external.mkdir()
+        self.addCleanup(lambda: external.rmdir() if external.exists() else None)
+        (self.root / "runs.json").write_text("[]")
+        (self.root / "request").write_text(f'{{"checkout": "{external}"}}')
+        self.cli("bind", False, cwd=self.checkout)
+        self.cli("bind", True, cwd=external)
+        self.cli("verify", True, cwd=self.root)
+
 
 if __name__ == "__main__":
     unittest.main()

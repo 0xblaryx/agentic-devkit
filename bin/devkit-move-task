@@ -152,15 +152,27 @@ def remote_accepted(state):
 
 
 def pretrust_remote(state):
-    """Pre-register the newly created Firebat handoff checkout in AgY/Codex/Claude trust stores."""
+    """Independently verify handoff receipt on Firebat and pre-trust the verified checkout."""
+    handoff_id = state["id"]
     root = state["result"]["root"]
     script = """
-import json, os, pathlib, sys, tempfile
-root = sys.argv[1]
-handoffs = (pathlib.Path.home() / ".local/state/agentic-devkit/projects/handoffs").resolve()
-target = pathlib.Path(root).resolve()
-if handoffs not in target.parents:
-    sys.exit(0)
+import hashlib, json, os, pathlib, sys, tempfile
+handoff_id, expected_root = sys.argv[1], sys.argv[2]
+key = hashlib.sha256(handoff_id.encode()).hexdigest()
+folder = (pathlib.Path.home() / ".local/state/agentic-devkit/projects/handoffs" / key).resolve()
+req_path = folder / "request"
+if not req_path.is_file() or req_path.is_symlink():
+    sys.exit("Missing or unsafe handoff request receipt")
+record = json.loads(req_path.read_text(encoding="utf-8"))
+recorded = record.get("checkout") or str(folder / "checkout")
+if recorded != expected_root:
+    sys.exit("Checkout path does not match private handoff receipt")
+target = pathlib.Path(recorded)
+if target.is_symlink() or not target.is_dir() or not (target / ".git").exists():
+    sys.exit("Checkout directory missing or unsafe")
+root = str(target.resolve())
+if root != expected_root:
+    sys.exit("Resolved checkout path mismatch")
 
 # 1. AgY trustedWorkspaces
 agy = pathlib.Path.home() / ".gemini/antigravity-cli/settings.json"
@@ -207,7 +219,7 @@ if claude.is_file() and not claude.is_symlink():
     except (OSError, ValueError):
         pass
 """
-    ssh(shlex.join(["python3", "-I", "-c", script, root]))
+    ssh(shlex.join(["python3", "-I", "-c", script, handoff_id, root]))
 
 
 def launch(source, state, save):
@@ -238,8 +250,9 @@ def launch(source, state, save):
         if provider not in commands:
             raise RuntimeError(f"Unsupported source agent {provider}")
         prefix = "codex login status && " if provider == "codex" else ""
-        command = ("cd " + shlex.quote(result["root"]) + " && " + prefix + "AGENT_HANDOFF_PROVIDER=" +
-                   shlex.quote(provider) + " exec " + shlex.join(commands[provider]))
+        # Do not exec the agent so Ctrl+C / exit drops to an interactive login shell instead of closing the pane.
+        command = ("cd " + shlex.quote(result["root"]) + " && (" + prefix + "AGENT_HANDOFF_PROVIDER=" +
+                   shlex.quote(provider) + " " + shlex.join(commands[provider]) + "); exec \"${SHELL:-/bin/bash}\" -l")
         state["launching"] = True
         save(state)
         session = agterm("session", "new", "--remote", "dev-blaryx", "--cwd", result["root"],
@@ -559,11 +572,12 @@ def launch_peer(source, state, save):
         else:
             peer_args = ["agy", "--prompt-interactive", peer_prompt]
             prefix = ""
+        # session restart already runs inside a login shell that stays interactive when the command exits.
         peer_cmd = (
             "cd " + shlex.quote(root) + " && " + prefix
             + "AGENT_HANDOFF_ROLE=peer AGENT_HANDOFF_PROVIDER=" + shlex.quote(peer_provider)
             + " AGENT_HANDOFF_TOKEN=" + shlex.quote(state["token"])
-            + " exec " + shlex.join(peer_args)
+            + " " + shlex.join(peer_args)
         )
         if len(peer_cmd.encode("utf-8")) > 4096:
             raise RuntimeError("Remote peer launch command exceeds 4096 bytes.")

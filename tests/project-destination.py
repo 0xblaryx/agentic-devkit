@@ -35,7 +35,8 @@ class DestinationTests(unittest.TestCase):
         doc = Path(first["document"])
         self.assertEqual(doc.stat().st_mode & 0o777, 0o600)
         self.assertIn("Finish it", doc.read_text())
-        self.assertEqual(doc.parent, Path(first["root"]).parent)
+        self.assertEqual(Path(first["root"]).parent.parent.name, ".worktrees")
+        self.assertNotEqual(doc.parent, Path(first["root"]).parent)
         self.assertTrue(self.receive()["replayed"])
         self.payload.apply.assert_called_once()
         with self.assertRaises(core.ProjectError):
@@ -116,6 +117,7 @@ class DestinationTests(unittest.TestCase):
             self.receive()
         for name in ("request", "follow.py", "runs.json", "manifest.json", "HANDOFF.md", "checkout"):
             self.assertFalse(list(core.STATE_PATH.rglob(name)))
+        self.assertFalse(list((self.base / ".worktrees").rglob(".git")) if (self.base / ".worktrees").exists() else [])
         self.assertTrue(self.receive()["created"])
 
     def test_stale_preview(self):

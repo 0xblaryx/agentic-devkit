@@ -35,6 +35,10 @@ def main():
     ui_parser.add_argument("--port", type=int, default=41790)
     ui_parser.add_argument("--origin", help="additional local dashboard origin, for example http://agentic-devkit.test")
     commands.add_parser("idle-sweep")
+    prune_parser = commands.add_parser("handoffs-prune")
+    prune_parser.add_argument("--project")
+    prune_parser.add_argument("--id", action="append", default=[])
+    prune_parser.add_argument("--force", action="store_true")
     commands.add_parser("mcp")
     args = parser.parse_args()
     try:
@@ -51,6 +55,8 @@ def main():
             result = handoff.match(projects, origin=args.origin, path=str(args.path.resolve()) if args.path else None)
         elif args.command == "idle-sweep":
             result = core.idle_sweep(projects)
+        elif args.command == "handoffs-prune":
+            result = handoff.prune(projects, project_id=args.project, ids=args.id, force=args.force)
         elif args.command == "status":
             result = core.project_status(projects, args.project) if args.project else [core.status(project) for project in projects if not project.get("parent_id")]
         else:

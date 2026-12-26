@@ -106,10 +106,26 @@ def write(name, value):
     os.replace(tmp.name, ROOT / name)
 
 
+def _checkout_path():
+    req = ROOT / "request"
+    if req.is_file() and not req.is_symlink():
+        try:
+            data = json.loads(req.read_text())
+            recorded = data.get("checkout") if isinstance(data, dict) else None
+            if isinstance(recorded, str) and recorded:
+                target = Path(recorded)
+                if not target.is_absolute():
+                    raise ValueError("Invalid handoff checkout path")
+                return target
+        except (OSError, ValueError):
+            raise ValueError("Invalid handoff request metadata") from None
+    return ROOT / "checkout"
+
+
 def identity(token):
     if not re.fullmatch("[0-9a-f]{32}", token):
         raise ValueError("Invalid launch identifier")
-    checkout = ROOT / "checkout"
+    checkout = _checkout_path()
     if checkout.is_symlink() or not checkout.is_dir():
         raise ValueError("Missing handoff checkout")
     runs = json.loads((ROOT / "runs.json").read_text())
@@ -120,7 +136,7 @@ def identity(token):
 
 
 def caller(token):
-    if Path.cwd() != ROOT / "checkout":
+    if Path.cwd() != _checkout_path():
         raise ValueError("Register from the handoff checkout")
     value = (os.environ.get("CODEX_THREAD_ID") or os.environ.get("AGY_CONVERSATION_ID")
              or os.environ.get("AGENT_CONVERSATION_ID") or os.environ.get("AGTERM_SESSION_ID"))

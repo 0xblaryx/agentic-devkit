@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Minimal Linux Nginx + PHP-FPM worktree server and preparer for Firebat."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+NGINX = "/usr/sbin/nginx"
+PHP_SOCK = "/run/php/firebat.sock"
+COMPOSER = "/usr/local/bin/composer"
+PNPM = "/usr/local/bin/pnpm"
+NPM = "/usr/local/bin/npm"
+
+
+def _confined(root: Path, target: Path) -> bool:
+    try:
+        resolved = target.resolve(strict=True)
+    except OSError:
+        return False
+    return resolved == root or root in resolved.parents
+
+
+def validate_web_root(cwd: Path) -> Path:
+    root = cwd.resolve(strict=True)
+    public = cwd / "public"
+    if public.is_symlink() or not public.is_dir():
+        raise RuntimeError(f"Missing or symlinked public directory in {root}")
+    index = public / "index.php"
+    if index.is_symlink() or not index.is_file():
+        raise RuntimeError(f"Missing or symlinked public/index.php in {root}")
+    for entry in public.rglob("*"):
+        if entry.is_symlink() and not _confined(root, entry):
+            raise RuntimeError(f"Symlink escapes worktree root: {entry}")
+    return public.resolve()
+
+
+def render_nginx_conf(runtime_dir: Path, port: int, server_name: str, public_dir: Path,
+                      *, php_sock: str = PHP_SOCK) -> str:
+    if not (1024 <= port <= 65535):
+        raise RuntimeError(f"Port out of range: {port}")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", server_name):
+        raise RuntimeError(f"Invalid server_name: {server_name}")
+    for sub in ("body", "fastcgi", "proxy", "uwsgi", "scgi"):
+        (runtime_dir / sub).mkdir(parents=True, exist_ok=True, mode=0o700)
+    pub = str(public_dir).replace('"', '\\"')
+    rd = str(runtime_dir).replace('"', '\\"')
+    return f"""worker_processes 1;
+pid "{rd}/nginx.pid";
+error_log stderr;
+events {{ worker_connections 512; }}
+http {{
+ fastcgi_buffer_size 64k;
+ fastcgi_buffers 8 64k;
+ include /etc/nginx/mime.types;
+ access_log off;
+ client_body_temp_path "{rd}/body";
+ fastcgi_temp_path "{rd}/fastcgi";
+ proxy_temp_path "{rd}/proxy";
+ uwsgi_temp_path "{rd}/uwsgi";
+ scgi_temp_path "{rd}/scgi";
+ server {{
+  listen 127.0.0.1:{port};
+  server_name {server_name};
+  root "{pub}";
+  index index.php;
+  location / {{ try_files $uri $uri/ /index.php?$query_string; }}
+  location = /index.php {{ include /etc/nginx/fastcgi.conf; fastcgi_pass unix:{php_sock}; }}
+  location ~ \\.php {{ return 404; }}
+  location ~ /\\. {{ deny all; }}
+ }}
+}}
+"""
+
+
+def cmd_serve(port: int, server_name: str, cwd: Path, state_base: Path) -> None:
+    public_dir = validate_web_root(cwd)
+    runtime_dir = state_base / f"wt-{port}"
+    runtime_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    conf_path = runtime_dir / "nginx.conf"
+    conf_path.write_text(render_nginx_conf(runtime_dir, port, server_name, public_dir), encoding="utf-8")
+    os.chmod(conf_path, 0o600)
+    os.execv(NGINX, [NGINX, "-c", str(conf_path), "-g", "daemon off;"])
+
+
+def cmd_prepare(cwd: Path) -> None:
+    root = cwd.resolve(strict=True)
+    for rel in ("storage/framework/cache", "storage/framework/sessions", "storage/framework/views",
+                "storage/logs", "bootstrap/cache"):
+        (root / rel).mkdir(parents=True, exist_ok=True)
+    if (root / "composer.json").is_file() and not (root / "vendor/autoload.php").is_file():
+        subprocess.run([COMPOSER, "install", "--no-interaction", "--prefer-dist"], cwd=root, check=True, timeout=300)
+    pkg = root / "package.json"
+    if pkg.is_file() and not (root / "public/build/manifest.json").is_file():
+        try:
+            data = json.loads(pkg.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        scripts = data.get("scripts") if isinstance(data, dict) else {}
+        deps = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})} if isinstance(data, dict) else {}
+        uses_vite = "vite" in deps or any("vite" in str(v) for v in (scripts or {}).values())
+        if uses_vite and isinstance(scripts, dict) and "build" in scripts:
+            use_pnpm = (root / "pnpm-lock.yaml").is_file()
+            tool = PNPM if use_pnpm else NPM
+            if not (root / "node_modules").exists():
+                install = [tool, "install", "--frozen-lockfile"] if use_pnpm else [tool, "ci"]
+                subprocess.run(install, cwd=root, check=True, timeout=300)
+            subprocess.run([tool, "run", "build"], cwd=root, check=True, timeout=300)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Serve or prepare a Firebat Laravel worktree")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    serve = sub.add_parser("serve")
+    serve.add_argument("port", type=int)
+    serve.add_argument("--server-name", default="_")
+    sub.add_parser("prepare")
+    args = parser.parse_args(argv)
+    cwd = Path.cwd()
+    state_base = Path.home() / ".config/devkit-sites"
+    try:
+        if args.cmd == "serve":
+            cmd_serve(args.port, args.server_name, cwd, state_base)
+        else:
+            cmd_prepare(cwd)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"devkit-firebat-site: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

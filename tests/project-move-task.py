@@ -128,7 +128,8 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(len(launches), 1)
         self.assertIn("--no-select", launches[0])
         command = launches[0][launches[0].index("--command") + 1]
-        self.assertTrue(command.startswith("cd /tmp/task/checkout && codex login status && AGENT_HANDOFF_PROVIDER=codex exec codex "), command)
+        self.assertTrue(command.startswith("cd /tmp/task/checkout && (codex login status && AGENT_HANDOFF_PROVIDER=codex codex "), command)
+        self.assertIn('; exec "${SHELL:-/bin/bash}" -l', command)
         self.assertIn(" bind ", command)
         self.assertIn(" accept ", command)
         self.assertLess(self.events.index("pretrust"), self.events.index("launch"))

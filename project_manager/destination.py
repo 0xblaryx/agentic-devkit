@@ -16,15 +16,21 @@ def preview(projects, origin, branch):
                 base=base, checkout_only=not match["can_create"])
 
 
-def _rollback(request, folder, result):
+def _rollback(request, folder, result, expected_root):
     root = result["root"]
+    if root != str(expected_root) or Path(root).is_symlink():
+        return
     if (handoff._git(root, "symbolic-ref", "HEAD") != "refs/heads/" + result["branch"]
             or handoff._git(root, "rev-parse", "HEAD") != result["head"]
             or handoff._git(root, "status", "--porcelain", "--ignored=matching")):
         return
     handoff._git(request["root"], "worktree", "remove", "--", root, timeout=30)
-    (folder / "request").unlink()
+    (folder / "request").unlink(missing_ok=True)
     handoff._git(request["root"], "update-ref", "-d", "refs/heads/" + result["branch"], result["head"])
+    try:
+        Path(root).parent.rmdir()
+    except OSError:
+        pass
 
 
 def _stage(path, data):
@@ -55,12 +61,12 @@ def _publish(stage, folder):
         cleanup.pop_all()
 
 
-def _replay(receipt, digest, manifest, document, metadata):
+def _replay(receipt, digest, manifest, document, metadata, expected_root):
     record = json.loads(receipt.read_text())
     if record["digest"] != digest:
         raise core.ProjectError("Handoff ID already used for a different transfer")
     result = record["result"]
-    root = document.parent / "checkout"
+    root = Path(expected_root)
     registration = document.parent / "registration"
     if registration.is_symlink() or not registration.is_dir():
         raise core.ProjectError("Missing or unsafe registration directory")
@@ -68,7 +74,7 @@ def _replay(receipt, digest, manifest, document, metadata):
         path = document.parent / name
         if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
             raise core.ProjectError(f"Destination metadata changed after transfer ({name})")
-    if (result["root"] != str(root) or not root.is_dir() or result["document"] != str(document)
+    if (result["root"] != str(root) or root.is_symlink() or not root.is_dir() or result["document"] != str(document)
             or handoff._git(root, "symbolic-ref", "HEAD") != "refs/heads/" + result["branch"]):
         raise core.ProjectError("Destination changed after transfer")
     raw = handoff._git(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
@@ -98,7 +104,7 @@ def receive(projects, manifest, directory, summary):
     project = core.find_project(projects, match["project"])
     options = {k: manifest[k] for k in ("branch", "handoff_id", "origin", "source", "checkout_only")}
     digest = hashlib.sha256(json.dumps([manifest, summary], sort_keys=True).encode()).hexdigest()
-    with handoff._locked_destination(project, **options) as (request, folder, key):
+    with handoff._locked_destination(project, **options) as (request, folder, key, checkout_path):
         receipt = folder / "transfer.json"
         document = folder / "HANDOFF.md"
         text = (f"# Task handoff\n\n{summary}\n\n## Snapshot\n\n"
@@ -123,7 +129,7 @@ def receive(projects, manifest, directory, summary):
         if receipt.is_symlink():
             raise core.ProjectError("Unsafe handoff receipt")
         if receipt.exists():
-            return _replay(receipt, digest, manifest, document, metadata)
+            return _replay(receipt, digest, manifest, document, metadata, checkout_path)
         for name in ("request", "checkpoint", "registration", *metadata):
             path = folder / name
             if path.exists() or path.is_symlink():
@@ -135,7 +141,7 @@ def receive(projects, manifest, directory, summary):
                 checkpoint.restore(directory, stage / "checkpoint", benchmark)
             for name, data in metadata.items():
                 _stage(stage / name, data)
-            result = handoff._checkout(project, request, folder, key,
+            result = handoff._checkout(project, request, folder, key, checkout_path,
                                        expected_base=(manifest["base_branch"], manifest["base"]))
             try:
                 final = dict(result, handoff_id=manifest["handoff_id"], head=manifest["head"],
@@ -145,6 +151,6 @@ def receive(projects, manifest, directory, summary):
                 _publish(stage, folder)
             except Exception:
                 if result["created"]:
-                    _rollback(request, folder, result)
+                    _rollback(request, folder, result, checkout_path)
                 raise
             return final

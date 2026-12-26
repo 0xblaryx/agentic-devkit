@@ -195,6 +195,52 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(sorted(r["created"] for r in results), [False, True])
         self.assertEqual(len(self.load()), 2)
 
+    def test_worktree_checkout_rejects_symlink_in_worktrees_dir(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        (self.base / ".worktrees").symlink_to(outside)
+        with self.assertRaisesRegex(core.ProjectError, "symlink"):
+            self.create(handoff_id="sym-test")
+
+    def test_handoff_prune_preview_guards_and_explicit_delete(self):
+        from project_manager import destination, handoff
+        projects = self.load()
+        plan = destination.preview(projects, str(self.remote), "feature/prune")
+        manifest = dict(plan, origin=str(self.remote), head=self.initial, handoff_id="prune-1",
+                        included=[], excluded=[])
+        with patch.object(destination, "payload"):
+            res = destination.receive(projects, manifest, self.base, "Ready")
+        folder = Path(res["document"]).parent
+        root = Path(res["root"])
+        # Unaccepted handoff is skipped even with --force
+        with patch.object(handoff, "_live_cwds", return_value=set()):
+            rep = handoff.prune(self.load(), ids=["prune-1"], force=True)
+        self.assertEqual(rep["removed"], [])
+        self.assertTrue(any("not accepted" in s["reason"] for s in rep["skipped"]))
+        # Mark accepted; live cwd in private folder still blocks deletion
+        (folder / "registration/accepted.json").write_text("{}")
+        with patch.object(handoff, "_live_cwds", return_value={folder}):
+            rep = handoff.prune(self.load(), ids=["prune-1"], force=True)
+        self.assertEqual(rep["removed"], [])
+        self.assertTrue(any("live process cwd" in s["reason"] for s in rep["skipped"]))
+        # Preview mode lists candidate without deleting
+        with patch.object(handoff, "_live_cwds", return_value=set()):
+            prev = handoff.prune(self.load())
+            self.assertEqual(prev["mode"], "preview")
+            self.assertEqual([c["id"] for c in prev["candidates"]], ["prune-1"])
+            self.assertTrue(root.is_dir())
+            # Dirty/untracked file skips without --force
+            (root / ".env").write_text("SECRET=1")
+            blocked = handoff.prune(self.load(), ids=["prune-1"])
+            self.assertEqual(blocked["removed"], [])
+            self.assertTrue(any("--force" in s["reason"] for s in blocked["skipped"]))
+            # Explicit --id + --force deletes worktree & private metadata, leaves Git branch intact
+            deleted = handoff.prune(self.load(), ids=["prune-1"], force=True)
+            self.assertEqual([r["id"] for r in deleted["removed"]], ["prune-1"])
+            self.assertFalse(root.exists())
+            self.assertFalse(folder.exists())
+            self.assertEqual(git(self.repo, "branch", "--list", "feature/prune"), "feature/prune")
+
 
 if __name__ == "__main__":
     unittest.main()
