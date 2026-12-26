@@ -46,6 +46,11 @@ def tree_data():
     return json.loads(agterm("tree", "--json"))["result"]["tree"]
 
 
+def session_in_tree(session):
+    tree = tree_data()
+    return any(row["id"] == session for workspace in tree["workspaces"] for row in workspace["sessions"])
+
+
 def attached(session):
     tree = tree_data()
     return any(row["id"] == session and row.get("presentation", {}).get("state") == "connected"
@@ -755,6 +760,12 @@ def main():
         raise RuntimeError("Run this action in a local project pane.")
     with move.journal(source, pane, path) as (state, save):
         if state:
+            phase = state.get("phase") or ("swapped" if state.get("complete") else "staging")
+            old_session = state.get("session")
+            if phase == "swapped" and (not old_session or not session_in_tree(old_session)):
+                save(None)
+                state = None
+        if state:
             location = state.get("result", {}).get("root", "Upload unconfirmed")
             session = state.get("session", "unconfirmed")
             phase = state.get("phase") or ("swapped" if state.get("complete") else "staging")
@@ -762,7 +773,7 @@ def main():
             warn = "Firebat may already own this task. Reconcile remote first.\n" if may_own else ""
             if phase == "swapped":
                 buttons = ["--button", "new=Start new transfer"]
-                if session != "unconfirmed" and attached(session):
+                if session != "unconfirmed" and session_in_tree(session):
                     buttons.extend(["--button", "open=Open Firebat session"])
                 buttons.extend(["--button", "forget=Clear record only"])
             else:
