@@ -1104,7 +1104,8 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(restart_call[restart_call.index("--pane-id") + 1], "remote-right")
         peer_cmd = restart_call[restart_call.index("--command") + 1]
         self.assertIn("--no-daemon", peer_cmd)
-        self.assertIn("--sandbox read-only", peer_cmd)
+        self.assertNotIn("--sandbox read-only", peer_cmd)
+        self.assertIn("Read-only paired peer", peer_cmd)
         self.assertIn("close", self.events)
 
     def test_paired_peer_failure_after_accept_preserves_local_row(self):

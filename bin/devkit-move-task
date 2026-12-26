@@ -1359,7 +1359,10 @@ def launch_peer(source, state, save):
             f"Do not edit files; {doc} holds read-only handoff context when needed."
         )
         if peer_provider == "codex":
-            peer_args = ["codex", "--no-daemon", "--sandbox", "read-only", peer_prompt]
+            # Do not pass --sandbox read-only: Linux Landlock/seccomp blocks connect() to agterm.sock
+            # and AgY's loopback doorbell under approval_policy="never". Read-only peer discipline is
+            # enforced by devkit-pair and the peer prompt (matching AgY and interactive Firebat Codex).
+            peer_args = ["codex", "--no-daemon", peer_prompt]
             prefix = "codex login status && "
         elif peer_provider == "claude":
             peer_args = ["claude", "--permission-mode", "plan", peer_prompt]

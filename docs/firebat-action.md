@@ -60,7 +60,8 @@ When both `left` and `right` split panes run pairable agents (`claude`, `agy`,
 `codex`) in the same worktree, the action asks which pane is **sole writer** and
 which is the **read-only peer**. After the Firebat writer accepts takeover, the
 action opens a matching remote split and launches the peer by verified `paneID`
-(Codex uses `--no-daemon --sandbox read-only`; Claude uses
+(Codex uses `--no-daemon` without `--sandbox read-only` so Linux sandbox rules
+do not block `agterm.sock` or AgY's loopback doorbell; Claude uses
 `--permission-mode plan`). Firebat paired mode requires `mailbox-chat.py` on
 `PATH`, harness hooks, and `agterm-mailbox-bridge.service` for Codex wakeups. If
 Firebat paired setup is incomplete or peer startup fails after primary
