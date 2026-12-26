@@ -760,26 +760,45 @@ def main():
             phase = state.get("phase") or ("swapped" if state.get("complete") else "staging")
             may_own = bool(state.get("releasing") or phase in ("accepted", "swapped"))
             warn = "Firebat may already own this task. Reconcile remote first.\n" if may_own else ""
-            buttons = ["--button", "resume=Reconcile & resume"] if phase != "swapped" else []
+            if phase == "swapped":
+                buttons = ["--button", "new=Start new transfer"]
+                if session != "unconfirmed" and attached(session):
+                    buttons.extend(["--button", "open=Open Firebat session"])
+                buttons.extend(["--button", "forget=Clear record only"])
+            else:
+                buttons = [
+                    "--button", "resume=Reconcile & resume",
+                    "--button", "new=Clear & start new",
+                    "--button", "forget=Clear record only",
+                ]
             reply = json.loads(agterm("ask", "open", "Existing Firebat handoff", "--target", source,
                                       "--pane-id", pane, "--message",
-                                      f"{warn}{state['id']} · {location} · session {session}.\nInspect Firebat "
-                                      "before clearing this record. Clearing leaves jobs and files untouched.",
-                                      *buttons, "--button", "forget=I checked, clear record", "--button", "cancel=Cancel",
+                                      f"{warn}{state['id']} · {location} · session {session}.\n"
+                                      "Clearing leaves Firebat jobs and files untouched.",
+                                      *buttons, "--button", "cancel=Cancel",
                                       "--cancel", "cancel", "--default", "cancel"))
             if reply.get("result") != "answered":
                 return
-            if reply.get("id") == "forget":
+            choice = reply.get("id")
+            if choice == "open" and session != "unconfirmed":
+                agterm("session", "select", "--target", session)
+                return
+            if choice == "forget":
                 save(None)
                 return
-            if reply.get("id") != "resume" or phase == "swapped":
+            if choice == "new":
+                save(None)
+                state = prepare(source, pane, path)
+                save(state)
+            elif choice == "resume" and phase != "swapped":
+                state_root = state.get("canonical_root") or state["path"]
+                if move._canonical_root(path) != move._canonical_root(state_root):
+                    raise RuntimeError("Return to the original repository to resume this handoff.")
+                resume_source = state.get("source_session") or source
+                resume_pane = state.get("source_pane") or pane
+                source, pane = resume_source, resume_pane
+            else:
                 return
-            state_root = state.get("canonical_root") or state["path"]
-            if move._canonical_root(path) != move._canonical_root(state_root):
-                raise RuntimeError("Return to the original repository to resume this handoff.")
-            resume_source = state.get("source_session") or source
-            resume_pane = state.get("source_pane") or pane
-            source, pane = resume_source, resume_pane
         else:
             state = prepare(source, pane, path)
             save(state)

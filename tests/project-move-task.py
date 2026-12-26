@@ -154,6 +154,21 @@ class ActionTests(unittest.TestCase):
         action()
         self.assertIn("release", self.events)
         self.assertNotIn("close", self.events)
+
+    def test_completed_handoff_starts_fresh_transfer_in_one_click(self):
+        self.reply = dict(result="answered", id="move_keep")
+        action()
+        self.assertEqual(self.events.count("launch"), 1)
+        def handle_second(args):
+            if args[3] == "Existing Firebat handoff":
+                self.assertIn("new=Start new transfer", args)
+                self.assertIn("open=Open Firebat session", args)
+                return dict(result="answered", id="new")
+            return dict(result="answered", id="move_keep")
+        self.ask_handler = handle_second
+        action()
+        self.assertEqual(self.events.count("launch"), 2)
+        self.assertEqual(self.events.count("preview"), 2)
         renames = [c for c in self.calls if c[1:3] == ("session", "rename")]
         self.assertTrue(any("(local)" in " ".join(c) for c in renames))
 
@@ -166,6 +181,21 @@ class ActionTests(unittest.TestCase):
             action()
         self.assertIn("release", self.events)
         self.assertNotIn("close", self.events)
+
+    def test_completed_handoff_starts_fresh_transfer_in_one_click(self):
+        self.reply = dict(result="answered", id="move_keep")
+        action()
+        self.assertEqual(self.events.count("launch"), 1)
+        def handle_second(args):
+            if args[3] == "Existing Firebat handoff":
+                self.assertIn("new=Start new transfer", args)
+                self.assertIn("open=Open Firebat session", args)
+                return dict(result="answered", id="new")
+            return dict(result="answered", id="move_keep")
+        self.ask_handler = handle_second
+        action()
+        self.assertEqual(self.events.count("launch"), 2)
+        self.assertEqual(self.events.count("preview"), 2)
 
     def test_new_turn_before_release_blocks_release(self):
         def turn_side_effect(provider, transcript):
@@ -331,6 +361,21 @@ class ActionTests(unittest.TestCase):
         self.assertIn("release", self.events)
         self.assertNotIn("close", self.events)
 
+    def test_completed_handoff_starts_fresh_transfer_in_one_click(self):
+        self.reply = dict(result="answered", id="move_keep")
+        action()
+        self.assertEqual(self.events.count("launch"), 1)
+        def handle_second(args):
+            if args[3] == "Existing Firebat handoff":
+                self.assertIn("new=Start new transfer", args)
+                self.assertIn("open=Open Firebat session", args)
+                return dict(result="answered", id="new")
+            return dict(result="answered", id="move_keep")
+        self.ask_handler = handle_second
+        action()
+        self.assertEqual(self.events.count("launch"), 2)
+        self.assertEqual(self.events.count("preview"), 2)
+
     def test_paired_preflight_failure_downgrades_to_single_and_preserves_local_row(self):
         self.tree_sessions[0]["split"] = True
         self.tree_sessions[0]["splitCwd"] = "/my checkout"
@@ -351,6 +396,21 @@ class ActionTests(unittest.TestCase):
             action()
         self.assertIn("release", self.events)
         self.assertNotIn("close", self.events)
+
+    def test_completed_handoff_starts_fresh_transfer_in_one_click(self):
+        self.reply = dict(result="answered", id="move_keep")
+        action()
+        self.assertEqual(self.events.count("launch"), 1)
+        def handle_second(args):
+            if args[3] == "Existing Firebat handoff":
+                self.assertIn("new=Start new transfer", args)
+                self.assertIn("open=Open Firebat session", args)
+                return dict(result="answered", id="new")
+            return dict(result="answered", id="move_keep")
+        self.ask_handler = handle_second
+        action()
+        self.assertEqual(self.events.count("launch"), 2)
+        self.assertEqual(self.events.count("preview"), 2)
 
 
 class MoveHelperTests(unittest.TestCase):
