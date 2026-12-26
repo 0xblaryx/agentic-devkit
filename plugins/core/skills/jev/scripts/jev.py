@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BASE_URL = "https://api.typesafe.ai"
-DEFAULT_MODEL = "jev-1.13.0"
+DEFAULT_MODEL = "jev-latest"
 DEFAULT_KEY_FILE = Path.home() / ".config/jev/typesafe-key"
 USAGE_LOG = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "jev/usage.jsonl"
 PRICE_PER_MTOK = 0.042
@@ -139,7 +139,7 @@ def run(payload: dict[str, Any]) -> tuple[dict[str, Any], int, float]:
     payload.setdefault("model", os.environ.get("JEV_MODEL", DEFAULT_MODEL))
     result, seconds = post(payload)
     tokens = int(result.get("usage", {}).get("input_tokens", 0))
-    record_usage(payload["model"], tokens, seconds)
+    record_usage(result.get("model") or payload["model"], tokens, seconds)
     return result.get("answers", {}), tokens, seconds
 
 

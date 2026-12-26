@@ -59,7 +59,7 @@ Selected workflows from [`umputun/cc-thingz`](https://github.com/umputun/cc-thin
 Adopt any demonstrated reduction in expensive-model cost at preserved task quality. Include Jev, cache, output and
 fallback costs; summed tokens across differently priced providers do not decide adoption.
 
-- Keep `jev-1.13.0`, large-file `locate`, reversible output ranking and typed questions.
+- Keep `jev-latest` (or pin a version ID during benchmarks), large-file `locate`, reversible output ranking and typed questions.
 - Offload citation relations at confidence >=0.95; send uncertain cases to Sol/Claude. The reviewer still decides
   whole-finding validity. Group up to three claims sharing the exact excerpt: measured cost falls a further 4.3%
   versus independent citation checks at matched 50% cache hits, without an observed quality regression.

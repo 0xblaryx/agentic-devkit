@@ -75,10 +75,10 @@ JSON
 ## Offload citation-support checks
 
 Use Jev when checking independent claims against cited source would otherwise require new Sol/Claude verification
-work. Use `"$JEV" ask request.json --full` to retain unrounded confidence. Keep the pinned model and tested question:
+work. Use `"$JEV" ask request.json --full` to retain unrounded confidence. Keep the default model and tested question:
 
 ```json
-{"model":"jev-1.13.0","state":{"claim":"...","source":"..."},"questions":{"relation":{"type":"choice","instructions":"How does the supplied source evidence relate to the claim? Decide semantic support only, not bug severity or whether a repair is warranted. Do not infer behavior from unseen callers or implementations.","criteria":{"supported":"The source directly establishes the claim as stated, including its scope and qualifiers.","contradicted":"The source directly establishes the opposite of the claim or an explicit counterexample.","insufficient":"The evidence does not establish either the claim or its opposite; necessary context or implementation is missing."}}}}
+{"model":"jev-latest","state":{"claim":"...","source":"..."},"questions":{"relation":{"type":"choice","instructions":"How does the supplied source evidence relate to the claim? Decide semantic support only, not bug severity or whether a repair is warranted. Do not infer behavior from unseen callers or implementations.","criteria":{"supported":"The source directly establishes the claim as stated, including its scope and qualifiers.","contradicted":"The source directly establishes the opposite of the claim or an explicit counterexample.","insufficient":"The evidence does not establish either the claim or its opposite; necessary context or implementation is missing."}}}}
 ```
 
 - Accept the narrow relation label at confidence >=0.95; send uncertain cases or provider failures to the native verifier.
@@ -113,4 +113,4 @@ work. Use `"$JEV" ask request.json --full` to retain unrounded confidence. Keep 
 without Jev and mention it once. The script already retries 429 and 5xx.
 
 Configuration: the key is read from `JEV_API_KEY` or `~/.config/jev/typesafe-key`. `JEV_BASE_URL` and
-`JEV_MODEL` override the endpoint and the pinned model (`jev-1.13.0`).
+`JEV_MODEL` override the endpoint and the default model (`jev-latest`).
