@@ -47,7 +47,26 @@ def table_path(header):
     return tuple(path)
 
 
-def replace_tables(content, replacements):
+DEFAULT_CHROME_ARGS = {
+    "-y",
+    "chrome-devtools-mcp@latest",
+    "--headless",
+    "--pageIdRouting",
+    "--experimentalPageIdRouting",
+    "--isolated",
+}
+
+
+def is_default_chrome_devtools(server):
+    if not isinstance(server, dict) or server.get("command") != "npx":
+        return False
+    args = server.get("args")
+    if not isinstance(args, list) or "chrome-devtools-mcp@latest" not in args:
+        return False
+    return all(isinstance(arg, str) and arg in DEFAULT_CHROME_ARGS for arg in args)
+
+
+def replace_tables(content, replacements, removals=()):
     headers = []
     for match in re.finditer(r"(?m)^[ \t]*\[.*\][ \t]*(?:#.*)?$", content):
         try:
@@ -56,11 +75,16 @@ def replace_tables(content, replacements):
         except tomllib.TOMLDecodeError:
             continue
         headers.append((match.start(), path))
+    removal_set = set(removals)
     chunks = []
     offset = 0
     emitted = set()
     for index, (start, path) in enumerate(headers):
         end = headers[index + 1][0] if index + 1 < len(headers) else len(content)
+        if any(path[:len(key)] == key for key in removal_set):
+            chunks.append(content[offset:start])
+            offset = end
+            continue
         target = next((key for key in replacements if path[:len(key)] == key), None)
         if target is None:
             continue
@@ -86,12 +110,13 @@ def replace_tables(content, replacements):
             raise ValueError("MCP configuration uses inline or dotted tables; use explicit server tables before syncing")
         result = result.rstrip() + "\n\n[" + ".".join(toml_value(key) for key in path) + "]\n"
         result += "".join(f"{toml_value(key)} = {toml_value(value)}\n" for key, value in values.items())
-    result = result.rstrip() + "\n"
+    result = re.sub(r"\n{3,}", "\n\n", result).strip()
+    result = (result + "\n") if result else ""
     tomllib.loads(result)
     return result
 
 
-def transport(server, project):
+def transport(server, project, include_cwd=True):
     if not isinstance(server, dict):
         raise ValueError("MCP server definitions must be objects")
     if server.get("disabled", False):
@@ -100,12 +125,17 @@ def transport(server, project):
     if kind == "stdio":
         if not isinstance(server.get("command"), str) or not server["command"] or "url" in server:
             raise ValueError("stdio MCP servers need a command and no URL")
-        server.setdefault("cwd", str(project))
-        if not isinstance(server["cwd"], str) or not server["cwd"]:
-            raise ValueError("stdio MCP cwd must be a nonempty string")
+        if "cwd" in server:
+            if not isinstance(server["cwd"], str) or not server["cwd"]:
+                raise ValueError("stdio MCP cwd must be a nonempty string")
+            cwd = server["cwd"]
+        else:
+            cwd = str(project) if include_cwd else None
         if not isinstance(server.get("args", []), list) or not all(isinstance(arg, str) for arg in server.get("args", [])):
             raise ValueError("stdio MCP args must be strings")
-        fields = {key: server[key] for key in ("command", "args", "env", "cwd") if key in server}
+        fields = {key: server[key] for key in ("command", "args", "env") if key in server}
+        if cwd is not None:
+            fields["cwd"] = cwd
         mapping = server.get("env", {})
     elif kind == "http":
         if not isinstance(server.get("url"), str) or not server["url"] or "command" in server:
@@ -119,13 +149,20 @@ def transport(server, project):
     return fields
 
 
-def native_config(path, servers, client):
+def native_config(path, servers, client, prune_default_chrome=False):
     content = path.read_text() if path.exists() else ""
     config = tomllib.loads(content)
     existing = config.get("mcp_servers", {})
     if not isinstance(existing, dict):
         raise ValueError("native mcp_servers must be a table")
     replacements = {}
+    removals = []
+    if (
+        prune_default_chrome
+        and "chrome-devtools" not in servers
+        and is_default_chrome_devtools(existing.get("chrome-devtools"))
+    ):
+        removals.append(("mcp_servers", "chrome-devtools"))
     for name, shared in servers.items():
         current = existing.get(name, {})
         if not isinstance(current, dict):
@@ -139,15 +176,15 @@ def native_config(path, servers, client):
             merged["http_headers"] = merged.pop("headers")
         merged["enabled"] = True
         replacements[("mcp_servers", name)] = dict(sorted(merged.items()))
-    if client == "grok":
+    if client == "grok" and (servers or path.exists()):
         for source in ("claude", "cursor"):
             compat = dict(config.get("compat", {}).get(source, {}))
             compat["mcps"] = False
             replacements[("compat", source)] = compat
-    return replace_tables(content, replacements)
+    return replace_tables(content, replacements, removals=removals)
 
 
-def sync(project, defaults):
+def sync(project, defaults, prune_default_chrome=False):
     canonical_path = project / ".mcp.json"
     cursor_path = project / ".cursor/mcp.json"
     canonical = read_json(canonical_path)
@@ -158,30 +195,50 @@ def sync(project, defaults):
     for name in cursor_servers.keys() - canonical_servers.keys():
         if isinstance(servers[name], dict):
             servers[name] = {key: value for key, value in servers[name].items() if key != "headers"}
-    if not servers:
-        return
+    pruned = False
+    if prune_default_chrome and is_default_chrome_devtools(servers.get("chrome-devtools")):
+        del servers["chrome-devtools"]
+        pruned = True
+    if not servers and not pruned:
+        # Still reconcile stale default chrome-devtools in existing native TOML configs if requested
+        if not prune_default_chrome:
+            return
+        native_touched = False
+        for client in ("codex", "grok"):
+            path = project / f".{client}/config.toml"
+            if path.exists():
+                existing = tomllib.loads(path.read_text()).get("mcp_servers", {})
+                if isinstance(existing, dict) and is_default_chrome_devtools(existing.get("chrome-devtools")):
+                    native_touched = True
+        if not native_touched:
+            return
     for server in servers.values():
-        transport(server, project)
+        transport(server, project, include_cwd=False)
     private_servers = {name: dict(server) for name, server in servers.items()}
     for name, server in private_servers.items():
+        kind = server.get("type", "http" if "url" in server else "stdio")
+        if kind == "stdio" and "cwd" not in server:
+            server["cwd"] = str(project)
         local = cursor_servers.get(name, {})
         if "url" in server and isinstance(local, dict) and local.get("url") == server["url"] and "headers" in local:
             headers = local["headers"]
             if not isinstance(headers, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in headers.items()):
                 raise ValueError("MCP headers must map strings to strings")
             server["headers"] = headers | server.get("headers", {})
-    native = {name: transport(server, project) for name, server in private_servers.items()}
-    canonical["mcpServers"] = servers
-    cursor["mcpServers"] = private_servers
-    outputs = {
-        canonical_path: json.dumps(canonical, indent=2, ensure_ascii=False) + "\n",
-        cursor_path: json.dumps(cursor, indent=2, ensure_ascii=False) + "\n",
-    }
-    if (project / ".agents").exists() or (project / ".agents/mcp_config.json").exists():
+    native = {name: transport(server, project, include_cwd=True) for name, server in private_servers.items()}
+    outputs = {}
+    if servers or canonical_path.exists():
+        canonical["mcpServers"] = servers
+        outputs[canonical_path] = json.dumps(canonical, indent=2, ensure_ascii=False) + "\n"
+    if servers or cursor_path.exists():
+        cursor["mcpServers"] = private_servers
+        outputs[cursor_path] = json.dumps(cursor, indent=2, ensure_ascii=False) + "\n"
+    if (servers and (project / ".agents").exists()) or (project / ".agents/mcp_config.json").exists():
         outputs[project / ".agents/mcp_config.json"] = json.dumps({"mcpServers": servers}, indent=2, ensure_ascii=False) + "\n"
     for client in ("codex", "grok"):
         path = project / f".{client}/config.toml"
-        outputs[path] = native_config(path, native, client)
+        if servers or path.exists():
+            outputs[path] = native_config(path, native, client, prune_default_chrome=prune_default_chrome)
     staged = []
     try:
         for path, content in outputs.items():
@@ -206,7 +263,11 @@ def sync(project, defaults):
 
 if __name__ == "__main__":
     try:
-        sync(Path(sys.argv[1]).resolve(), json.load(sys.stdin))
+        sync(
+            Path(sys.argv[1]).resolve(),
+            json.load(sys.stdin),
+            prune_default_chrome=os.environ.get("DEVKIT_PRUNE_DEFAULT_CHROME") == "1",
+        )
     except (ValueError, OSError) as error:
         if isinstance(error, (json.JSONDecodeError, tomllib.TOMLDecodeError)):
             message = "invalid project MCP JSON or TOML; existing configuration was not changed"

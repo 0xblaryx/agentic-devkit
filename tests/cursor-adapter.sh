@@ -75,7 +75,7 @@ done
 for retired in coder-gate.sh comment-gate.sh; do
   [[ "$commands" != *"$retired"* ]] || fail "retired $retired should not be registered in Cursor hooks"
 done
-[[ "$commands" == *"$HOME_DIR/.claude/agentic-devkit"* ]] \
+[[ "$commands" == *"$HOME_DIR/.claude/agentic-devkit"* || "$commands" == *"$HOME_DIR/.local/share/agentic-devkit"* ]] \
   && fail "a hook command still uses the hardcoded default clone location"
 while IFS= read -r cmd; do
   script=$(python3 -c 'import shlex,sys; a=shlex.split(sys.argv[1]); print(a[1] if a[0] == "sh" else a[0])' "$cmd")

@@ -15,7 +15,10 @@ BOOT = """
 import os, shutil, sys, tempfile
 from pathlib import Path
 os.umask(0o077)
-os.environ.setdefault('DEVKIT_PROJECTS_CONFIG', str(Path.home()/'.claude/agentic-devkit/projects.json'))
+_cfg = Path.home()/'.local/share/agentic-devkit/projects.json'
+if not _cfg.exists():
+    _cfg = Path.home()/'.claude/agentic-devkit/projects.json'
+os.environ.setdefault('DEVKIT_PROJECTS_CONFIG', str(_cfg))
 with tempfile.TemporaryDirectory() as tmp:
     archive = Path(tmp)/'request.zip'
     with archive.open('wb') as out:
@@ -54,7 +57,7 @@ def serve(archive):
                 if not path.is_absolute() or not path.is_dir():
                     raise core.ProjectError("Firebat working directory unavailable")
                 root = handoff._git(path, "rev-parse", "--show-toplevel")
-                if Path(root) == Path.home() / ".claude/agentic-devkit":
+                if Path(root) in (Path.home() / ".local/share/agentic-devkit", Path.home() / ".claude/agentic-devkit"):
                     root = handoff.match(projects, origin=handoff._origin(root))["root"]
                 else:
                     root = handoff.match(projects, path=root)["root"]

@@ -65,11 +65,28 @@ def _call(projects, name, arguments):
 
 def serve(config_path):
     for line in sys.stdin:
+        if not line.strip():
+            continue
         request = None
         try:
-            request = json.loads(line)
+            try:
+                request = json.loads(line)
+            except json.JSONDecodeError as error:
+                print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {error}"}}), flush=True)
+                continue
+            if not isinstance(request, dict):
+                print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object"}}), flush=True)
+                continue
+            has_id = "id" in request
             identifier = request.get("id")
+            if has_id and (identifier is None or isinstance(identifier, bool) or not isinstance(identifier, (int, str))):
+                print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: id must be a string or integer"}}), flush=True)
+                continue
             method = request.get("method")
+            if not isinstance(method, str) or not method:
+                if has_id:
+                    print(json.dumps({"jsonrpc": "2.0", "id": identifier, "error": {"code": -32600, "message": "Invalid Request: method must be a nonempty string"}}), flush=True)
+                continue
             if method == "notifications/initialized":
                 continue
             if method == "initialize":
@@ -80,6 +97,8 @@ def serve(config_path):
                 result = {"tools": _tools()}
             elif method == "tools/call":
                 params = request.get("params", {})
+                if not isinstance(params, dict):
+                    raise ValueError("Invalid params: expected object")
                 try:
                     projects = core.load_config(config_path)
                     value = _call(projects, params["name"], params.get("arguments", {}))
@@ -87,9 +106,11 @@ def serve(config_path):
                 except (core.ProjectError, KeyError, OSError) as error:
                     result = {"content": [{"type": "text", "text": str(error)}], "isError": True}
             else:
-                raise ValueError(f"Unknown method: {method}")
-            if identifier is not None:
+                if has_id:
+                    print(json.dumps({"jsonrpc": "2.0", "id": identifier, "error": {"code": -32601, "message": f"Method not found: {method}"}}), flush=True)
+                continue
+            if has_id:
                 print(json.dumps({"jsonrpc": "2.0", "id": identifier, "result": result}, ensure_ascii=False), flush=True)
         except (ValueError, TypeError, KeyError) as error:
-            if isinstance(request, dict) and request.get("id") is not None:
+            if isinstance(request, dict) and "id" in request and request["id"] is not None and not isinstance(request["id"], bool):
                 print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32600, "message": str(error)}}), flush=True)

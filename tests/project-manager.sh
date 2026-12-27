@@ -628,6 +628,36 @@ class ProjectManagerTest(unittest.TestCase):
             process.terminate()
             process.wait(timeout=5)
 
+    def test_mcp_jsonrpc_envelopes_and_server_discover(self):
+        import io
+        payloads = "\n".join([
+            "{not json",
+            "null",
+            "[]",
+            json.dumps({"jsonrpc": "2.0", "id": None, "method": "ping"}),
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": True}),
+            json.dumps({"jsonrpc": "2.0", "id": 2}),
+            json.dumps({"jsonrpc": "2.0", "method": "unknown/notification"}),
+            json.dumps({"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {}}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "ping"}),
+        ]) + "\n"
+        out = io.StringIO()
+        with patch.object(sys, "stdin", io.StringIO(payloads)), patch.object(sys, "stdout", out):
+            mcp.serve(self.root / "projects.json")
+        responses = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        self.assertEqual([r["error"]["code"] if "error" in r else r["result"] for r in responses], [
+            -32700,  # parse error
+            -32600,  # null envelope
+            -32600,  # array envelope
+            -32600,  # null id
+            -32600,  # boolean method
+            -32600,  # missing method
+            -32601,  # server/discover (id=0)
+            {},      # valid ping survived all malformed inputs
+        ])
+        self.assertEqual(responses[-2]["id"], 0)
+        self.assertEqual(responses[-1]["id"], 3)
+
 
 unittest.main(verbosity=2)
 PY

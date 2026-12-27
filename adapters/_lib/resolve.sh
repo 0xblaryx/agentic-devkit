@@ -49,7 +49,7 @@ toolkit_abspath() { printf '%s\n' "$TOOLKIT_ROOT"; }
 # Defaults to the conventional global clone location; the leading ~ is left
 # unexpanded so the same string works for every developer's $HOME. Override with
 # DEVKIT_HOME_REF when the clone lives elsewhere.
-DEVKIT_HOME_REF="${DEVKIT_HOME_REF:-~/.claude/agentic-devkit}"
+DEVKIT_HOME_REF="${DEVKIT_HOME_REF:-~/.local/share/agentic-devkit}"
 toolkit_home_ref() { printf '%s\n' "$DEVKIT_HOME_REF"; }
 
 # Write JSON to a destination atomically. A plain `producer > dest` truncates the

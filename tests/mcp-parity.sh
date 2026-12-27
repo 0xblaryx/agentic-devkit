@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+unset CODEX_HOME CURSOR_HOME GROK_HOME AGY_CONFIG_HOME DEVKIT_FORCE_PROJECT_CHROME_MCP DEVKIT_PRUNE_DEFAULT_CHROME
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -70,12 +71,14 @@ import tomllib
 root = Path(sys.argv[1]).resolve()
 canonical = json.loads((root / '.mcp.json').read_text())
 cursor = json.loads((root / '.cursor/mcp.json').read_text())
-assert cursor['mcpServers'] == canonical['mcpServers'], 'project MCP catalogues differ'
+assert set(cursor['mcpServers']) == set(canonical['mcpServers']), 'project MCP catalogue keys differ'
 assert canonical['keepCanonical'] and cursor['keepCursor'], 'top-level JSON metadata lost'
 servers = canonical['mcpServers']
 assert servers['custom.project']['command'] == 'php', 'canonical conflict did not win'
-assert servers['custom.project']['cwd'] == str(root), 'stdio project cwd missing'
+assert 'cwd' not in servers['custom.project'], 'machine-specific cwd should not be written into portable .mcp.json'
+assert cursor['mcpServers']['custom.project']['cwd'] == str(root), 'client-local Cursor stdio cwd missing'
 assert servers['cursor-only']['args'] == ['path with spaces/server.js'], 'Cursor-only server lost'
+assert cursor['mcpServers']['cursor-only']['cwd'] == str(root), 'Cursor-only stdio cwd missing'
 assert servers['chrome-devtools']['command'] == 'lazy-mcp-wrapper'
 assert servers['chrome-devtools']['args'] == ['--browserUrl=http://localhost:9222'], 'custom Chrome launcher changed'
 for client, header_key in [('codex', 'http_headers'), ('grok', 'headers')]:
@@ -118,7 +121,7 @@ project="$TMP_DIR/defaults project"
 mkdir -p "$project/.cursor" "$TMP_DIR/plugin"
 printf '%s\n' '{"mcpServers":{"default-only":{"command":"plugin-default"},"conflict":{"command":"plugin-conflict"},"chrome-devtools":{"command":"npx","args":["-y","chrome-devtools-mcp@latest","--experimentalPageIdRouting"]}}}' > "$TMP_DIR/plugin/.mcp.json"
 printf '%s\n' '{"mcpServers":{"conflict":{"command":"cursor-conflict"}}}' > "$project/.cursor/mcp.json"
-DEVKIT_PROJECT_ROOT="$project" bash -c '
+HOME="$TMP_DIR/home" DEVKIT_PROJECT_ROOT="$project" bash -c '
   source "$1/adapters/_lib/resolve.sh"
   source "$1/adapters/_lib/mcp.sh"
   index=$(jq -n --arg dir "$2" '\''{fixture:{_dir:$dir,paths:{mcpServers:".mcp.json"}}}'\'')
@@ -242,7 +245,7 @@ for client in ('codex', 'grok'):
         assert server['tools']['read']['approval_mode'] == 'approve'
 PY
 
-for failure in malformed disabled unsupported inline; do
+for failure in malformed disabled unsupported inline null_cwd; do
   project="$TMP_DIR/$failure project"
   mkdir -p "$project/.cursor" "$project/.codex"
   printf '%s\n' '{"mcpServers":{"test":{"command":"keep"}}}' > "$project/.mcp.json"
@@ -252,6 +255,7 @@ for failure in malformed disabled unsupported inline; do
     disabled) printf '%s\n' '{"mcpServers":{"test":{"command":"keep","disabled":true}}}' > "$project/.mcp.json" ;;
     unsupported) printf '%s\n' '{"mcpServers":{"test":{"type":"sse","url":"https://example.test"}}}' > "$project/.mcp.json" ;;
     inline) printf '%s\n' 'mcp_servers = { test = { command = "keep" } }' > "$project/.codex/config.toml" ;;
+    null_cwd) printf '%s\n' '{"mcpServers":{"test":{"command":"keep","cwd":null}}}' > "$project/.mcp.json" ;;
   esac
   cp "$project/.mcp.json" "$TMP_DIR/canonical.before"
   cp "$project/.cursor/mcp.json" "$TMP_DIR/cursor.before"
@@ -277,6 +281,56 @@ DEVKIT_PROJECT_ROOT="$project" bash -c '
   mkdir -p "$PROJECT_ROOT/vendor/laravel/boost"
   merge_plugin_mcp_servers "$index" "devkit-laravel" | jq -e '\''has("laravel-boost")'\'' >/dev/null
 ' _ "$ROOT"
+
+# Partial global Chrome (Codex configured, Cursor present without it) must NOT suppress
+project="$TMP_DIR/partial global chrome"
+mkdir -p "$project" "$TMP_DIR/partial-home/.codex" "$TMP_DIR/partial-home/.cursor"
+printf '%s\n' '[mcp_servers.chrome-devtools]' 'command = "/usr/bin/python3"' 'enabled = true' > "$TMP_DIR/partial-home/.codex/config.toml"
+printf '%s\n' '{"mcpServers":{}}' > "$TMP_DIR/partial-home/.cursor/mcp.json"
+HOME="$TMP_DIR/partial-home" DEVKIT_PROJECT_ROOT="$project" bash -c '
+  source "$1/adapters/_lib/resolve.sh"
+  source "$1/adapters/_lib/mcp.sh"
+  index=$(_build_plugin_index)
+  merge_plugin_mcp_servers "$index" "devkit-frontend" | jq -e '\''has("chrome-devtools")'\'' >/dev/null
+' _ "$ROOT"
+
+# Empty {} chrome-devtools entry in Cursor must NOT suppress
+printf '%s\n' '{"mcpServers":{"chrome-devtools":{}}}' > "$TMP_DIR/partial-home/.cursor/mcp.json"
+HOME="$TMP_DIR/partial-home" DEVKIT_PROJECT_ROOT="$project" bash -c '
+  source "$1/adapters/_lib/resolve.sh"
+  source "$1/adapters/_lib/mcp.sh"
+  index=$(_build_plugin_index)
+  merge_plugin_mcp_servers "$index" "devkit-frontend" | jq -e '\''has("chrome-devtools")'\'' >/dev/null
+' _ "$ROOT"
+
+# All present clients have valid global Chrome: suppress + reconcile previously forced default Chrome
+project="$TMP_DIR/global chrome skip"
+mkdir -p "$project" "$TMP_DIR/global-home/.codex" "$TMP_DIR/global-home/.cursor"
+printf '%s\n' '[mcp_servers.chrome-devtools]' 'command = "/usr/bin/python3"' 'enabled = true' > "$TMP_DIR/global-home/.codex/config.toml"
+printf '%s\n' '{"mcpServers":{"chrome-devtools":{"command":"/usr/bin/python3"}}}' > "$TMP_DIR/global-home/.cursor/mcp.json"
+HOME="$TMP_DIR/global-home" DEVKIT_PROJECT_ROOT="$project" bash -c '
+  source "$1/adapters/_lib/resolve.sh"
+  source "$1/adapters/_lib/mcp.sh"
+  index=$(_build_plugin_index)
+  merge_plugin_mcp_servers "$index" "devkit-frontend" | jq -e '\''has("chrome-devtools") | not'\'' >/dev/null
+  # Force once -> creates project Chrome across all clients
+  DEVKIT_FORCE_PROJECT_CHROME_MCP=1 sync_project_mcp_servers "$index" "devkit-frontend" >/dev/null
+  jq -e '\''.mcpServers | has("chrome-devtools")'\'' "$PROJECT_ROOT/.mcp.json" >/dev/null
+  # Re-run normally -> reconciles and removes devkit-managed default Chrome everywhere
+  sync_project_mcp_servers "$index" "devkit-frontend" >/dev/null
+  jq -e '\''.mcpServers | has("chrome-devtools") | not'\'' "$PROJECT_ROOT/.mcp.json" >/dev/null
+  jq -e '\''.mcpServers | has("chrome-devtools") | not'\'' "$PROJECT_ROOT/.cursor/mcp.json" >/dev/null
+' _ "$ROOT"
+python3 - "$project" <<'PY'
+from pathlib import Path
+import sys
+import tomllib
+
+root = Path(sys.argv[1])
+for client in ("codex", "grok"):
+    cfg = tomllib.loads((root / f".{client}/config.toml").read_text())
+    assert "chrome-devtools" not in cfg.get("mcp_servers", {}), f"stale default chrome survived in {client}"
+PY
 
 if [ -n "${DEVKIT_MCP_SSE_PROJECT:-}" ]; then
   node "$ROOT/tests/mcp-sse.mjs" "$DEVKIT_MCP_SSE_PROJECT"

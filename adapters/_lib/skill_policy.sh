@@ -115,7 +115,13 @@ global_skill_policy_current() {
     actual=$(< "$global_file")
   fi
 
-  for ref in "${DEVKIT_HOME_DIR:-$HOME/.claude/agentic-devkit}" "${TOOLKIT_ROOT:-}" "${DEVKIT_REF:-~/.claude/agentic-devkit}"; do
+  # shellcheck disable=SC2088
+  for ref in \
+    "${DEVKIT_HOME_DIR:-$HOME/.local/share/agentic-devkit}" \
+    "$HOME/.claude/agentic-devkit" \
+    "${TOOLKIT_ROOT:-}" \
+    "${DEVKIT_REF:-~/.local/share/agentic-devkit}" \
+    '~/.claude/agentic-devkit'; do
     [ -n "$ref" ] || continue
     candidate=$(render_skill_policy "$harness" "$ref" "$template")
     if [ "$harness" = "codex" ]; then
