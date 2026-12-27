@@ -89,17 +89,10 @@ ask the user which pane remains the writer.
 
 ## Review convergence
 
-When using pair for code review and fixes, treat peer messages as evidence for one adjudicator (the sole writer), never
-as an unbounded expanding specification:
-
-- Apply `plugins/core/conduct/review-findings-format.md` (adversarial anti-inflation, the 3-question Materiality test,
-  and all-severity adjudication) before editing for any reported finding.
-- Run one broad review pass, then targeted follow-up checks of recent edits, disputed items, and affected neighboring
-  contracts while preserving prior dispositions on materially unchanged code unless new evidence changed.
-- Check cumulative main/test growth with `"$DEVKIT_HOME/bin/devkit-diff-budget"` after repair batches. On a second
-  expanding repair round, pause patching and run a Design Reset (`plugins/core/conduct/surgical-changes.md`) instead of
-  stacking locks, queues, or production test hooks.
-- Never auto-approve unresolved material blockers to stay under a round count; stop and escalate to the operator.
+When pair is used for code review and an authorized repair workflow (pair itself never grants repair authority), the
+sole writer is the single adjudicator and enforces `plugins/core/conduct/review-findings-format.md#review-completion-gate`
+plus `plugins/core/conduct/surgical-changes.md#upfront-sketch--divergence-check` (tracking original estimates and
+round-over-round counts instead of treating peer messages as an expanding spec).
 
 ## Supported peers and limits
 

@@ -54,7 +54,8 @@ When you notice unrelated issues during a task — dead code, bad names, missing
 
 ## Upfront sketch & divergence check
 
-Before a non-trivial implementation, freeze a short inline sketch (not a standalone plan file):
+Apply [The test](#the-test) (direct-path comparison) first, then before a non-trivial implementation freeze a short
+inline sketch (not a standalone plan file):
 
 - **Contract & exclusions:** the observable promise and explicit non-goals.
 - **Caller & direct path:** the real caller, the existing state owner, the direct path using data/behavior already
@@ -70,14 +71,18 @@ estimates preserved across repairs (passing task paths in dirty worktrees):
 "$DEVKIT_HOME/bin/devkit-diff-budget" --base <fixed-sha> --est-main <N> --est-test <M> [--prev-main <P> --prev-test <Q>] [-- <paths...>]
 ```
 
-Keep **main** and **test** counts separate, exclude generated/vendor/lockfiles and unrelated work, never penalize net
-deletions, and distinguish **unchecked** (no estimates/priors passed) from **passed**.
+Keep **main** and **test** counts separate (if the CLI is unavailable, include tracked `git diff --numstat` plus
+non-ignored untracked task files), exclude generated/vendor/lockfiles and unrelated work, never penalize net deletions,
+and distinguish **unchecked** (no estimates/priors passed) from **passed**. Note that `--prev-main`/`--prev-test`
+compares against the prior round's counts rather than persisting multi-round state; the writer tracks whether two
+consecutive repair rounds are expanding.
 
 Treat these **pilot heuristics** as investigation triggers — never as hard LOC caps:
 
 - Main additions exceed ~2× the upper estimate with meaningful absolute excess (e.g., >100 lines).
 - Test additions independently exceed ~2× the test upper estimate or disproportionately dwarf main additions.
-- A repair batch expands the diff instead of converging (e.g., >1.5× pass 1 or a second expanding repair round).
+- A repair batch expands the diff significantly over the prior round (`--prev-main`/`--prev-test`, e.g., >1.5×), or the
+  writer records a second consecutive expanding repair round.
 - Advisory syntax hints flag an unbudgeted lock, queue/channel, or production test hook; treat hits as hints only (never
   require a reset solely for a token) — the reviewer/adjudicator decides whether state ownership actually changed.
 

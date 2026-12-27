@@ -33,9 +33,21 @@ Group findings under these headers, in this order:
 
 Empty buckets may be omitted. If all buckets are empty, state that explicitly plus any residual risks.
 
+## Review completion gate
+
+Single source of truth for static code-review adjudication, anti-inflation, materiality, and multi-pass convergence.
+Apply this gate to static code review; it does not replace terminal conditions owned by browser QA or interactive git
+review.
+
+Evaluate the outcome only after every requested reviewer and mandatory cross-agent check has finished. For a full code
+review, combine deep and business-logic findings before deciding. Never promote Significant or Minor findings merely to
+keep the loop running.
+
 Keep **severity** distinct from **release readiness** and **validity** distinct from **materiality**. A finding that is
 factually wrong is **rejected**; a finding that is accurate yet not worth acting on is **immaterial** (excluded from
-action buckets and pass counts).
+action buckets; a completed pass still counts toward the pass cap even when every finding is `immaterial`). A rare but
+reachable auth, data-loss, security, or required-contract breach can still block release readiness irrespective of its
+initial severity label.
 
 ### Adversarial anti-inflation
 
@@ -69,20 +81,14 @@ findings only** during adjudication without opening a fresh hunt:
 required-contract breach remains, do not mark the defect immaterial — reject the bloated remedy and shrink/revert the
 offending scope, or block handoff.
 
+On Pass 1 broad quality review, also apply `code-smells.md#pass-1-alternative-comparison` (never on Pass 2+ targeted
+rechecks).
+
 ### Project blast-radius calibration
 
 When a repository declares its blast radius, real failure modes, reporting bar, or deliberate conventions (in
 `CLAUDE.md`, `AGENTS.md`, or `.revmux/profile.md`), calibrate materiality against that profile instead of applying
 uniform high-ceremony paranoia.
-
-## Review completion gate
-
-Apply this gate to static code review. It does not replace terminal conditions owned by browser QA or interactive git
-review.
-
-Evaluate the outcome only after every requested reviewer and mandatory cross-agent check has finished. For a full code
-review, combine deep and business-logic findings before deciding. Never promote Significant or Minor findings merely to
-keep the loop running.
 
 ### Adjudication across all severities
 
@@ -102,41 +108,49 @@ the Materiality test above before accepting a blocker:
 - Mark an accurate but disproportionate finding **immaterial** (out of the blocking buckets), preserving its one-line
   reason; keep **Minor** non-blocking.
 
-State one line in the final outcome: `Adjudication gate: pass — <reason>` or
+Only the adjudicator emits the final gate line (workers returning tagged findings omit this verdict line and human
+template): `Adjudication gate: pass — <reason>` or
 `Adjudication gate: fail — <blocking finding/cluster> because <reason>`.
 
 ### Review-only mode — default
 
 Reviewers are read-only. A plain review request runs one complete pass, returns findings and the outcome, and stops.
-Require an explicit request to fix or repair findings before editing files. Phrases such as "review until satisfied" or "review until clean" describe review scope and leave the reviewer read-only.
+Require an explicit request to fix or repair findings before editing files. Phrases such as "review until satisfied" or
+"review until clean" describe review scope and leave the reviewer read-only.
 
-Return issues and the review outcome from a review execution. Keep the reviewer read-only; edit files or start a repair loop only in a separate workflow after an explicit repair request.
+Return issues and the review outcome from a review execution. Keep the reviewer read-only; edit files or start a repair
+loop only in a separate workflow after an explicit repair request.
 
 ### Explicit repair/recheck mode
 
 Only an explicit request to fix, repair, or implement review findings authorizes a separate repair workflow. The reviewer
-itself remains read-only; that workflow applies core coding conduct (`$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md` when needed), repairs the authorized severity set, verifies, and then starts a follow-up check.
+itself remains read-only; that workflow applies core coding conduct (`$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md`
+when needed), repairs the authorized severity set, verifies, and then starts a follow-up check.
 
 Unless the user defines a different threshold:
 
-- **Pass 1 is broad; passes 2+ are targeted.** Run the full requested review set on pass 1. On follow-up passes, check
-  recent edits, resolved blockers, and affected neighboring contracts; preserve prior dispositions on materially
-  unchanged code unless new evidence or a governing rule changed (mirroring
+- **Pass 1 is broad; passes 2+ are targeted.** Run the full requested review set on pass 1. On follow-up passes, deliver
+  the pass scope (recent edits, resolved blockers, disputed items, and affected neighboring contracts) and preserve
+  prior dispositions on materially unchanged code unless new evidence or a governing rule changed (mirroring
   `plugins/core/skills/plan-reviewer/references/subsequent-pass.md`).
 - **Count passes continuously** across session resumptions, writer switches, and tool changes. Run at most **5 passes**
-  total (1 broad pass + up to 4 targeted rechecks).
-- **Design reset on expansion.** If a second repair pass expands the diff with new locks, queues, state ownership, or
-  broad scaffolding instead of converging, pause patching and run a Design Reset (`surgical-changes.md` → **Upfront
-  sketch & divergence check**) before another fix round. Never auto-approve unresolved material blockers to stay under
-  a round cap.
-- **REVIEW PASSED** — zero Blocking findings remain after adjudication. List Significant and Minor findings as
-  non-blocking follow-ups, state that the review passed, and stop immediately.
-- **FIX REQUIRED** — Blocking findings remain. Return them as the review result. Repair occurs only outside the
-  reviewer and only when explicitly authorized.
-- **REVIEW BLOCKED** — stop when pass 5 still has Blocking findings, the same Blocking finding survives two consecutive
-  passes without material progress, or an ambiguity/external dependency prevents a safe fix. Report the remaining
-  blockers; do not continue automatically.
+  total (1 broad pass + up to 4 targeted rechecks). Every completed pass counts, including passes whose findings are all
+  `immaterial` or rejected.
+- **Ordered pass decision** (evaluate strictly in order after adjudication):
+  1. **Failed or incomplete review** (tool error, timeout, degraded source, missing answer) → cannot pass; recover or
+     stop as failed.
+  2. **Zero adjudicated Blocking findings and no unresolved material dispute** → **REVIEW PASSED**. Record non-blocking
+     Significant/Minor follow-ups and evidence-backed dispositions, and stop immediately. Do not demand rebuttal for
+     accepted non-blocking dispositions, and do not make mandatory Minor edits unless explicitly requested.
+  3. **Zero code edits made, with an unresolved material dispute** → run at most one bounded clarification/rebuttal on
+     the disputed item(s) only (counted within the 5-pass cap) or stop as **REVIEW BLOCKED** for operator adjudication.
+     Never restart a broad whole-diff hunt.
+  4. **Confirmed Blocking findings remain** → check stop conditions before repairing: stop as **REVIEW BLOCKED** when
+     pass 5 still has Blocking findings, the same Blocking finding survives two consecutive passes without material
+     progress, or an ambiguity/external dependency prevents a safe fix (report remaining blockers; never auto-approve).
+     Otherwise return **FIX REQUIRED**; before repairing on a second consecutive expanding repair round (tracked by the
+     writer alongside `bin/devkit-diff-budget`), run a Design Reset (`surgical-changes.md#the-test` and
+     `surgical-changes.md#upfront-sketch--divergence-check`).
 
 An explicit user threshold such as "fix Significant too" overrides only the severity threshold, not the 5-pass safety
 cap unless the user also explicitly changes the cap.
-
