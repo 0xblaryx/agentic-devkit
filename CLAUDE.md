@@ -37,6 +37,7 @@ bin/
   devkit-install           Global installer: core skills + devkit router + core subagents + slash commands + output styles + auto-update hook
   devkit-update            Timestamp-guarded `git pull --ff-only` for whichever clone contains it (SessionStart hook)
   devkit-resolve           CLI entry point for resolution and adapter generation (repeatable --project for multi-repo)
+  devkit-diff-budget       Deterministic main/test diff-budget and structural-tripwire audit for surgical-changes.md
   devkit-cleanup-visual-loop.mjs  Prunes visual-regression loop artifacts
 adapters/
   _lib/resolve.sh        Core resolution algorithm (bash + jq); multi-root union of enabled plugins

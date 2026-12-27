@@ -33,6 +33,6 @@ Use `plugins/core/conduct/review-findings-format.md` with requirement/source, `f
 
 Retain these defect labels where applicable: `MISSING FLOW STEP`, `INCOMPLETE FLOW STEP`, `MISSING STATE BRANCH`, `ORPHAN ROUTE`, `UNGUARDED ROUTE`, `MISSING ROLLBACK`, `STALE CACHE`, `HYDRATION RISK`, `LIFECYCLE LEAK`, `DEEP-LINK BROKEN`, `BLOCKED WITHOUT EXIT`, `STACK MISMATCH`. Use shared labels for additional ownership or invariant defects.
 
-Classify an unusable documented flow, dead screen or silent data loss as Blocking; a documented edge-case failure as Significant; limited polish as Minor. Apply the shared Significant adjudication gate by actual impact.
+Classify an unusable documented flow, dead screen or silent data loss as Blocking; a documented edge-case failure as Significant; limited polish as Minor. Apply the shared all-severity adjudication and Materiality gate in `review-findings-format.md`.
 
 Return the compact criterion-to-client ledger, view-state audit and uncovered cases. Account for every API state, rollback/invalidation path and applicable lifecycle risk with evidence or a named gap. Apply `plugins/core/conduct/risk-probe-gate.md` and the shared completion bar before returning; keep runtime execution outside this read-only review.

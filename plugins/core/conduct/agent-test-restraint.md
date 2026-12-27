@@ -23,6 +23,9 @@ For a changed contract, identify a plausible wrong outcome. If an existing check
   - Prefer extending the closest compatible existing test file over creating a new standalone file when fixtures and mocks match, while preserving independent failure diagnostics. Per-file runner startup and collection often dominate CI wall time.
   - Each parameterized row (`DataProvider` / `it.each`) still pays per-case setup/boot cost — parameterize distinct failure modes, not redundant permutations.
   - Use the cheapest layer that can expose the failure (pure unit before lightweight app/DOM before full DB/HTTP integration before E2E), minimal fixtures, and injected clocks/fakes instead of `sleep()`, avoidable process isolation, or child shells. Never break a shared transactional test DB connection with implicit-commit DDL unless isolated on a dedicated connection.
+  - **Review questions vs. permanent suites:** a reviewer identifies missing evidence and may request a temporary probe
+    or reproduction to settle a claim; do not prescribe permanent barrier-test suites or production synchronization
+    hooks for contrived interleavings unless they guard a concrete, user-facing contract.
 - **Keep existing tests accurate without churn:** when requirements or contracts change, search affected suites for stale expectations and update them without weakening assertions; do not churn unrelated tests.
 
 ## Test-first defaults

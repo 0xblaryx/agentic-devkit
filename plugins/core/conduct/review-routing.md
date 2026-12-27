@@ -53,4 +53,8 @@ For repository diffs, run `git diff --name-only <base>` (or scope to the named f
 - **Test ≠ review:** classify the target before routing. Use `devkit-browser` for browser behavior and `devkit-verify` for API/worker execution; neither is a static reviewer. Test implementation follows core coding conduct and uses the active stack tester when available.
 - **Reviewers report; repair workflows edit:** return findings after one complete pass for a plain review. Start a separate
   repair workflow (applying core coding conduct, or `$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md` when needed) only after an explicit fix/repair request.
-- **Repair/recheck loops are finite:** apply `review-findings-format.md`'s completion gate. Blocking/Critical findings fail; Significant findings require impact-based adjudication; Minor findings pass. Explicit repair loops stop after at most 5 complete review passes.
+- **Repair/recheck loops are finite and convergent:** apply `review-findings-format.md`'s adjudication and materiality
+  gates across all severities. Pass 1 is broad; follow-up passes target recent edits and affected neighboring contracts
+  while preserving unchanged dispositions. A second expanding repair pass triggers a Design Reset instead of stacking
+  more patches, and explicit repair loops stop after at most 5 passes without auto-approving unresolved material
+  blockers.

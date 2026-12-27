@@ -86,6 +86,13 @@ Give the peer the same `TASK.md` and ask for a design, not an implementation. Wh
 concrete deltas you can verify in the code, and record each adopted delta in `process-log.md` with its source. Matching
 conclusions are a confidence signal, not a finding.
 
+Before entering Stage 3, freeze the upfront minimal sketch (`plugins/core/conduct/surgical-changes.md` → **Upfront
+sketch & divergence check**) in `process-log.md`: observable promise and explicit non-goals, the real caller and direct
+path using data/behavior already owned (and what concrete requirement or invariant any extra mechanism addresses),
+likely files, broad **main** and **test** addition ranges anchored to 1–2 comparable repo commits (or a sibling path /
+direct sketch when none exist), and whether any new lock, queue/channel, state owner, or production test hook is
+expected.
+
 ## Stage 3 — Implementation
 
 Follow `devkit-core--coder`. Two rules bite hardest in a multi-repo feature:
@@ -94,6 +101,9 @@ Follow `devkit-core--coder`. Two rules bite hardest in a multi-repo feature:
   sibling field and match its hit list exactly; a field declared in four places and missing in the fifth silently never
   reaches the model.
 - Apply `plugins/core/conduct/agent-test-restraint.md`: run affected checks when permitted, add or extend tests only for uncovered behavioral risk (preferring test-first when warranted and permitted for reproducible bugs and clear behavioral contracts), and preserve project permissions, runtime limits, and documented exceptions.
+- Before entering Stage 4 code review, run `"$DEVKIT_HOME/bin/devkit-diff-budget" --base <fixed-sha> --est-main <N> --est-test <M>`
+  against the Stage 2 estimate (passing task paths in dirty worktrees). When a pilot deviation trigger fires, run a
+  Design Reset (`plugins/core/conduct/surgical-changes.md`) before handing the diff to the reviewer.
 
 ## Stage 4 — Code review
 
@@ -115,21 +125,22 @@ Never run both engines against the same finished diff.
 
 ### Peer review/fix loop
 
-Read `references/codex-review.md` and follow it exactly. This contract applies to every selected peer. The selected peer reviews read-only; you verify and fix confirmed findings,
-run the plan's validation, refresh the diff, and send it back for another independent pass. Stop after a clean pass or
-after a minor-only pass whose confirmed findings you fixed. Continue while the peer reports any `CRITICAL` or `MAJOR`
-finding, up to 10 iterations. If iteration 10 still has a blocking finding, stop the pipeline and report it; do not
+Read `references/codex-review.md` and follow it exactly. This contract applies to every selected peer. The selected peer reviews read-only; you adjudicate every finding against the code under `plugins/core/conduct/review-findings-format.md` (`CRITICAL` → Blocking candidate; `MAJOR` → Blocking or Significant by impact and the Materiality test; collapse shared root causes instead of multiplying symptoms), fix confirmed Blocking defects,
+run the plan's validation, check diff growth with `"$DEVKIT_HOME/bin/devkit-diff-budget"`, refresh the diff, and send it back for a targeted follow-up pass. Stop after a clean pass or
+after a pass whose only confirmed findings are non-blocking Significant/Minor (record Significant follow-ups in `process-log.md` and fix confirmed Minor items without spinning another pass). Pass 1 is broad; passes 2+ target recent fixes, disputed items, and affected neighboring contracts while preserving unchanged dispositions. Continue only while confirmed or disputed adjudicated Blocking
+findings remain, up to 5 passes (1 broad + up to 4 targeted). On a second expanding repair round, run a Design Reset (`plugins/core/conduct/surgical-changes.md`) before another patch batch. If pass 5 still has a blocking finding, stop the pipeline and report it; never auto-approve unresolved blockers and do not
 advance to runtime QA or wrapup.
 
 Triage every finding against the code before acting:
 
 | Finding | Action |
 |---|---|
-| Real defect in code this task touched | Fix |
+| Real material defect this task caused, worsened, exposed, or must solve for the contract | Fix |
 | Security or PII leak the task's new surface exposes | Fix |
-| Pre-existing platform-wide weakness, unchanged by this task | Defer with the reason in `process-log.md` |
+| Pre-existing defect in touched or untouched code, unchanged and not worsened by this task | Defer with the reason in `process-log.md` |
 | Fix requires a design change beyond the spec | Defer, name what the real fix needs |
-| Stylistic, speculative, or wrong on inspection | Discard |
+| Accurate but disproportionate (`immaterial` under `review-findings-format.md`) | Record one-line materiality reason in `process-log.md`; reject bloated machinery (if an introduced auth/data-loss/required-contract breach remains, shrink/revert offending scope or block) |
+| Stylistic, speculative, or wrong on inspection | Discard with code evidence in `process-log.md` |
 
 A narrow invariant that reproduces the reported scenario beats a broad one that also constrains untouched paths. Before
 widening a guard, ask which unrelated flow it now fails.

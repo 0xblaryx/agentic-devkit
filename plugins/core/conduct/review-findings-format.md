@@ -33,31 +33,77 @@ Group findings under these headers, in this order:
 
 Empty buckets may be omitted. If all buckets are empty, state that explicitly plus any residual risks.
 
+Keep **severity** distinct from **release readiness** and **validity** distinct from **materiality**. A finding that is
+factually wrong is **rejected**; a finding that is accurate yet not worth acting on is **immaterial** (excluded from
+action buckets and pass counts).
+
+### Adversarial anti-inflation
+
+Apply these rules before assigning a severity (adapted from `umputun/revmux`):
+
+- **State the trigger in one sentence.** If the trigger requires a precondition this codebase does not produce, or a
+  contrived multi-step interleaving unlikely in real usage, do not label it `Blocking` / `Critical`.
+- **Reserve `Critical` / `Blocking` for ordinary or realistic high-impact paths.** Do not use `Critical` to mean "the
+  worst thing found in this pass."
+- **Title the demonstrated mechanism, not a constructed disaster.** Put the observed asymmetry in the title, the
+  consequence in the body, and mark plainly which part is observed versus inferred.
+- **Group shared root causes.** Combine multiple symptoms of one state-ownership or design mistake into a single
+  finding instead of emitting separate Blocking mandates. When more than 5 Blocking candidates appear on one change,
+  collapse shared causes and re-check Materiality before emitting (never hiding distinct real regressions).
+
+### Materiality test
+
+Apply this test to every confirmed finding (including `Critical` / `Blocking` candidates), checking **assigned
+findings only** during adjudication without opening a fresh hunt:
+
+1. **Can it happen?** Name the realistic input, caller, or runtime state that triggers it. Unreachable paths, upstream
+   guards, or type-excluded states are **immaterial**.
+2. **Does it matter when it happens?** Name the observable user, security, data, or maintainer consequence. Outcomes
+   nobody would notice are **immaterial**.
+3. **Is the fix worth its cost?** Compare the consequence against the fix's blast radius and ongoing maintenance cost
+   (new locks, queues, state ownership, signature churn, or production test hooks). A restructuring larger than the
+   problem it removes is **immaterial**, though reach alone never decides: a proportionate fix for a real user-visible
+   defect stays confirmed.
+
+**Safety boundary:** when a proposed fix is disproportionate *but* an introduced auth, data-loss, security, or
+required-contract breach remains, do not mark the defect immaterial — reject the bloated remedy and shrink/revert the
+offending scope, or block handoff.
+
+### Project blast-radius calibration
+
+When a repository declares its blast radius, real failure modes, reporting bar, or deliberate conventions (in
+`CLAUDE.md`, `AGENTS.md`, or `.revmux/profile.md`), calibrate materiality against that profile instead of applying
+uniform high-ceremony paranoia.
+
 ## Review completion gate
 
 Apply this gate to static code review. It does not replace terminal conditions owned by browser QA or interactive git
 review.
 
 Evaluate the outcome only after every requested reviewer and mandatory cross-agent check has finished. For a full code
-review, combine deep and business-logic findings before deciding. If an external reviewer calls a finding `Critical`,
-normalize it to **Blocking**. Never promote Significant or Minor findings merely to keep the loop running.
+review, combine deep and business-logic findings before deciding. Never promote Significant or Minor findings merely to
+keep the loop running.
 
-### Significant-finding adjudication
+### Adjudication across all severities
 
-Blocking/Critical findings fail the review. Minor findings remain non-blocking. Assess Significant findings after all retained review
-findings are combined:
+A review source's severity label (`Critical`, `Major`, `Blocking`, `Significant`) is evidence for adjudication, not the
+decision itself. Map wire tags before deciding: `CRITICAL` → Blocking candidate (subject to Materiality test);
+`MAJOR` → **Blocking or Significant** by impact and Materiality adjudication (never auto-blocking on a contrived edge
+case); `MINOR` → Minor. One adjudicator owns the pass outcome and verifies every retained finding against the code and
+the Materiality test above before accepting a blocker:
 
-- Promote a Significant finding to Blocking when it threatens a required acceptance criterion or user flow, security,
-  permissions, data integrity, irreversible state, or a broad regression.
-- Promote a related cluster of Significant findings when their combined impact makes the change unsafe to hand off.
-- Keep a finding Significant when the change remains safe and usable, the impact is limited to a non-critical edge case,
-  or the evidence/likelihood does not justify blocking handoff.
-- Assess clusters of Significant findings by combined impact; use evidence and risk rather than finding count alone.
-- Verify every retained finding against the code before adjudicating it. A review source's severity label is evidence
-  for the decision, not the decision itself.
+- Confirm **Blocking** only when the finding passes the Materiality test and threatens a required acceptance criterion
+  or user flow, security, permissions, data integrity, irreversible state, or a real regression caused, worsened, or
+  exposed by this change.
+- Promote a **Significant** finding (or a related cluster by combined impact, not count alone) to Blocking only when it
+  meets that same bar.
+- Keep a finding **Significant** when the change remains safe and usable, impact is limited to a non-critical edge case,
+  or likelihood does not justify blocking handoff.
+- Mark an accurate but disproportionate finding **immaterial** (out of the blocking buckets), preserving its one-line
+  reason; keep **Minor** non-blocking.
 
-State one line in the final outcome: `Significant gate: pass — <reason>` or
-`Significant gate: fail — promoted <finding/cluster> to Blocking because <reason>`.
+State one line in the final outcome: `Adjudication gate: pass — <reason>` or
+`Adjudication gate: fail — <blocking finding/cluster> because <reason>`.
 
 ### Review-only mode — default
 
@@ -69,17 +115,24 @@ Return issues and the review outcome from a review execution. Keep the reviewer 
 ### Explicit repair/recheck mode
 
 Only an explicit request to fix, repair, or implement review findings authorizes a separate repair workflow. The reviewer
-itself remains read-only; that workflow applies core coding conduct (`$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md` when needed), repairs the authorized severity set, verifies, and then
-starts a fresh complete review pass.
+itself remains read-only; that workflow applies core coding conduct (`$DEVKIT_HOME/plugins/core/skills/coder/SKILL.md` when needed), repairs the authorized severity set, verifies, and then starts a follow-up check.
 
 Unless the user defines a different threshold:
 
-- A **pass** means the complete requested review set plus its mandatory cross-checks.
-- Run at most **5 complete passes**: the initial pass and up to 4 repair/recheck passes.
-- **REVIEW PASSED** — zero Blocking findings remain after Significant adjudication. List Significant and Minor findings
-  as non-blocking follow-ups, state that the review passed, and stop immediately.
-- **FIX REQUIRED** — Blocking findings remain. Return them as the review result. Repair occurs only outside the reviewer
-  and only when explicitly authorized.
+- **Pass 1 is broad; passes 2+ are targeted.** Run the full requested review set on pass 1. On follow-up passes, check
+  recent edits, resolved blockers, and affected neighboring contracts; preserve prior dispositions on materially
+  unchanged code unless new evidence or a governing rule changed (mirroring
+  `plugins/core/skills/plan-reviewer/references/subsequent-pass.md`).
+- **Count passes continuously** across session resumptions, writer switches, and tool changes. Run at most **5 passes**
+  total (1 broad pass + up to 4 targeted rechecks).
+- **Design reset on expansion.** If a second repair pass expands the diff with new locks, queues, state ownership, or
+  broad scaffolding instead of converging, pause patching and run a Design Reset (`surgical-changes.md` → **Upfront
+  sketch & divergence check**) before another fix round. Never auto-approve unresolved material blockers to stay under
+  a round cap.
+- **REVIEW PASSED** — zero Blocking findings remain after adjudication. List Significant and Minor findings as
+  non-blocking follow-ups, state that the review passed, and stop immediately.
+- **FIX REQUIRED** — Blocking findings remain. Return them as the review result. Repair occurs only outside the
+  reviewer and only when explicitly authorized.
 - **REVIEW BLOCKED** — stop when pass 5 still has Blocking findings, the same Blocking finding survives two consecutive
   passes without material progress, or an ambiguity/external dependency prevents a safe fix. Report the remaining
   blockers; do not continue automatically.

@@ -18,6 +18,9 @@ Routine edits do not require loading this skill first. Follow these invariants d
 2. **Preserve boundaries.** Keep diffs surgical, match surrounding conventions, never hardcode secrets, ask before
    adding dependencies, and check [parallel-sessions.md](../../conduct/parallel-sessions.md#continue-an-existing-branch)
    before branch edits. Follow project comment preferences (`code-comments.md`, avoiding change-narration comments).
+   For non-trivial edits and repair rounds, freeze the short pre-edit sketch and run the divergence check in
+   [surgical-changes.md](../../conduct/surgical-changes.md#upfront-sketch--divergence-check)
+   (`"$DEVKIT_HOME/bin/devkit-diff-budget"`).
 3. **Resolve stack conduct.** Run `bin/devkit-resolve --capabilities` (or read `.devkit/toolkit.json`) and open
    `overview.md` plus risk-matched conduct (`security.md`, `database-safety.md`, `typed-javascript.md`,
    `feature-design.md`, `stores.md`, or `css-expert` for actual web CSS work) for touched layers, including 1-line

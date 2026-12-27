@@ -42,6 +42,20 @@ Check that changed code matches the surrounding code:
 5. **Dead alternatives** — legacy modes, dual implementations, or feature flags whose alternate path has no active caller.
 6. **Failure-hiding fallback** — catching a real failure and silently taking a degraded path instead of surfacing the error.
 7. **Premature optimization** — caches, pools, custom structures, or concurrency without evidence that the simple path is insufficient.
+8. **Defensive concurrency & ownership bloat** — layering extra locks, generation/epoch counters, admission queues,
+   fencing proxies, or expanding state ownership to close contrived schedules instead of simplifying the owner or
+   contract (check `feature-design.md` → **State ownership**).
+9. **Production test hooks** — callbacks, barriers, latches, or `@VisibleForTesting` synchronization seams added to
+   production code solely to force a deterministic test schedule for an unlikely race.
+10. **Duplicate resolution & inferred policy** — re-resolving an ID/lookup the caller already owns (redundant fallback
+    walks or index rebuilds) or generalizing an explicit link into heuristic recency/intent flags in a data-passing task.
+
+## Pass-1 alternative comparison
+
+On Pass 1 broad quality review (not Pass 2+ targeted rechecks), compare the submitted approach with the smallest clear
+alternative that preserves the same behavior and safeguards. If one is materially simpler, name the mechanism it
+replaces and the concrete case that proves equivalence or distinguishes them. Keeping the original is valid when the
+direct path misses a required case, invariant, or maintenance constraint.
 
 ## What to report
 

@@ -33,6 +33,6 @@ Use `plugins/core/conduct/review-findings-format.md` with requirement/source, `f
 
 Retain these defect labels where applicable: `MISSING TRANSITION`, `UNREACHABLE STATE`, `MISSING TERMINAL EXIT`, `MISSING AUTH`, `MISSING SIDE-EFFECT`, `IDEMPOTENCY RISK`, `TIME-TRIGGER MISSING`, `ORPHAN RISK`, `MISSING FLOW STEP`, `INCOMPLETE FLOW STEP`, `STACK MISMATCH`. Use the shared labels for additional invariant or ownership defects.
 
-Classify an unusable required flow, data corruption or security gap as Blocking; a documented edge-case failure as Significant; limited polish as Minor. Apply the shared Significant adjudication gate by actual impact.
+Classify an unusable required flow, data corruption or security gap as Blocking; a documented edge-case failure as Significant; limited polish as Minor. Apply the shared all-severity adjudication and Materiality gate in `review-findings-format.md`.
 
 Return the compact criterion-to-implementation ledger, state/edge audit and uncovered cases. Every relevant edge must account for authorization, side effects, repeat execution and time triggers, with evidence or an explicit gap. Apply `plugins/core/conduct/risk-probe-gate.md` and the shared completion bar before returning; do not execute runtime checks under this read-only reviewer.

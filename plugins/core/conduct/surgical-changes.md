@@ -4,7 +4,16 @@ Keep every diff line tied to the user's request. Touch adjacent code only when t
 
 ## The test
 
-For each changed line, you must be able to answer: *which user request, plan task, or bug report does this line implement?* If the answer is "while I was here" or "cleanup", revert it.
+Evaluate both **mechanism necessity** (before editing and before handoff, even on small tasks below any size trigger)
+and **line scope**:
+
+- **Direct-path comparison (whole mechanism):** *Trace the real caller and sketch the direct path using data and
+  behavior it already owns. What required case, invariant, or maintenance constraint would that path miss, and what
+  evidence warrants the extra mechanism?* Compare whole responsibilities (including the tests they alone demand) rather
+  than justifying each branch locally or deleting shared helpers that keep consumers consistent. Keeping the original is
+  valid when the direct path misses a named requirement or invariant.
+- **Line scope:** For each changed line, you must be able to answer: *which user request, plan task, or bug report does
+  this line implement?* If the answer is "while I was here" or "cleanup", revert it.
 
 ## Allowed edits
 
@@ -42,6 +51,42 @@ Limit orphan cleanup to items created by your change. Flag pre-existing orphans 
 ## How to surface findings without acting on them
 
 When you notice unrelated issues during a task — dead code, bad names, missing tests, subtle bugs — list them in the chat summary and let the user decide whether to open a follow-up task.
+
+## Upfront sketch & divergence check
+
+Before a non-trivial implementation, freeze a short inline sketch (not a standalone plan file):
+
+- **Contract & exclusions:** the observable promise and explicit non-goals.
+- **Caller & direct path:** the real caller, the existing state owner, the direct path using data/behavior already
+  owned, and the likely touched files.
+- **Size & structure expectation:** broad **main** and **test** addition ranges anchored to 1–2 comparable feature or fix
+  commits (never a raw last-N median skewed by releases or docs; when no comparable commit exists, anchor to a sibling
+  path or the direct sketch), plus whether any new lock, queue/channel, state owner, or production test hook is expected.
+
+At handoff and after each repair batch, check cumulative additions and deletions from the fixed base with explicit
+estimates preserved across repairs (passing task paths in dirty worktrees):
+
+```bash
+"$DEVKIT_HOME/bin/devkit-diff-budget" --base <fixed-sha> --est-main <N> --est-test <M> [--prev-main <P> --prev-test <Q>] [-- <paths...>]
+```
+
+Keep **main** and **test** counts separate, exclude generated/vendor/lockfiles and unrelated work, never penalize net
+deletions, and distinguish **unchecked** (no estimates/priors passed) from **passed**.
+
+Treat these **pilot heuristics** as investigation triggers — never as hard LOC caps:
+
+- Main additions exceed ~2× the upper estimate with meaningful absolute excess (e.g., >100 lines).
+- Test additions independently exceed ~2× the test upper estimate or disproportionately dwarf main additions.
+- A repair batch expands the diff instead of converging (e.g., >1.5× pass 1 or a second expanding repair round).
+- Advisory syntax hints flag an unbudgeted lock, queue/channel, or production test hook; treat hits as hints only (never
+  require a reset solely for a token) — the reviewer/adjudicator decides whether state ownership actually changed.
+
+When a trigger fires, run a **Design Reset** instead of golfing lines, weakening tests, or splitting overlapping PRs:
+
+1. Name which added obligation caused the excess.
+2. State what concrete user failure returns if the added mechanism disappears.
+3. Ask: *knowing the root cause now, what is the simplest ownership sketch from the original base?* Remove, separate, or
+   explicitly justify the mechanism before continuing.
 
 ## Why this matters
 

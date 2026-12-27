@@ -22,6 +22,7 @@ SCRIPTS=(
   grok-adapter.sh
   dev-server-gate.sh
   devkit-update.sh
+  diff-budget.sh
   doc-canaries.sh
   estimate-skill.sh
   jev-skill.sh

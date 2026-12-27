@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Deterministic diff-budget and advisory syntax-hint audit for surgical-changes.md.
+
+Splits cumulative diff + untracked files (optionally scoped to task paths) into main, test,
+docs, and generated buckets, evaluates pilot divergence heuristics against explicit estimates
+or prior rounds, and emits advisory syntax hints in main code.
+Advisory by default (exit 0); pass --strict to exit 1 when numeric divergence triggers fire.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+GENERATED_NAMES = {
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "composer.lock",
+    "Cargo.lock",
+    "Gemfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "go.sum",
+    "schema.snapshot.json",
+}
+
+GENERATED_DIR_PARTS = {"vendor", "node_modules", "dist", "build", "mocks", "__snapshots__"}
+GENERATED_SUFFIXES = (".min.js", ".min.css", ".snap", ".pb.go", ".lock")
+GENERATED_RE = re.compile(r"\.generated\.[^/]+$", re.I)
+
+DOC_SUFFIXES = (".md", ".txt", ".rst")
+DOC_PREFIXES = ("CHANGELOG", "LICENSE", "NOTICE", "README")
+DOC_DIR_PARTS = {"docs", "howto"}
+
+TEST_DIR_PARTS = {"test", "tests", "androidTest", "__tests__", "spec", "specs"}
+TEST_NAME_RE = re.compile(
+    r"(^test_|Test\.[^/]+$|Tests\.[^/]+$|_test\.[^/]+$|\.test\.[^/]+$|\.spec\.[^/]+$|^Fake[^/]+\.[^/]+$)"
+)
+
+SYNTAX_HINT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "concurrency_lock",
+        re.compile(
+            r"\b(synchronized|ReentrantLock|Mutex|RwLock|Semaphore|"
+            r"Atomic(?:Reference|Integer|Long|Boolean)|"
+            r"threading\.(?:R?Lock)|asyncio\.Lock|sync\.(?:RW)?Mutex)\b"
+        ),
+    ),
+    (
+        "queue_or_channel",
+        re.compile(
+            r"\b(Channel\s*\(|LinkedBlockingQueue|ConcurrentLinkedQueue|"
+            r"asyncio\.Queue|queue\.Queue|make\s*\(\s*chan\b)"
+        ),
+    ),
+    (
+        "epoch_or_generation",
+        re.compile(r"\b\w*(?:epoch|generation|genCounter|webGen|fenceToken|fencing)\w*\b", re.I),
+    ),
+    (
+        "prod_test_hook",
+        re.compile(
+            r"(@VisibleForTesting\b|\bonBefore[A-Z]\w*|\btestHook\w*|"
+            r"\bforTesting\b|\bwaiterJoined\b|\bbarrier\w*Hook\b)"
+        ),
+    ),
+]
+
+
+def classify_path(rel_path: str) -> str:
+    path = Path(rel_path)
+    name = path.name
+    parts = set(path.parts[:-1])
+
+    if (
+        name in GENERATED_NAMES
+        or parts & GENERATED_DIR_PARTS
+        or any(name.endswith(s) for s in GENERATED_SUFFIXES)
+        or GENERATED_RE.search(name)
+    ):
+        return "generated"
+
+    if parts & TEST_DIR_PARTS or TEST_NAME_RE.search(name):
+        return "test"
+
+    if (
+        parts & DOC_DIR_PARTS
+        or path.suffix.lower() in DOC_SUFFIXES
+        or any(name.startswith(p) for p in DOC_PREFIXES)
+    ):
+        return "docs"
+
+    return "main"
+
+
+def run_git(repo: Path, args: list[str]) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"git {' '.join(args)} failed")
+    return proc.stdout
+
+
+def count_file_lines(path: Path) -> int:
+    if path.is_symlink() or not path.is_file():
+        return 0
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return 0
+    if b"\x00" in data[:8192]:
+        return 0
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+def collect_numstat(
+    repo: Path, base: str, include_untracked: bool, scope_paths: list[str]
+) -> dict[str, dict[str, Any]]:
+    buckets: dict[str, dict[str, Any]] = {
+        k: {"added": 0, "deleted": 0, "files": []}
+        for k in ("main", "test", "docs", "generated")
+    }
+    seen_files: set[str] = set()
+
+    diff_args = ["diff", "--numstat", "-M", base]
+    if scope_paths:
+        diff_args.extend(["--", *scope_paths])
+    out = run_git(repo, diff_args)
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        add_s, del_s, rel = parts[0], parts[1], parts[-1]
+        if " => " in rel:
+            rel = re.sub(r"\{[^{}]* => ([^{}]*)\}", r"\1", rel)
+            if " => " in rel:
+                rel = rel.split(" => ")[-1]
+        added = int(add_s) if add_s.isdigit() else 0
+        deleted = int(del_s) if del_s.isdigit() else 0
+        bucket = classify_path(rel)
+        buckets[bucket]["added"] += added
+        buckets[bucket]["deleted"] += deleted
+        buckets[bucket]["files"].append(rel)
+        seen_files.add(rel)
+
+    if include_untracked:
+        ls_args = ["ls-files", "--others", "--exclude-standard"]
+        if scope_paths:
+            ls_args.extend(["--", *scope_paths])
+        untracked = run_git(repo, ls_args)
+        for rel in untracked.splitlines():
+            if not rel or rel in seen_files:
+                continue
+            full = repo / rel
+            if full.is_symlink() or not full.is_file():
+                continue
+            added = count_file_lines(full)
+            bucket = classify_path(rel)
+            buckets[bucket]["added"] += added
+            buckets[bucket]["files"].append(rel)
+
+    return buckets
+
+
+def scan_syntax_hints(
+    repo: Path, base: str, main_files: list[str], include_untracked: bool
+) -> list[dict[str, Any]]:
+    if not main_files:
+        return []
+    hits: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def scan_lines(rel: str, lines: list[str]) -> None:
+        for text in lines:
+            for kind, pattern in SYNTAX_HINT_PATTERNS:
+                match = pattern.search(text)
+                if match:
+                    key = (rel, kind, match.group(0))
+                    if key not in seen:
+                        seen.add(key)
+                        hits.append({
+                            "file": rel,
+                            "kind": kind,
+                            "token": match.group(0),
+                            "line": text.strip()[:120],
+                        })
+
+    tracked_diff = run_git(repo, ["diff", "-U0", base, "--", *main_files])
+    current_file = ""
+    file_added_lines: dict[str, list[str]] = {}
+    for raw in tracked_diff.splitlines():
+        if raw.startswith("+++ b/"):
+            current_file = raw[6:]
+            file_added_lines.setdefault(current_file, [])
+        elif raw.startswith("+") and not raw.startswith("+++") and current_file:
+            file_added_lines[current_file].append(raw[1:])
+
+    for rel, lines in file_added_lines.items():
+        scan_lines(rel, lines)
+
+    if include_untracked:
+        untracked_set = set(run_git(repo, ["ls-files", "--others", "--exclude-standard"]).splitlines())
+        for rel in main_files:
+            if rel in untracked_set:
+                full = repo / rel
+                if full.is_symlink() or not full.is_file():
+                    continue
+                try:
+                    content = full.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                scan_lines(rel, content.splitlines())
+
+    return hits
+
+
+def evaluate(
+    buckets: dict[str, dict[str, Any]],
+    est_main: int | None,
+    est_test: int | None,
+    prev_main: int | None,
+    prev_test: int | None,
+    ratio: float,
+    growth_ratio: float,
+    main_floor: int,
+    test_floor: int,
+) -> tuple[str, list[dict[str, Any]]]:
+    triggers: list[dict[str, Any]] = []
+    main_add = buckets["main"]["added"]
+    main_del = buckets["main"]["deleted"]
+    test_add = buckets["test"]["added"]
+    test_del = buckets["test"]["deleted"]
+    main_net = main_add - main_del
+    test_net = test_add - test_del
+
+    has_budget = any(v is not None for v in (est_main, est_test, prev_main, prev_test))
+
+    if est_main is not None and main_net > 0:
+        threshold = max(int(round(est_main * ratio)), est_main + main_floor)
+        if main_add > threshold:
+            triggers.append({
+                "trigger": "main_exceeds_estimate",
+                "detail": f"main +{main_add} (net +{main_net}) exceeds pilot threshold {threshold} for estimate {est_main}",
+            })
+
+    if est_test is not None and test_net > 0:
+        threshold = max(int(round(est_test * ratio)), est_test + test_floor)
+        if test_add > threshold:
+            triggers.append({
+                "trigger": "test_exceeds_estimate",
+                "detail": f"test +{test_add} (net +{test_net}) exceeds pilot threshold {threshold} for estimate {est_test}",
+            })
+
+    if test_add >= 300 and test_net > 0 and (main_add == 0 or test_add > main_add * 3.0):
+        if est_test is None or test_add > est_test:
+            triggers.append({
+                "trigger": "test_dwarfs_main",
+                "detail": f"test +{test_add} is >3x main +{main_add} (check for overbuilt barrier/fixture tests)",
+            })
+
+    if prev_main is not None and prev_main > 0 and main_net > 0:
+        if main_add > prev_main * growth_ratio and (main_add - prev_main) >= 50:
+            triggers.append({
+                "trigger": "repair_round_main_expansion",
+                "detail": f"main grew +{prev_main} -> +{main_add} (>{growth_ratio:.1f}x); check for expanding review loop",
+            })
+
+    if prev_test is not None and prev_test > 0 and test_net > 0:
+        if test_add > prev_test * growth_ratio and (test_add - prev_test) >= 100:
+            triggers.append({
+                "trigger": "repair_round_test_expansion",
+                "detail": f"test grew +{prev_test} -> +{test_add} (>{growth_ratio:.1f}x); check for expanding test scaffolding",
+            })
+
+    if triggers:
+        return "investigate", triggers
+    if not has_budget:
+        return "unchecked", []
+    return "within_budget", []
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Deterministic diff-budget and advisory syntax-hint audit (pilot heuristics, not hard LOC caps)."
+    )
+    parser.add_argument("--repo", default=".", help="Git repository path (default: .)")
+    parser.add_argument("--base", default="HEAD", help="Fixed base git ref/commit to diff against (default: HEAD)")
+    parser.add_argument("--est-main", type=int, default=None, help="Frozen upfront upper estimate for main additions")
+    parser.add_argument("--est-test", type=int, default=None, help="Frozen upfront upper estimate for test additions")
+    parser.add_argument("--prev-main", type=int, default=None, help="Prior round cumulative main additions")
+    parser.add_argument("--prev-test", type=int, default=None, help="Prior round cumulative test additions")
+    parser.add_argument("--ratio", type=float, default=2.0, help="Pilot estimate multiplier (default: 2.0)")
+    parser.add_argument("--growth-ratio", type=float, default=1.5, help="Pilot repair-round expansion ratio (default: 1.5)")
+    parser.add_argument("--main-floor", type=int, default=100, help="Minimum absolute main excess over estimate (default: 100)")
+    parser.add_argument("--test-floor", type=int, default=150, help="Minimum absolute test excess over estimate (default: 150)")
+    parser.add_argument("--no-untracked", action="store_true", help="Exclude untracked non-ignored files")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument("--strict", action="store_true", help="Exit 1 when any numeric divergence trigger fires")
+    parser.add_argument("paths", nargs="*", help="Optional pathspec(s) to scope counts in dirty worktrees")
+    args = parser.parse_args()
+
+    repo = Path(args.repo).resolve()
+    try:
+        buckets = collect_numstat(
+            repo, args.base, include_untracked=not args.no_untracked, scope_paths=args.paths
+        )
+        hints = scan_syntax_hints(
+            repo, args.base, buckets["main"]["files"], include_untracked=not args.no_untracked
+        )
+    except RuntimeError as err:
+        print(f"devkit-diff-budget: {err}", file=sys.stderr)
+        return 2
+
+    status, triggers = evaluate(
+        buckets=buckets,
+        est_main=args.est_main,
+        est_test=args.est_test,
+        prev_main=args.prev_main,
+        prev_test=args.prev_test,
+        ratio=args.ratio,
+        growth_ratio=args.growth_ratio,
+        main_floor=args.main_floor,
+        test_floor=args.test_floor,
+    )
+
+    result = {
+        "repo": str(repo),
+        "base": args.base,
+        "scope_paths": args.paths,
+        "status": status,
+        "buckets": {
+            k: {
+                "added": v["added"],
+                "deleted": v["deleted"],
+                "net": v["added"] - v["deleted"],
+                "file_count": len(v["files"]),
+            }
+            for k, v in buckets.items()
+        },
+        "syntax_hints": hints,
+        "triggers": triggers,
+        "investigate": bool(triggers),
+    }
+
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        scope_note = f" (paths: {', '.join(args.paths)})" if args.paths else ""
+        print(f"Diff budget vs {args.base} ({repo.name}){scope_note}: [{status}]")
+        for k in ("main", "test", "docs", "generated"):
+            b = result["buckets"][k]
+            if b["file_count"] or k in ("main", "test"):
+                print(f"  {k:9s} +{b['added']} / -{b['deleted']} (net {b['net']:+d}, {b['file_count']} files)")
+        if hints:
+            print("Advisory syntax hints in main (hints only — reviewer decides whether ownership changed):")
+            for h in hints[:15]:
+                print(f"  - [{h['kind']}] {h['file']}: {h['token']}  |  {h['line']}")
+            if len(hints) > 15:
+                print(f"  ... and {len(hints) - 15} more")
+        if triggers:
+            print("Investigation triggers (pilot heuristics — run Design Reset, do not golf):")
+            for t in triggers:
+                print(f"  * {t['trigger']}: {t['detail']}")
+        elif status == "unchecked":
+            print("Budget status: unchecked (pass --base <fixed-sha> --est-main N --est-test M to check estimates)")
+        else:
+            print("Budget status: within_budget")
+
+    if args.strict and triggers:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
