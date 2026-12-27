@@ -1,9 +1,9 @@
 # Site and Product Copy
 
 Shared policy for visitor-facing website and product copy (marketing/landing pages, editorial pages, transactional UI
-microcopy, labels, empty states, errors, and CTAs) in English, Russian, or the active product locale. Internal
-technical writing belongs to [communication-style.md](./communication-style.md). Unrelated internal docs or emails stay
-out of scope unless they are part of the site or product surface.
+microcopy, conversational and voice product replies, labels, empty states, errors, and CTAs) in English, Russian, or
+the active product locale. Internal technical writing belongs to [communication-style.md](./communication-style.md).
+Unrelated internal docs or emails stay out of scope unless they are part of the site or product surface.
 
 ## Grounding and provenance
 
@@ -49,6 +49,15 @@ Match copy to the surface; never apply campaign-page theatrics to routine produc
   and consequence (`Download CSV` / «Скачать CSV» for direct download; `Prepare CSV` / «Подготовить CSV» when queued
   with a visible pending state). Give a feasible recovery step on errors and distinguish confirmed failure from an
   unknown outcome. Never botsplain obvious controls.
+- **Conversational and voice surfaces (product bots, assistants, spoken skills):** State live status accurately and
+  front-load the next valid command or recovery action. Offer only actions currently available in that state, report
+  partial or incomplete results honestly, and match diagnostics to the real context instead of reciting irrelevant
+  rules. Preserve existing confirmation flows, accepted command aliases, and serialized state/history invariants; never
+  add a confirmation prompt or advertised command in copy unless the backing parser and state machine actually
+  implement it. When the surface is spoken or TTS-rendered, keep turns brief and easy to parse by ear (roughly three
+  options per turn is a useful listening heuristic, not a hard limit), split dense lists into short pages when the flow
+  supports pagination (otherwise tighten within platform state/TTS budgets or flag the flow gap), spell opaque codes in
+  natural words, and use natural choice conjunctions.
 
 ## Language craft and tells (EN and RU)
 
@@ -62,11 +71,12 @@ and established product terminology:
 | EN prose | Binary contrasts ("not just X, it's Y"), forced triads, throat-clearing ("In today's fast-paced world…"), empty hype (`supercharge`, `unleash`, `unlock`, `elevate`, `seamless`, `game-changer`), false agency, stock profound closers | Name concrete actors, objects, conditions, and user actions; vary sentence length; cut empty preambles |
 | RU prose | «Не просто X, а Y», «выведите бизнес на новый уровень», «является эффективным решением», «играет ключевую роль», genitive канцелярит chains, English calques, mixed `ты`/`вы` or drifting object names, scare quotes on plain words | Use local task vocabulary, direct verbs, natural word order, consistent register, grammatical agreement, and locale formats; preserve legitimate Russian dashes (`—`) and avoid English Title Case |
 | Transactional copy | `Get started` opening a sales form, «Готово» while a job is still pending, dead-end generic errors, ungrounded limits | Match label to real outcome; state verified constraints only (never invent file limits or timings); provide the next concrete recovery step |
+| Conversational & voice | Over-eager assistant persona filler, robotic error-log phrasing, repeated state narration, trailing «чтобы продолжить» boilerplate, unavailable action nudges, raw codes or long unpaged menus in speech | Front-load the next valid command; match diagnostics to live state; cut redundant framing; keep spoken phrasing natural and within TTS/session budgets while preserving aliases and confirmation flows |
 
 ## Copy review mode
 
 Local read-only workflow for focused website/product copy reviews (`"review the copy"`, `"проверь текст"`,
-`"оцени текст лендинга"`, `"нейрослоп"`):
+`"оцени текст лендинга"`, `"проверь на нейрослоп"`):
 
 1. Establish scope — repo diff, named files/locales, or pasted text/CMS strings (no git diff required) — plus surface
    register, locale, and available ground-truth sources. Note unavailable runtime or missing fact sources explicitly.
@@ -80,6 +90,8 @@ Local read-only workflow for focused website/product copy reviews (`"review the 
 4. Keep the pass local and read-only; run a peer cross-check only when the user explicitly requests one. Block only on
    confirmed misleading irreversible actions, fabricated or contradicted material claims/terms, or broken user recovery.
    Stylistic tells alone are Minor or advisory and never block handoff.
+
+For active patching or rewriting to remove neuroslop, use `devkit-unslop`.
 
 ## Provenance
 

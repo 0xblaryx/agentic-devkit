@@ -2,9 +2,10 @@
 name: devkit-review
 description: >-
   review code, diffs, branches, or visitor-facing copy across the active stack (quality, security, performance,
-  behavioural completeness, logging audits, motion reviews, and EN/RU site/product copy checks — "review the copy",
-  "проверь текст", "нейрослоп"). Default full review runs quality and business-logic axes; use fast mode for quick
-  checks ("quick review", "быстро глянь"). For docs/plans/** use devkit-plan-reviewer; for revmux use revmux.
+  behavioural completeness, logging audits, motion reviews, and read-only EN/RU site/product copy checks — "review the
+  copy", "проверь текст", "проверь на нейрослоп"). Default full review runs quality and business-logic axes; use fast
+  mode for quick checks ("quick review", "быстро глянь"). For patching neuroslop use devkit-unslop; for docs/plans/**
+  use devkit-plan-reviewer; for revmux use revmux.
 ---
 
 # Code Reviewer
@@ -23,7 +24,7 @@ Select mode from the user's request and [review-routing.md](../../conduct/review
 - **Single-axis review (`--deep` or `--business-logic`):** Runs only the requested axis while still checking applicable specialist gates.
 - **Logging audit ("review the logging", "проверь логи", "log audit"):** Read-only pass loading active stack logging conducts first; also load [logging-observability.md](../../conduct/logging-observability.md) for JS/TS or tracing/metrics/observability scope. Check log levels, useful context keys, PII/secrets redaction, format consistency, hot-path/loop spam, and active stack rules.
 - **Motion review ("review the animations", "motion review"):** Read-only pass following [motion.md](../../../frontend/conduct/motion.md#motion-review-mode) (takes precedence over `css-animate` implementation for report-only animation reviews).
-- **Copy review ("review the copy", "проверь текст", "оцени текст лендинга", "нейрослоп"):** Local read-only pass following [site-copy.md](../../conduct/site-copy.md#copy-review-mode) for site/product copy, locale files, templates, or pasted/CMS text with or without a git diff. For full rendered visual/layout critique use `devkit-design-critique`; for imagery/assets on non-frontend sites cite [design-quality.md](../../../frontend/conduct/design-quality.md#assets-imagery-and-icons) directly without enabling `devkit-css`.
+- **Copy review ("review the copy", "проверь текст", "оцени текст лендинга", "проверь на нейрослоп"):** Local read-only pass following [site-copy.md](../../conduct/site-copy.md#copy-review-mode) for site/product copy, locale files, templates, or pasted/CMS text with or without a git diff. For full rendered visual/layout critique use `devkit-design-critique`; for patching/removing neuroslop use `devkit-unslop`; for imagery/assets on non-frontend sites cite [design-quality.md](../../../frontend/conduct/design-quality.md#assets-imagery-and-icons) directly without enabling `devkit-css`.
 - **Fast execution modifier ("quick review", "fast pass", "быстро глянь", "just regressions", or combined e.g. "quick logging audit"):** Run **locally** without subagent fan-out or peer cross-check (unless requested), retaining any focused mode checks (such as logging or motion). For general fast code review, load touched stack `overview.md` fast-review checklists and risk-matched conduct, trace cross-boundary callers/consumers, check the visual-reference gate when a design reference is supplied, and run [risk-probe-gate.md](../../conduct/risk-probe-gate.md) as an internal final pass.
 - **Explicit `revmux` engine:** Replaces this workflow unless the user asked for both (`plugins/core/conduct/revmux-review.md`).
 
