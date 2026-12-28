@@ -1,9 +1,9 @@
 ---
 name: devkit-browser
 description: >-
-  run a browser QA pass (spot, targeted smoke/regression, or exhaustive e2e). Invoke for
-  "test"/"протестируй"/"прокликай", "QA this page", "check this section", "click through the feature", or "does
-  it match the design". Also use to open a local or staging page for the user. Does NOT read ralphex plans or fix code.
+  run a browser QA pass (spot, targeted smoke/regression, or exhaustive e2e) or open a signed-in local/staging page
+  for the user. Invoke for "test"/"протестируй"/"прокликай", "QA this page", "check this section",
+  "show me"/"покажи локально"/"open locally", or "does it match the design". Does NOT read ralphex plans or fix code.
 ---
 
 # QA Tester

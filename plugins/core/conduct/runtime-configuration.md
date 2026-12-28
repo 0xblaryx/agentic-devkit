@@ -37,6 +37,8 @@ Apply the manager requirements below only where the operator or project explicit
 
 ## Browser handoff
 
-When asked to open a local or staging page for the user, use a browser surface that can show it to them. Sign in to any
-protected target through the project's authorized test login flow. Verify the requested route and expected role in that
-same tab, bring it to the foreground using the browser's focus action, and leave it open for the user.
+When asked to open or show a local or staging page for the user, use a visible browser surface rather than handing back
+a bare URL or a `/login` screen. Sign in to any protected target through the project's authorized test login flow
+first — do not rely on saved browser logins, which will not apply on isolated worktree origins. Verify the requested
+route and expected role in that same tab, bring it to the foreground using the browser's focus action, and leave it open
+for the user.
