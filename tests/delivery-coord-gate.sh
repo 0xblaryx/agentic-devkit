@@ -297,4 +297,56 @@ run_scoped_hook 0 "new owner guard-dispatch allows matching pinned dispatch" "ag
 run_scoped_hook 2 "new owner guard-dispatch is single-use" "agterm-new" "pane-new" "$REPO_A" \
   "$(make_payload conv-new Bash command 'gh workflow run deploy-prod.yml --ref master -f branch=master -f expected_sha=sha111 -f build_run_id=501')"
 
+# 7d. queue_push issues a pane+branch-scoped single-use push decision while owner monitors a non-cancelling build,
+# and invalidates if the owner releases the lease before push runs.
+REPO_Q="$TMPDIR_TEST/repo-queue"
+git init -q -b master "$REPO_Q"
+git -C "$REPO_Q" config user.email "test@example.com"
+git -C "$REPO_Q" config user.name "Test"
+git -C "$REPO_Q" remote add origin https://github.com/org/queue-repo.git
+mkdir -p "$REPO_Q/.github/workflows"
+cat <<'EOF' > "$REPO_Q/.github/workflows/build.yml"
+name: Build
+on:
+  push:
+    branches: [master]
+concurrency:
+  group: build-master
+  cancel-in-progress: false
+EOF
+echo "one" > "$REPO_Q/a.txt"
+git -C "$REPO_Q" add .
+git -C "$REPO_Q" commit -q -m "one"
+SHA1=$(git -C "$REPO_Q" rev-parse HEAD)
+echo "two" > "$REPO_Q/b.txt"
+git -C "$REPO_Q" add .
+git -C "$REPO_Q" commit -q -m "two"
+SHA2=$(git -C "$REPO_Q" rev-parse HEAD)
+
+AGTERM_SESSION_ID="agterm-q1" AGTERM_PANE_ID="pane-q1" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" python3 "$COORD" submit \
+  --repo "$REPO_Q" --branch master --required-sha "$SHA1" --active-run-id 555 --active-head-sha "$SHA1" \
+  --session agterm-q1 --pane-id pane-q1 --batch-window 0 >/dev/null
+Q_DEC=$(AGTERM_SESSION_ID="agterm-q2" AGTERM_PANE_ID="pane-q2" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" python3 "$COORD" submit \
+  --repo "$REPO_Q" --branch master --required-sha "$SHA2" \
+  --session agterm-q2 --pane-id pane-q2 --batch-window 0 | jq -r '.decision')
+[ "$Q_DEC" = "queue_push" ] || fail "expected queue_push decision, got $Q_DEC"
+
+run_scoped_hook 2 "queue_push rejects sibling pane" "agterm-q2" "pane-other" "$REPO_Q" \
+  "$(make_payload conv-q2 Bash command 'git push origin master')"
+run_scoped_hook 2 "queue_push rejects wrong branch" "agterm-q2" "pane-q2" "$REPO_Q" \
+  "$(make_payload conv-q2 Bash command 'git push origin HEAD:dev')"
+run_scoped_hook 0 "queue_push allows matching fast-forward push while owner monitors" "agterm-q2" "pane-q2" "$REPO_Q" \
+  "$(make_payload conv-q2 Bash command 'git push origin master')"
+run_scoped_hook 2 "queue_push decision is single-use" "agterm-q2" "pane-q2" "$REPO_Q" \
+  "$(make_payload conv-q2 Bash command 'git push origin master')"
+
+# Issue a second queue_push, then release owner's lease -> unused queue_push decision must become invalid!
+AGTERM_SESSION_ID="agterm-q3" AGTERM_PANE_ID="pane-q3" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" python3 "$COORD" submit \
+  --repo "$REPO_Q" --branch master --required-sha "$SHA2" \
+  --session agterm-q3 --pane-id pane-q3 --batch-window 0 >/dev/null
+AGTERM_SESSION_ID="agterm-q1" AGTERM_PANE_ID="pane-q1" DEVKIT_DELIVERY_STATE_DIR="$LEDGER_DIR" python3 "$COORD" release \
+  --resource "git_ref:github.com/org/queue-repo:master" --session agterm-q1 --pane-id pane-q1 --delivered-sha "$SHA1" --no-notify >/dev/null
+run_scoped_hook 2 "released owner lease invalidates unused queue_push decision" "agterm-q3" "pane-q3" "$REPO_Q" \
+  "$(make_payload conv-q3 Bash command 'git push origin master')"
+
 echo "delivery-coord-gate: all checks passed"

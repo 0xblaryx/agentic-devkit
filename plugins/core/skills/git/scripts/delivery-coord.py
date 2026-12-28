@@ -369,6 +369,226 @@ def maybe_register_agy_doorbell() -> None:
         run_cmd([sys.executable, str(MAILBOX_SCRIPT), "agy-register"], timeout=5.0)
 
 
+def _strip_yaml_comment(line: str) -> str:
+    in_quote: str | None = None
+    for idx, ch in enumerate(line):
+        if in_quote:
+            if ch == in_quote:
+                in_quote = None
+        elif ch in ("'", '"'):
+            in_quote = ch
+        elif ch == "#" and (idx == 0 or line[idx - 1].isspace()):
+            return line[:idx]
+    return line
+
+
+def _parse_yaml_inline_list(raw: str) -> list[str]:
+    text = raw.strip()
+    if text.startswith("[") and text.endswith("]"):
+        inner = text[1:-1].strip()
+        if not inner:
+            return []
+        return [item.strip().strip("'\"") for item in inner.split(",") if item.strip()]
+    val = text.strip("'\"")
+    return [val] if val else []
+
+
+def _branch_matches_patterns(branch: str, patterns: list[str]) -> bool:
+    matched = False
+    for raw in patterns:
+        pat = raw.strip().strip("'\"")
+        if not pat:
+            continue
+        negated = pat.startswith("!")
+        body = pat[1:] if negated else pat
+        regex = "^" + re.escape(body).replace(r"\*\*", ".*").replace(r"\*", "[^/]*") + "$"
+        if re.match(regex, branch):
+            matched = not negated
+    return matched
+
+
+def workflow_triggers_push_branch(text: str, branch: str) -> bool:
+    lines = text.splitlines()
+    n = len(lines)
+    i = 0
+    while i < n:
+        raw = _strip_yaml_comment(lines[i]).rstrip()
+        stripped = raw.strip()
+        if not stripped:
+            i += 1
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if indent == 0 and re.match(r"^(?:['\"]?on['\"]?)\s*:(.*)$", stripped):
+            m = re.match(r"^(?:['\"]?on['\"]?)\s*:(.*)$", stripped)
+            rest = (m.group(1) if m else "").strip()
+            if rest:
+                return "push" in [item.lower() for item in _parse_yaml_inline_list(rest)]
+            i += 1
+            on_child_indent: int | None = None
+            while i < n:
+                raw2 = _strip_yaml_comment(lines[i]).rstrip()
+                s2 = raw2.strip()
+                if not s2:
+                    i += 1
+                    continue
+                ind2 = len(raw2) - len(raw2.lstrip())
+                if ind2 == 0:
+                    break
+                if on_child_indent is None:
+                    on_child_indent = ind2
+                if ind2 == on_child_indent and re.match(r"^(?:['\"]?push['\"]?)\s*:(.*)$", s2):
+                    m2 = re.match(r"^(?:['\"]?push['\"]?)\s*:(.*)$", s2)
+                    rest2 = (m2.group(1) if m2 else "").strip()
+                    if rest2 in ("", "{}"):
+                        pass
+                    else:
+                        return True
+                    i += 1
+                    push_child_indent: int | None = None
+                    branches: list[str] = []
+                    branches_ignore: list[str] = []
+                    has_tags = False
+                    active_list: list[str] | None = None
+                    active_key_indent = -1
+                    while i < n:
+                        raw3 = _strip_yaml_comment(lines[i]).rstrip()
+                        s3 = raw3.strip()
+                        if not s3:
+                            i += 1
+                            continue
+                        ind3 = len(raw3) - len(raw3.lstrip())
+                        if ind3 <= on_child_indent:
+                            break
+                        if active_list is not None and ind3 > active_key_indent and s3.startswith("- "):
+                            val = s3[2:].strip().strip("'\"")
+                            if val:
+                                active_list.append(val)
+                            i += 1
+                            continue
+                        if active_list is not None and ind3 <= active_key_indent:
+                            active_list = None
+                        if push_child_indent is None:
+                            push_child_indent = ind3
+                        if ind3 == push_child_indent:
+                            m3 = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", s3)
+                            if m3:
+                                key = m3.group(1).lower()
+                                val3 = m3.group(2).strip()
+                                if key == "branches":
+                                    if val3:
+                                        branches.extend(_parse_yaml_inline_list(val3))
+                                    else:
+                                        active_list = branches
+                                        active_key_indent = ind3
+                                elif key == "branches-ignore":
+                                    if val3:
+                                        branches_ignore.extend(_parse_yaml_inline_list(val3))
+                                    else:
+                                        active_list = branches_ignore
+                                        active_key_indent = ind3
+                                elif key in ("tags", "tags-ignore"):
+                                    has_tags = True
+                        i += 1
+                    if branches:
+                        return _branch_matches_patterns(branch, branches)
+                    if branches_ignore:
+                        return not _branch_matches_patterns(branch, branches_ignore)
+                    if has_tags:
+                        return False
+                    return True
+                i += 1
+            return False
+        i += 1
+    return False
+
+
+def workflow_concurrency_cancels_in_progress(text: str) -> bool:
+    lines = text.splitlines()
+    n = len(lines)
+    i = 0
+    while i < n:
+        raw = _strip_yaml_comment(lines[i]).rstrip()
+        stripped = raw.strip()
+        if not stripped:
+            i += 1
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        m = re.match(r"^concurrency\s*:(.*)$", stripped)
+        if m:
+            rest = m.group(1).strip()
+            if rest:
+                i += 1
+                continue
+            i += 1
+            while i < n:
+                raw2 = _strip_yaml_comment(lines[i]).rstrip()
+                s2 = raw2.strip()
+                if not s2:
+                    i += 1
+                    continue
+                ind2 = len(raw2) - len(raw2.lstrip())
+                if ind2 <= indent:
+                    break
+                m2 = re.match(r"^cancel-in-progress\s*:(.*)$", s2)
+                if m2:
+                    val = m2.group(1).strip().strip("'\"").lower()
+                    if val != "false":
+                        return True
+                i += 1
+            continue
+        i += 1
+    return False
+
+
+def branch_push_cancels_in_progress(repo_path: str, branch: str) -> bool | None:
+    if not repo_path or not branch:
+        return None
+    wf_dir = Path(repo_path) / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return False
+    for wf_path in sorted(wf_dir.glob("*.y*ml")):
+        text = wf_path.read_text(encoding="utf-8", errors="ignore")
+        if workflow_triggers_push_branch(text, branch) and workflow_concurrency_cancels_in_progress(text):
+            return True
+    return False
+
+
+def enqueue_lease_released_notification(
+    conn: sqlite3.Connection,
+    *,
+    intent: sqlite3.Row,
+    resource_key: str,
+    run_id: str,
+    sha: str,
+    summary: str,
+    reason_key: str,
+    now: float,
+) -> dict[str, str]:
+    iid = intent["intent_id"]
+    event_id = f"evt-{hashlib.sha256(f'{iid}:{run_id}:{reason_key}'.encode()).hexdigest()[:12]}"
+    payload = {
+        "type": "lease_released",
+        "summary": summary,
+        "run_id": str(run_id or ""),
+        "sha": sha or "",
+        "resource_key": resource_key,
+    }
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO notifications(
+            event_id, intent_id, session_id, pane_id, window_id, pane, harness, command,
+            payload_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+        """,
+        (
+            event_id, iid, intent["session_id"], intent["pane_id"],
+            intent["window_id"], intent["pane"], intent["harness"], intent["command"],
+            json.dumps(payload, sort_keys=True), now, now,
+        ),
+    )
+    return {"event_id": event_id, "intent_id": iid}
+
+
 def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
     now = time.time()
     maybe_register_agy_doorbell()
@@ -382,6 +602,7 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
     harness, command = infer_harness_and_command(args.harness, args.command)
     args.harness = harness
     args.command = command
+    push_cancels = branch_push_cancels_in_progress(args.repo, args.branch) if (not args.destination and args.repo and args.branch) else None
 
     conn = connect()
     try:
@@ -501,6 +722,20 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                 }
 
         if owner_active and not same_owner:
+            active_sha = str(existing["active_head_sha"] or "")
+            active_run = str(existing["active_run_id"] or "")
+            can_queue_push = (
+                not args.destination
+                and existing["kind"] == "git_ref"
+                and existing["state"] == "building"
+                and bool(active_run)
+                and bool(active_sha)
+                and bool(args.repo)
+                and bool(args.branch)
+                and args.required_sha != active_sha
+                and push_cancels is False
+                and git_is_ancestor(args.repo, active_sha, args.required_sha) is True
+            )
             conn.execute(
                 """
                 INSERT OR REPLACE INTO intents(
@@ -517,9 +752,27 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                     now,
                 ),
             )
+            push_decision_id = ""
+            if can_queue_push:
+                push_decision_id = issue_decision(
+                    conn,
+                    session_id=session_id,
+                    agterm_session_id=agterm_sid,
+                    agterm_pane_id=pane_id,
+                    resource_key=res_key,
+                    repo_remote_val=remote,
+                    branch=args.branch,
+                    destination="",
+                    operation="push",
+                    run_id=active_run,
+                    expected_sha=args.required_sha,
+                    generation=int(existing["generation"]),
+                    ttl=120.0,
+                    now=now,
+                )
             conn.execute("COMMIT")
-            return {
-                "decision": "passenger",
+            resp: dict[str, Any] = {
+                "decision": "queue_push" if can_queue_push else "passenger",
                 "intent_id": intent_id,
                 "resource_key": res_key,
                 "generation": int(existing["generation"]),
@@ -537,6 +790,14 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                 "green_run_id": existing["green_run_id"],
                 "green_head_sha": existing["green_head_sha"],
             }
+            if push_decision_id:
+                resp["decision_id"] = push_decision_id
+                resp["next_step"] = (
+                    "push fast-forward commit to queue behind active non-cancelling CI run; "
+                    "do not start a second monitor — wait for lease_released wakeup if awaiting CI, "
+                    "or call ack --intent <intent_id> --delivered-sha <sha> if push-only"
+                )
+            return resp
 
         generation = int(existing["generation"]) if same_owner else int(existing["generation"]) + 1
         active_run = args.active_run_id or existing["active_run_id"]
@@ -791,6 +1052,7 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
         sender = sender_from_resource(res)
         delivered_count = 0
         requeued_count = 0
+        woke_requeued_count = 0
         intents = conn.execute(
             "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
             (args.resource,),
@@ -828,11 +1090,24 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     delivered_count += 1
                     continue
+            was_waiting = intent["status"] in ("batched", "building")
             conn.execute(
                 "UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?",
                 (now, intent["intent_id"]),
             )
             requeued_count += 1
+            if was_waiting:
+                enqueue_lease_released_notification(
+                    conn,
+                    intent=intent,
+                    resource_key=args.resource,
+                    run_id=args.run_id or "",
+                    sha=args.delivered_sha or str(res["active_head_sha"] or ""),
+                    summary=f"Lease released on {args.resource} without covering your intent — submit or claim now",
+                    reason_key=f"release:{res['generation']}:{args.delivered_sha or 'none'}",
+                    now=now,
+                )
+                woke_requeued_count += 1
         conn.execute(
             """
             UPDATE resources
@@ -842,7 +1117,7 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
             ("deployed" if args.delivered_sha else "idle", now, args.resource),
         )
         conn.execute("COMMIT")
-        notifications = drain_pending_notifications(conn, args.resource, sender) if (delivered_count and not args.no_notify) else []
+        notifications = drain_pending_notifications(conn, args.resource, sender) if ((delivered_count or woke_requeued_count) and not args.no_notify) else []
         return {
             "released": True,
             "resource_key": args.resource,
@@ -1814,10 +2089,28 @@ def monitor_step(
                 )
                 events_created.append({"event_id": event_id, "intent_id": iid})
             else:
+                owner_sid = res_now["owner_session"] if res_now is not None else ""
+                owner_pid = str(res_now["owner_pane_id"] or "").strip().lower() if res_now is not None else ""
+                intent_pid = str(intent["pane_id"] or "").strip().lower()
+                is_current_owner = bool(owner_sid) and intent["session_id"] == owner_sid and (not owner_pid or not intent_pid or intent_pid == owner_pid)
+                was_waiting = intent["status"] in ("batched", "building") or (is_current_owner and not (effective_sha and scope_verified))
                 conn.execute(
                     "UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?",
                     (now, intent["intent_id"]),
                 )
+                if was_waiting:
+                    events_created.append(
+                        enqueue_lease_released_notification(
+                            conn,
+                            intent=intent,
+                            resource_key=resource_key,
+                            run_id=str(run_id),
+                            sha=effective_sha or head_sha,
+                            summary=f"Run {run_id} succeeded on {branch or resource_key} without covering your intent; lease released — submit or claim now",
+                            reason_key="requeued",
+                            now=now,
+                        )
+                    )
     else:
         owner_sid = res_now["owner_session"] if res_now is not None else ""
         owner_pid = str(res_now["owner_pane_id"] or "").strip().lower() if res_now is not None else ""
@@ -1833,7 +2126,21 @@ def monitor_step(
             intent_pid = str(intent["pane_id"] or "").strip().lower()
             is_current_owner = bool(owner_sid) and intent["session_id"] == owner_sid and (not owner_pid or not intent_pid or intent_pid == owner_pid)
             if not is_current_owner:
+                was_waiting = intent["status"] in ("batched", "building")
                 conn.execute("UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?", (now, intent["intent_id"]))
+                if was_waiting:
+                    events_created.append(
+                        enqueue_lease_released_notification(
+                            conn,
+                            intent=intent,
+                            resource_key=resource_key,
+                            run_id=str(run_id),
+                            sha=head_sha,
+                            summary=f"Run {run_id} ended with {conclusion or status} on {branch or resource_key}; lease released — submit or claim now",
+                            reason_key=f"released:{conclusion or status}",
+                            now=now,
+                        )
+                    )
                 continue
             conn.execute(
                 "UPDATE intents SET status = 'failed', updated_at = ? WHERE intent_id = ?",
@@ -1981,15 +2288,48 @@ def cmd_drain_notifications(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_ack(args: argparse.Namespace) -> dict[str, Any]:
     now = time.time()
+    if not args.event and not args.intent:
+        raise ValueError("ack requires --event or --intent")
+    session_id, _ = resolve_session_ids(args.session)
+    pane_id = (args.pane_id or os.environ.get("AGTERM_PANE_ID", "")).strip()
     conn = connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        cur = conn.execute(
-            "UPDATE notifications SET status = 'acked', updated_at = ? WHERE event_id = ?",
-            (now, args.event),
-        )
+        out: dict[str, Any] = {}
+        if args.event:
+            cur = conn.execute(
+                "UPDATE notifications SET status = 'acked', updated_at = ? WHERE event_id = ?",
+                (now, args.event),
+            )
+            out["acked"] = cur.rowcount > 0
+            out["event_id"] = args.event
+        if args.intent:
+            intent = conn.execute("SELECT * FROM intents WHERE intent_id = ?", (args.intent,)).fetchone()
+            if intent is None:
+                conn.execute("ROLLBACK")
+                return {"acked": False, "intent_id": args.intent, "reason": "intent_not_found"}
+            intent_pane = str(intent["pane_id"] or "").strip()
+            pane_matches = not intent_pane or (bool(pane_id) and intent_pane.lower() == pane_id.lower())
+            if not args.force and (intent["session_id"] != session_id or not pane_matches):
+                conn.execute("ROLLBACK")
+                return {"acked": False, "intent_id": args.intent, "reason": "not_intent_owner"}
+            delivered_sha = args.delivered_sha or intent["delivered_sha"] or intent["required_sha"]
+            conn.execute(
+                "UPDATE intents SET status = 'delivered', delivered_sha = ?, updated_at = ? WHERE intent_id = ?",
+                (delivered_sha, now, args.intent),
+            )
+            conn.execute(
+                "UPDATE notifications SET status = 'acked', updated_at = ? WHERE intent_id = ? AND status != 'acked'",
+                (now, args.intent),
+            )
+            out["acked"] = True
+            out["intent_id"] = args.intent
+            out["delivered_sha"] = delivered_sha
         conn.execute("COMMIT")
-        return {"acked": cur.rowcount > 0, "event_id": args.event}
+        return out
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
     finally:
         conn.close()
 
@@ -2145,7 +2485,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_drn.add_argument("--resource", default="")
 
     p_ack = sub.add_parser("ack")
-    p_ack.add_argument("--event", required=True)
+    p_ack.add_argument("--event", default="")
+    p_ack.add_argument("--intent", default="")
+    p_ack.add_argument("--delivered-sha", default="")
+    p_ack.add_argument("--session", default="")
+    p_ack.add_argument("--pane-id", default="")
+    p_ack.add_argument("--force", action="store_true")
 
     return parser.parse_args(argv)
 

@@ -185,7 +185,7 @@ class DeliveryCoordTests(unittest.TestCase):
         )
         self.assertEqual(non_owner_mon["status"], "not_owner")
 
-        # Generation 2 monitor with platforma-only scope marks platforma intents delivered, requeues popovichfit, and releases lease
+        # Generation 2 monitor with platforma-only scope marks platforma intents delivered, requeues popovichfit with a lease_released wakeup, and releases lease
         ok_mon = self.run_cli(
             "monitor", "--resource", res_key, "--remote", "github.com/org/repo", "--branch", "master",
             "--workflow", "Deploy: Prod", "--run-id", "600", "--generation", "2", "--session", "sess-2", "--pane-id", "p2",
@@ -194,11 +194,13 @@ class DeliveryCoordTests(unittest.TestCase):
             "--gh-runs-json", json.dumps([{"databaseId": 600, "workflowName": "Deploy: Prod", "headSha": "sha-final", "status": "completed", "conclusion": "success"}]),
         )
         self.assertEqual(ok_mon["status"], "success")
-        self.assertEqual(len(ok_mon["notifications"]), 2)
+        self.assertEqual(len(ok_mon["notifications"]), 3)
         self.assertEqual(self.run_cli("resume", "--intent", pass_covered["intent_id"])["next_action"], "verify_live")
         uncov_resume = self.run_cli("resume", "--intent", pass_uncovered["intent_id"])
         self.assertEqual(uncov_resume["next_action"], "takeover_eligible")
         self.assertEqual(uncov_resume["intent"]["status"], "ready")
+        self.assertEqual(len(uncov_resume["notifications"]), 1)
+        self.assertEqual(json.loads(uncov_resume["notifications"][0]["payload_json"])["type"], "lease_released")
 
     def test_guard_rerun_strict_required_sha_and_cancel_required_job(self) -> None:
         failed_run = json.dumps({"databaseId": 100, "workflowName": "Build", "headBranch": "master", "headSha": "oldsha", "status": "completed", "conclusion": "failure"})
@@ -309,6 +311,208 @@ class DeliveryCoordTests(unittest.TestCase):
         self.assertEqual(transport, "mailbox_queued")
         self.assertEqual(status, "delivered_unwoken")
         self.assertIn("unregistered", err)
+
+    def _init_git_repo_with_commits(self, workflow_yaml: str | None = None) -> tuple[str, str, str, str]:
+        repo = os.path.join(self.tmp.name, f"repo-{len(os.listdir(self.tmp.name))}")
+        os.makedirs(repo, exist_ok=True)
+        git = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True)
+        git("init", "-q", "-b", "master")
+        git("config", "user.email", "test@example.com")
+        git("config", "user.name", "Test")
+        git("remote", "add", "origin", "https://github.com/org/repo.git")
+        if workflow_yaml is not None:
+            wf_dir = Path(repo) / ".github" / "workflows"
+            wf_dir.mkdir(parents=True, exist_ok=True)
+            (wf_dir / "auto-build-prod.yml").write_text(workflow_yaml, encoding="utf-8")
+        (Path(repo) / "a.txt").write_text("base\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        sha1 = git("rev-parse", "HEAD").stdout.strip()
+        (Path(repo) / "b.txt").write_text("descendant\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-q", "-m", "descendant")
+        sha2 = git("rev-parse", "HEAD").stdout.strip()
+        git("checkout", "-q", "-b", "diverged", sha1)
+        (Path(repo) / "c.txt").write_text("diverged\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-q", "-m", "diverged")
+        sha_div = git("rev-parse", "HEAD").stdout.strip()
+        git("checkout", "-q", "master")
+        return repo, sha1, sha2, sha_div
+
+    def test_queue_push_for_fast_forward_descendant_behind_non_cancelling_monitor(self) -> None:
+        non_cancelling_wf = (
+            "name: Build Prod\n"
+            "on:\n"
+            "  push:\n"
+            "    branches: [master]\n"
+            "concurrency:\n"
+            "  group: auto-build-prod\n"
+            "  cancel-in-progress: false\n"
+            "  queue: single\n"
+        )
+        repo, sha1, sha2, sha_div = self._init_git_repo_with_commits(non_cancelling_wf)
+
+        # Owner claims branch (state='claimed', no active_run_id yet): second session must wait as passenger.
+        owner = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-owner", "--pane-id", "p-owner",
+        )
+        self.assertEqual(owner["decision"], "owner")
+        while_claimed = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-second", "--pane-id", "p-second",
+        )
+        self.assertEqual(while_claimed["decision"], "passenger")
+        self.assertNotIn("decision_id", while_claimed)
+
+        # Owner starts monitor -> transitions resource to state='building' with active_run_id.
+        res_key = owner["resource_key"]
+        mon_active = self.run_cli(
+            "monitor", "--resource", res_key, "--repo", repo, "--branch", "master",
+            "--workflow", "Build Prod", "--run-id", "901", "--generation", str(owner["generation"]),
+            "--session", "s-owner", "--pane-id", "p-owner", "--once", "--no-notify",
+            "--gh-runs-json", json.dumps([{"databaseId": 901, "workflowName": "Build Prod", "headSha": sha1, "status": "in_progress"}]),
+        )
+        self.assertEqual(mon_active["status"], "in_progress")
+
+        # Same SHA (already covered by active run) stays passenger without duplicate push token.
+        covered_pass = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-covered", "--pane-id", "p-covered",
+        )
+        self.assertEqual(covered_pass["decision"], "passenger")
+        self.assertNotIn("decision_id", covered_pass)
+
+        # Clean fast-forward descendant gets queue_push with a scoped push decision token and leaves owner's generation intact.
+        queued = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--intent-id", while_claimed["intent_id"], "--session", "s-second", "--pane-id", "p-second",
+        )
+        self.assertEqual(queued["decision"], "queue_push")
+        self.assertTrue(queued["decision_id"].startswith("dec-"))
+        self.assertEqual(queued["generation"], owner["generation"])
+
+        # Another session with a diverged commit that is NOT a descendant of sha2 still can push if it descends from sha1,
+        # whereas a commit whose parent is NOT sha1 (unrelated root) stays passenger.
+        # Verify owner's monitor still succeeds without superseded_generation and wakes s-second via lease_released!
+        mon_done = self.run_cli(
+            "monitor", "--resource", res_key, "--repo", repo, "--branch", "master",
+            "--workflow", "Build Prod", "--run-id", "901", "--generation", str(owner["generation"]),
+            "--session", "s-owner", "--pane-id", "p-owner", "--once", "--no-notify",
+            "--gh-runs-json", json.dumps([{"databaseId": 901, "workflowName": "Build Prod", "headSha": sha1, "status": "completed", "conclusion": "success"}]),
+        )
+        self.assertEqual(mon_done["status"], "success")
+        # Owner + s-covered get delivery_completed; s-second (uncovered sha2) gets lease_released!
+        self.assertEqual(self.run_cli("resume", "--intent", owner["intent_id"])["next_action"], "verify_live")
+        self.assertEqual(self.run_cli("resume", "--intent", covered_pass["intent_id"])["next_action"], "verify_live")
+        sec_resume = self.run_cli("resume", "--intent", queued["intent_id"])
+        self.assertEqual(sec_resume["next_action"], "takeover_eligible")
+        self.assertEqual(sec_resume["intent"]["status"], "ready")
+        self.assertEqual(len(sec_resume["notifications"]), 1)
+        self.assertEqual(json.loads(sec_resume["notifications"][0]["payload_json"])["type"], "lease_released")
+
+    def test_queue_push_refused_when_workflow_cancels_in_progress(self) -> None:
+        cancelling_wf = (
+            "name: Build Prod\n"
+            "on:\n"
+            "  push:\n"
+            "    branches:\n"
+            "      - master\n"
+            "concurrency:\n"
+            "  group: auto-build-prod\n"
+            "  cancel-in-progress: true\n"
+        )
+        repo, sha1, sha2, _ = self._init_git_repo_with_commits(cancelling_wf)
+        owner = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-owner", "--pane-id", "p-owner",
+            "--active-run-id", "902", "--active-head-sha", sha1,
+        )
+        self.assertEqual(owner["decision"], "owner")
+        blocked_pass = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-second", "--pane-id", "p-second",
+        )
+        self.assertEqual(blocked_pass["decision"], "passenger")
+        self.assertNotIn("decision_id", blocked_pass)
+
+    def test_monitor_failure_and_release_wake_waiting_passengers_without_spamming_stale_ready(self) -> None:
+        repo, sha1, sha2, _ = self._init_git_repo_with_commits(None)
+        owner = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-owner", "--pane-id", "p-owner",
+            "--active-run-id", "903", "--active-head-sha", sha1,
+        )
+        res_key = owner["resource_key"]
+        waiting = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-wait", "--pane-id", "p-wait",
+        )
+        # Insert an old abandoned intent already in status='ready' — it must NOT be spammed on failure.
+        db = sqlite3.connect(os.path.join(self.env["DEVKIT_DELIVERY_STATE_DIR"], "ledger.db"))
+        db.execute(
+            """
+            INSERT INTO intents(
+                intent_id, resource_key, repo_root, repo_remote, branch, destination,
+                required_sha, artifact_scope, session_id, pane_id, window_id, pane,
+                harness, command, role, status, delivered_sha, delivered_run_id, created_at, updated_at
+            ) VALUES ('int-stale-ready', ?, ?, 'github.com/org/repo', 'master', '', 'deadbeef', 'all', 's-old', 'p-old', '', 'left', 'agy', 'agy', 'owner', 'ready', '', '', 1, 1)
+            """,
+            (res_key, repo),
+        )
+        db.commit()
+        db.close()
+
+        mon_fail = self.run_cli(
+            "monitor", "--resource", res_key, "--repo", repo, "--branch", "master",
+            "--workflow", "Build Prod", "--run-id", "903", "--generation", str(owner["generation"]),
+            "--session", "s-owner", "--pane-id", "p-owner", "--once", "--no-notify",
+            "--gh-runs-json", json.dumps([{"databaseId": 903, "workflowName": "Build Prod", "headSha": sha1, "status": "completed", "conclusion": "failure"}]),
+        )
+        self.assertEqual(mon_fail["status"], "failure")
+        notified_ids = {n["intent_id"] for n in mon_fail["notifications"]}
+        self.assertEqual(notified_ids, {owner["intent_id"], waiting["intent_id"]})
+        self.assertNotIn("int-stale-ready", notified_ids)
+        wait_resume = self.run_cli("resume", "--intent", waiting["intent_id"])
+        self.assertEqual(wait_resume["next_action"], "takeover_eligible")
+        self.assertEqual(json.loads(wait_resume["notifications"][0]["payload_json"])["type"], "lease_released")
+
+        # Also test ack --intent (push-only closeout) and release waking waiting passengers.
+        owner2 = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-owner2", "--pane-id", "p-owner2",
+            "--active-run-id", "904", "--active-head-sha", sha1,
+        )
+        push_only = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-pushonly", "--pane-id", "p-pushonly",
+        )
+        self.assertEqual(push_only["decision"], "queue_push")
+        # Another session cannot ack push_only's intent.
+        bad_ack = self.run_cli("ack", "--intent", push_only["intent_id"], "--session", "s-other", "--pane-id", "p-other")
+        self.assertFalse(bad_ack["acked"])
+        self.assertEqual(bad_ack["reason"], "not_intent_owner")
+        # Owner of push_only intent acks it -> marked delivered, won't be woken on release.
+        good_ack = self.run_cli(
+            "ack", "--intent", push_only["intent_id"], "--delivered-sha", sha2,
+            "--session", "s-pushonly", "--pane-id", "p-pushonly",
+        )
+        self.assertTrue(good_ack["acked"])
+
+        # A third waiting passenger stays batched -> release without delivered_sha must enqueue lease_released for it.
+        pass3 = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-pass3", "--pane-id", "p-pass3",
+        )
+        rel = self.run_cli(
+            "release", "--resource", res_key, "--session", "s-owner2", "--pane-id", "p-owner2", "--no-notify",
+        )
+        self.assertTrue(rel["released"])
+        p3_resume = self.run_cli("resume", "--intent", pass3["intent_id"])
+        self.assertEqual(len(p3_resume["notifications"]), 1)
+        self.assertEqual(json.loads(p3_resume["notifications"][0]["payload_json"])["type"], "lease_released")
+        self.assertEqual(len(self.run_cli("resume", "--intent", push_only["intent_id"])["notifications"]), 0)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ returned `decision`:
 | `already_delivered` | Required SHA is already served — proceed directly to live verification. |
 | `coalesce_wait` | Shared runner is busy and no green build covers your commit yet. Wait `wait_seconds` (30–60s window, capped at 90s from oldest intent) so concurrent ready commits combine into one push, then re-run `submit` passing `--intent-id <intent_id>`. |
 | `owner` | You hold the single lease (`generation`) for this resource. Fold ready commits onto `<branch>`, push/dispatch through the typed guards below (`guard-dispatch` is required before deploying), and launch **one** background monitor (`delivery-coord.py monitor --daemon --generation <gen> --deployed-scope <all|brands>`) — or call `delivery-coord.py release --resource <key> --delivered-sha <sha>` after a push-only closeout with no monitor. |
+| `queue_push` | An active owner is already monitoring a non-cancelling CI run on `<branch>` and your commit is a clean fast-forward descendant. Push immediately using the issued `push` decision token so GitHub Actions queues your build behind the active run; do **not** launch a second monitor or release the owner's lease. If awaiting the queued CI run, stop idle for the `[delivery coord]` `lease_released` wakeup; if push-only or proceeding to an independent destination, close your intent with `delivery-coord.py ack --intent <intent_id> --delivered-sha <sha>`. |
 | `passenger` | Record `intent_id` in your notes and stop idle. Do **not** push duplicates, attach `gh run watch`, or dispatch a second deploy. Wait for the `[delivery coord]` mailbox wakeup (plus at most one 15–20 min fallback timer). |
 | `blocked` | Active conflict or stale lease — reconcile GitHub runs and destination state before acting. |
 
@@ -71,7 +72,8 @@ python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.
   with **zero passenger wakeups**.
 - On terminal completion, persists the outcome in SQLite first, then delivers deduplicated `[delivery coord]` wakeups via
   `mailbox-chat.py send-to` (`agy` doorbell / `codex queue` / Claude `asyncRewake`), falling back to hardened
-  `peer-chat.py` or the durable ledger inbox.
+  `peer-chat.py` or the durable ledger inbox — waking both covered intents (`delivery_completed`) and waiting uncovered or
+  requeued passengers (`lease_released`, on both uncovered success and failure/release).
 
 ### 4. Resume after wakeup, compaction, or fallback timer
 
@@ -84,7 +86,7 @@ python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.
 - `verify_live`: proceed to remote checks and ack the event (`delivery-coord.py ack --event <event_id>`). Never reply
   to `[delivery coord]` completion notices.
 - `triage_failure`: inspect the failed run; fix only if your commit caused it.
-- `takeover_eligible`: owner lease expired — verify live GitHub/server state, then call `delivery-coord.py claim --resource <key> --expected-generation <gen>` atomically before taking over.
+- `takeover_eligible`: owner lease expired or released without covering your intent (`lease_released`) — verify live GitHub/server state, then call `delivery-coord.py claim --resource <key> --expected-generation <gen>` (or re-run `submit --intent-id <intent_id>`) atomically before taking over.
 
 ## Canonical rules
 

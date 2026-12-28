@@ -87,6 +87,9 @@ Commit the `session` bucket plus any `related` paths the user approved. Split in
   - **`passenger`**: record `intent_id`, the active `owner`, and the tracked run/SHA in Step 7 and exit cleanly without
     pushing a duplicate or attaching a duplicate `gh run watch` (resume via `delivery-coord.py resume --intent <id>` if
     post-deploy verification is also requested).
+  - **`queue_push`**: push your fast-forward commit using the issued `push` decision token so CI queues it behind the
+    active non-cancelling run (do not launch a second monitor or release the owner's lease); for push-only closeout or
+    an independent destination, close your intent with `delivery-coord.py ack --intent <intent_id> --delivered-sha <pushed-sha>`.
   - **`owner`**: proceed with the push below and start one locked monitor (`delivery-coord.py monitor --daemon`) if
     watching CI/deploy, or close out a push-only lease with `delivery-coord.py release --resource <key> --delivered-sha <pushed-sha>`.
   - **`blocked`**: resolve the conflict before pushing; treat incomplete discovery or an unresolved conflict as blocked.
