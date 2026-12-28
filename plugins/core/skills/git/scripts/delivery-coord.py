@@ -553,6 +553,35 @@ def branch_push_cancels_in_progress(repo_path: str, branch: str) -> bool | None:
     return False
 
 
+def intent_endpoint_key(intent: sqlite3.Row) -> tuple[str, str]:
+    return (str(intent["session_id"]), str(intent["pane_id"] or "").strip().lower())
+
+
+def supersede_prior_pane_intents(
+    conn: sqlite3.Connection,
+    *,
+    resource_key: str,
+    session_id: str,
+    pane_id: str,
+    artifact_scope: str,
+    keep_intent_id: str,
+    now: float,
+) -> None:
+    conn.execute(
+        """
+        UPDATE intents
+        SET status = 'superseded', updated_at = ?
+        WHERE resource_key = ?
+          AND session_id = ?
+          AND LOWER(pane_id) = LOWER(?)
+          AND artifact_scope = ?
+          AND intent_id != ?
+          AND status NOT IN ('delivered', 'failed', 'superseded')
+        """,
+        (now, resource_key, session_id, pane_id, artifact_scope, keep_intent_id),
+    )
+
+
 def enqueue_lease_released_notification(
     conn: sqlite3.Connection,
     *,
@@ -616,12 +645,21 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                 """
                 SELECT * FROM intents
                 WHERE resource_key = ? AND session_id = ? AND pane_id = ? AND required_sha = ? AND artifact_scope = ?
-                  AND status NOT IN ('delivered', 'failed')
+                  AND status NOT IN ('delivered', 'failed', 'superseded')
                 ORDER BY created_at DESC LIMIT 1
                 """,
                 (res_key, session_id, pane_id, args.required_sha, args.artifact_scope),
             ).fetchone()
         intent_id = args.intent_id or (prior_intent["intent_id"] if prior_intent is not None else f"int-{uuid.uuid4().hex[:12]}")
+        supersede_prior_pane_intents(
+            conn,
+            resource_key=res_key,
+            session_id=session_id,
+            pane_id=pane_id,
+            artifact_scope=args.artifact_scope,
+            keep_intent_id=intent_id,
+            now=now,
+        )
 
         if args.already_deployed_sha:
             included = git_is_ancestor(args.repo, args.required_sha, args.already_deployed_sha)
@@ -862,7 +900,7 @@ def cmd_submit(args: argparse.Namespace) -> dict[str, Any]:
                 """
                 SELECT intent_id, session_id, pane_id, required_sha, artifact_scope, status
                 FROM intents
-                WHERE resource_key = ? AND intent_id != ? AND status NOT IN ('delivered', 'failed')
+                WHERE resource_key = ? AND intent_id != ? AND status NOT IN ('delivered', 'failed', 'superseded')
                 """,
                 (res_key, intent_id),
             ).fetchall()
@@ -917,6 +955,8 @@ def cmd_resume(args: argparse.Namespace) -> dict[str, Any]:
                 next_action = "verify_live"
             elif intent["status"] == "failed":
                 next_action = "triage_failure"
+            elif intent["status"] == "superseded":
+                next_action = "superseded"
             elif res is not None and res["state"] == "coalescing" and float(res["batch_window_until"]) > now:
                 next_action = "coalesce_wait"
             elif is_live_owner:
@@ -1052,12 +1092,15 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
         sender = sender_from_resource(res)
         delivered_count = 0
         requeued_count = 0
-        woke_requeued_count = 0
+        notified_count = 0
+        notified_endpoints: set[tuple[str, str]] = set()
         intents = conn.execute(
-            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
+            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed', 'superseded') ORDER BY updated_at DESC",
             (args.resource,),
         ).fetchall()
         for intent in intents:
+            ep = intent_endpoint_key(intent)
+            is_caller = intent["session_id"] == session_id and (not pane_id or not ep[1] or ep[1] == pane_id.lower())
             if args.delivered_sha:
                 anc = True if args.assume_descendants else git_is_ancestor(args.repo or intent["repo_root"], intent["required_sha"], args.delivered_sha)
                 if (anc is True or intent["required_sha"] == args.delivered_sha) and scope_covers(args.deployed_scope, intent["artifact_scope"]):
@@ -1065,30 +1108,33 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
                         "UPDATE intents SET status = 'delivered', delivered_sha = ?, delivered_run_id = ?, updated_at = ? WHERE intent_id = ?",
                         (args.delivered_sha, args.run_id or "", now, intent["intent_id"]),
                     )
-                    iid = intent["intent_id"]
-                    event_id = f"evt-{hashlib.sha256(f'{iid}:{args.delivered_sha}:release'.encode()).hexdigest()[:12]}"
-                    payload = {
-                        "type": "delivery_completed",
-                        "summary": f"Delivered {args.delivered_sha[:12]} on {args.resource}",
-                        "run_id": args.run_id or "",
-                        "sha": args.delivered_sha,
-                        "scope": args.deployed_scope,
-                        "resource_key": args.resource,
-                    }
-                    conn.execute(
-                        """
-                        INSERT OR IGNORE INTO notifications(
-                            event_id, intent_id, session_id, pane_id, window_id, pane, harness, command,
-                            payload_json, status, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-                        """,
-                        (
-                            event_id, iid, intent["session_id"], intent["pane_id"],
-                            intent["window_id"], intent["pane"], intent["harness"], intent["command"],
-                            json.dumps(payload, sort_keys=True), now, now,
-                        ),
-                    )
                     delivered_count += 1
+                    if not is_caller and ep not in notified_endpoints:
+                        notified_endpoints.add(ep)
+                        iid = intent["intent_id"]
+                        event_id = f"evt-{hashlib.sha256(f'{iid}:{args.delivered_sha}:release'.encode()).hexdigest()[:12]}"
+                        payload = {
+                            "type": "delivery_completed",
+                            "summary": f"Delivered {args.delivered_sha[:12]} on {args.resource}",
+                            "run_id": args.run_id or "",
+                            "sha": args.delivered_sha,
+                            "scope": args.deployed_scope,
+                            "resource_key": args.resource,
+                        }
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO notifications(
+                                event_id, intent_id, session_id, pane_id, window_id, pane, harness, command,
+                                payload_json, status, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                            """,
+                            (
+                                event_id, iid, intent["session_id"], intent["pane_id"],
+                                intent["window_id"], intent["pane"], intent["harness"], intent["command"],
+                                json.dumps(payload, sort_keys=True), now, now,
+                            ),
+                        )
+                        notified_count += 1
                     continue
             was_waiting = intent["status"] in ("batched", "building")
             conn.execute(
@@ -1096,7 +1142,8 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
                 (now, intent["intent_id"]),
             )
             requeued_count += 1
-            if was_waiting:
+            if was_waiting and not is_caller and ep not in notified_endpoints:
+                notified_endpoints.add(ep)
                 enqueue_lease_released_notification(
                     conn,
                     intent=intent,
@@ -1107,7 +1154,7 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
                     reason_key=f"release:{res['generation']}:{args.delivered_sha or 'none'}",
                     now=now,
                 )
-                woke_requeued_count += 1
+                notified_count += 1
         conn.execute(
             """
             UPDATE resources
@@ -1117,7 +1164,7 @@ def cmd_release(args: argparse.Namespace) -> dict[str, Any]:
             ("deployed" if args.delivered_sha else "idle", now, args.resource),
         )
         conn.execute("COMMIT")
-        notifications = drain_pending_notifications(conn, args.resource, sender) if ((delivered_count or woke_requeued_count) and not args.no_notify) else []
+        notifications = drain_pending_notifications(conn, args.resource, sender) if (notified_count and not args.no_notify) else []
         return {
             "released": True,
             "resource_key": args.resource,
@@ -2050,9 +2097,12 @@ def monitor_step(
             ),
         )
         intents = conn.execute(
-            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
+            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed', 'superseded') ORDER BY updated_at DESC",
             (resource_key,),
         ).fetchall()
+        notified_endpoints: set[tuple[str, str]] = set()
+        covered_intents: list[sqlite3.Row] = []
+        uncovered_intents: list[sqlite3.Row] = []
         for intent in intents:
             covered_sha = bool(effective_sha) and (
                 intent["required_sha"] == effective_sha
@@ -2060,57 +2110,67 @@ def monitor_step(
             )
             covered_scope = scope_verified and scope_covers(effective_scope or "all", intent["artifact_scope"])
             if covered_sha and covered_scope:
-                conn.execute(
-                    "UPDATE intents SET status = 'delivered', delivered_sha = ?, delivered_run_id = ?, updated_at = ? WHERE intent_id = ?",
-                    (effective_sha, str(run_id), now, intent["intent_id"]),
-                )
-                iid = intent["intent_id"]
-                event_id = f"evt-{hashlib.sha256(f'{iid}:{run_id}:success'.encode()).hexdigest()[:12]}"
-                payload = {
-                    "type": "delivery_completed",
-                    "summary": f"Run {run_id} succeeded on {branch or resource_key} (scope={effective_scope or 'all'})",
-                    "run_id": str(run_id),
-                    "sha": effective_sha,
-                    "scope": effective_scope or "all",
-                    "resource_key": resource_key,
-                }
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO notifications(
-                        event_id, intent_id, session_id, pane_id, window_id, pane, harness, command,
-                        payload_json, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-                    """,
-                    (
-                        event_id, iid, intent["session_id"], intent["pane_id"],
-                        intent["window_id"], intent["pane"], intent["harness"], intent["command"],
-                        json.dumps(payload, sort_keys=True), now, now,
-                    ),
-                )
-                events_created.append({"event_id": event_id, "intent_id": iid})
+                covered_intents.append(intent)
             else:
-                owner_sid = res_now["owner_session"] if res_now is not None else ""
-                owner_pid = str(res_now["owner_pane_id"] or "").strip().lower() if res_now is not None else ""
-                intent_pid = str(intent["pane_id"] or "").strip().lower()
-                is_current_owner = bool(owner_sid) and intent["session_id"] == owner_sid and (not owner_pid or not intent_pid or intent_pid == owner_pid)
-                was_waiting = intent["status"] in ("batched", "building") or (is_current_owner and not (effective_sha and scope_verified))
-                conn.execute(
-                    "UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?",
-                    (now, intent["intent_id"]),
-                )
-                if was_waiting:
-                    events_created.append(
-                        enqueue_lease_released_notification(
-                            conn,
-                            intent=intent,
-                            resource_key=resource_key,
-                            run_id=str(run_id),
-                            sha=effective_sha or head_sha,
-                            summary=f"Run {run_id} succeeded on {branch or resource_key} without covering your intent; lease released — submit or claim now",
-                            reason_key="requeued",
-                            now=now,
-                        )
+                uncovered_intents.append(intent)
+        for intent in covered_intents:
+            conn.execute(
+                "UPDATE intents SET status = 'delivered', delivered_sha = ?, delivered_run_id = ?, updated_at = ? WHERE intent_id = ?",
+                (effective_sha, str(run_id), now, intent["intent_id"]),
+            )
+            ep = intent_endpoint_key(intent)
+            if ep in notified_endpoints:
+                continue
+            notified_endpoints.add(ep)
+            iid = intent["intent_id"]
+            event_id = f"evt-{hashlib.sha256(f'{iid}:{run_id}:success'.encode()).hexdigest()[:12]}"
+            payload = {
+                "type": "delivery_completed",
+                "summary": f"Run {run_id} succeeded on {branch or resource_key} (scope={effective_scope or 'all'})",
+                "run_id": str(run_id),
+                "sha": effective_sha,
+                "scope": effective_scope or "all",
+                "resource_key": resource_key,
+            }
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO notifications(
+                    event_id, intent_id, session_id, pane_id, window_id, pane, harness, command,
+                    payload_json, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (
+                    event_id, iid, intent["session_id"], intent["pane_id"],
+                    intent["window_id"], intent["pane"], intent["harness"], intent["command"],
+                    json.dumps(payload, sort_keys=True), now, now,
+                ),
+            )
+            events_created.append({"event_id": event_id, "intent_id": iid})
+        owner_sid = res_now["owner_session"] if res_now is not None else ""
+        owner_pid = str(res_now["owner_pane_id"] or "").strip().lower() if res_now is not None else ""
+        for intent in uncovered_intents:
+            intent_pid = str(intent["pane_id"] or "").strip().lower()
+            is_current_owner = bool(owner_sid) and intent["session_id"] == owner_sid and (not owner_pid or not intent_pid or intent_pid == owner_pid)
+            was_waiting = intent["status"] in ("batched", "building") or (is_current_owner and not (effective_sha and scope_verified))
+            conn.execute(
+                "UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?",
+                (now, intent["intent_id"]),
+            )
+            ep = intent_endpoint_key(intent)
+            if was_waiting and ep not in notified_endpoints:
+                notified_endpoints.add(ep)
+                events_created.append(
+                    enqueue_lease_released_notification(
+                        conn,
+                        intent=intent,
+                        resource_key=resource_key,
+                        run_id=str(run_id),
+                        sha=effective_sha or head_sha,
+                        summary=f"Run {run_id} succeeded on {branch or resource_key} without covering your intent; lease released — submit or claim now",
+                        reason_key="requeued",
+                        now=now,
                     )
+                )
     else:
         owner_sid = res_now["owner_session"] if res_now is not None else ""
         owner_pid = str(res_now["owner_pane_id"] or "").strip().lower() if res_now is not None else ""
@@ -2119,33 +2179,28 @@ def monitor_step(
             (now, resource_key),
         )
         active_intents = conn.execute(
-            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed')",
+            "SELECT * FROM intents WHERE resource_key = ? AND status NOT IN ('delivered', 'failed', 'superseded') ORDER BY updated_at DESC",
             (resource_key,),
         ).fetchall()
+        notified_endpoints = set()
+        owner_intents: list[sqlite3.Row] = []
+        other_intents: list[sqlite3.Row] = []
         for intent in active_intents:
             intent_pid = str(intent["pane_id"] or "").strip().lower()
             is_current_owner = bool(owner_sid) and intent["session_id"] == owner_sid and (not owner_pid or not intent_pid or intent_pid == owner_pid)
-            if not is_current_owner:
-                was_waiting = intent["status"] in ("batched", "building")
-                conn.execute("UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?", (now, intent["intent_id"]))
-                if was_waiting:
-                    events_created.append(
-                        enqueue_lease_released_notification(
-                            conn,
-                            intent=intent,
-                            resource_key=resource_key,
-                            run_id=str(run_id),
-                            sha=head_sha,
-                            summary=f"Run {run_id} ended with {conclusion or status} on {branch or resource_key}; lease released — submit or claim now",
-                            reason_key=f"released:{conclusion or status}",
-                            now=now,
-                        )
-                    )
-                continue
+            if is_current_owner:
+                owner_intents.append(intent)
+            else:
+                other_intents.append(intent)
+        for intent in owner_intents:
             conn.execute(
                 "UPDATE intents SET status = 'failed', updated_at = ? WHERE intent_id = ?",
                 (now, intent["intent_id"]),
             )
+            ep = intent_endpoint_key(intent)
+            if ep in notified_endpoints:
+                continue
+            notified_endpoints.add(ep)
             iid = intent["intent_id"]
             event_id = f"evt-{hashlib.sha256(f'{iid}:{run_id}:{conclusion}'.encode()).hexdigest()[:12]}"
             payload = {
@@ -2169,6 +2224,24 @@ def monitor_step(
                 ),
             )
             events_created.append({"event_id": event_id, "intent_id": iid})
+        for intent in other_intents:
+            was_waiting = intent["status"] in ("batched", "building")
+            conn.execute("UPDATE intents SET status = 'ready', updated_at = ? WHERE intent_id = ?", (now, intent["intent_id"]))
+            ep = intent_endpoint_key(intent)
+            if was_waiting and ep not in notified_endpoints:
+                notified_endpoints.add(ep)
+                events_created.append(
+                    enqueue_lease_released_notification(
+                        conn,
+                        intent=intent,
+                        resource_key=resource_key,
+                        run_id=str(run_id),
+                        sha=head_sha,
+                        summary=f"Run {run_id} ended with {conclusion or status} on {branch or resource_key}; lease released — submit or claim now",
+                        reason_key=f"released:{conclusion or status}",
+                        now=now,
+                    )
+                )
     conn.execute("COMMIT")
 
     delivered = drain_pending_notifications(conn, resource_key, sender) if dispatch_notifications else events_created

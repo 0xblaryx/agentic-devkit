@@ -194,7 +194,10 @@ For an explanatory question, answer the question first; do not infer a requested
    Monitor only a queued, pending, or in-progress deployment that actually contains your task's fix (never attach
    watchers to another peer's unrelated run while your task is unimplemented). Use `delivery-coord.py submit` /
    `guard-dispatch` / `guard-rerun` per `plugins/core/skills/git/references/coordination.md`: when `owner`, run one
-   locked monitor (`delivery-coord.py monitor --daemon --interval 30`); when `passenger`, record `intent_id` and wait
+   locked monitor (`delivery-coord.py monitor --daemon --interval 30`) and **end the turn** so the `[delivery coord]`
+   wakeup resumes you cleanly (never stay mid-turn in a `sleep` loop while a notifying monitor is running, or queued
+   `codex queue` notices will pile up and replay in a burst when the turn ends; pass `--no-notify` only if intentionally
+   polling in-turn); when `passenger`, record `intent_id` and wait
    idle for the `[delivery coord]` wakeup (plus at most one 15–20m fallback timer) instead of attaching duplicate
    `gh run watch` tasks or foreground sleep loops, and reload state via `delivery-coord.py resume --intent <id>` on
    wakeup or compaction. Any manual `gh run watch` must pass `--interval 30` (minimum 20s). Run remote checks or post

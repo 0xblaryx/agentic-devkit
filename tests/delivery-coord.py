@@ -513,6 +513,78 @@ class DeliveryCoordTests(unittest.TestCase):
         self.assertEqual(len(p3_resume["notifications"]), 1)
         self.assertEqual(json.loads(p3_resume["notifications"][0]["payload_json"])["type"], "lease_released")
         self.assertEqual(len(self.run_cli("resume", "--intent", push_only["intent_id"])["notifications"]), 0)
+        # Release must never self-notify the caller.
+        self.assertEqual(len(self.run_cli("resume", "--intent", owner2["intent_id"])["notifications"]), 0)
+
+    def test_submit_supersedes_older_sha_and_caps_notifications_one_per_pane_and_no_release_self_notify(self) -> None:
+        repo, sha1, sha2, _ = self._init_git_repo_with_commits(None)
+        first = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-dup-pane", "--pane-id", "p-dup-pane",
+            "--active-run-id", "910", "--active-head-sha", sha1,
+        )
+        second = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-dup-pane", "--pane-id", "p-dup-pane",
+            "--active-run-id", "910", "--active-head-sha", sha2,
+        )
+        self.assertNotEqual(first["intent_id"], second["intent_id"])
+        first_resumed = self.run_cli("resume", "--intent", first["intent_id"])
+        self.assertEqual(first_resumed["intent"]["status"], "superseded")
+        self.assertEqual(first_resumed["next_action"], "superseded")
+
+        # Failed run emits exactly 1 notification for the pane (never 2).
+        mon_fail = self.run_cli(
+            "monitor", "--resource", first["resource_key"], "--repo", repo, "--branch", "master",
+            "--workflow", "Build", "--run-id", "910", "--generation", str(second["generation"]),
+            "--session", "s-dup-pane", "--pane-id", "p-dup-pane", "--once", "--no-notify",
+            "--gh-runs-json", json.dumps([{"databaseId": 910, "workflowName": "Build", "headSha": sha2, "status": "completed", "conclusion": "cancelled"}]),
+        )
+        self.assertEqual(len(mon_fail["notifications"]), 1)
+        self.assertEqual(mon_fail["notifications"][0]["intent_id"], second["intent_id"])
+
+        # Same pane with 2 distinct artifact scopes on deploy_dest still gets at most 1 notification on success,
+        # while BOTH intents transition to delivered.
+        d1 = self.run_cli(
+            "submit", "--remote", "github.com/org/repo", "--branch", "master", "--destination", "prod",
+            "--required-sha", sha2, "--artifact-scope", "platforma",
+            "--session", "s-multi-scope", "--pane-id", "p-multi-scope",
+        )
+        d2 = self.run_cli(
+            "submit", "--remote", "github.com/org/repo", "--branch", "master", "--destination", "prod",
+            "--required-sha", sha2, "--artifact-scope", "medvediva",
+            "--session", "s-multi-scope", "--pane-id", "p-multi-scope",
+        )
+        self.assertNotEqual(d1["intent_id"], d2["intent_id"])
+        mon_ok = self.run_cli(
+            "monitor", "--resource", d1["resource_key"], "--remote", "github.com/org/repo", "--branch", "master",
+            "--workflow", "Deploy: Prod", "--run-id", "911", "--generation", str(d2["generation"]),
+            "--session", "s-multi-scope", "--pane-id", "p-multi-scope",
+            "--deployed-sha", sha2, "--deployed-scope", "all", "--once", "--no-notify",
+            "--gh-runs-json", json.dumps([{"databaseId": 911, "workflowName": "Deploy: Prod", "headSha": sha2, "status": "completed", "conclusion": "success"}]),
+        )
+        self.assertEqual(len(mon_ok["notifications"]), 1)
+        self.assertEqual(self.run_cli("resume", "--intent", d1["intent_id"])["next_action"], "verify_live")
+        self.assertEqual(self.run_cli("resume", "--intent", d2["intent_id"])["next_action"], "verify_live")
+
+        # Push-only release with --delivered-sha marks caller delivered without self-notifying, while waking other peer.
+        rel_owner = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha2,
+            "--session", "s-rel-owner", "--pane-id", "p-rel-owner",
+        )
+        rel_peer = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--required-sha", sha1,
+            "--session", "s-rel-peer", "--pane-id", "p-rel-peer",
+        )
+        rel_out = self.run_cli(
+            "release", "--resource", rel_owner["resource_key"], "--repo", repo,
+            "--session", "s-rel-owner", "--pane-id", "p-rel-owner",
+            "--delivered-sha", sha2, "--no-notify",
+        )
+        self.assertTrue(rel_out["released"])
+        self.assertEqual(rel_out["delivered_intents"], 2)
+        self.assertEqual(len(self.run_cli("resume", "--intent", rel_owner["intent_id"])["notifications"]), 0)
+        self.assertEqual(len(self.run_cli("resume", "--intent", rel_peer["intent_id"])["notifications"]), 1)
 
 
 if __name__ == "__main__":

@@ -68,12 +68,17 @@ python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.
 ```
 
 - Enforces one monitor per resource via `flock` and minimum `--interval 20` (default `30s`).
+- **End your turn after launching `--daemon`:** stop idle and let the `[delivery coord]` mailbox wakeup resume you. Never
+  stay mid-turn in a `sleep` or polling loop while a notifying monitor is running — `codex queue` only drains between
+  turns, so already-handled events pile up and replay in a burst when the turn ends. Pass `--no-notify` only if you
+  intentionally poll in-turn without mailbox wakeups.
 - On single-slot queue replacement (`cancelled` + newer descendant run), seamlessly adopts the successor run in SQLite
   with **zero passenger wakeups**.
-- On terminal completion, persists the outcome in SQLite first, then delivers deduplicated `[delivery coord]` wakeups via
-  `mailbox-chat.py send-to` (`agy` doorbell / `codex queue` / Claude `asyncRewake`), falling back to hardened
-  `peer-chat.py` or the durable ledger inbox — waking both covered intents (`delivery_completed`) and waiting uncovered or
-  requeued passengers (`lease_released`, on both uncovered success and failure/release).
+- On terminal completion, persists the outcome in SQLite first, then delivers deduplicated `[delivery coord]` wakeups
+  (at most one per `(session_id, pane_id)` per run) via `mailbox-chat.py send-to` (`agy` doorbell / `codex queue` /
+  Claude `asyncRewake`), falling back to hardened `peer-chat.py` or the durable ledger inbox — waking both covered
+  intents (`delivery_completed`) and waiting uncovered or requeued passengers (`lease_released`, on both uncovered
+  success and failure/release). `delivery-coord.py release` never self-notifies the caller.
 
 ### 4. Resume after wakeup, compaction, or fallback timer
 
