@@ -8,7 +8,7 @@ description: >-
 
 # QA Tester
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 For a request to open a page for the user, resolve the local target through the canonical server workflow when it applies,
 then complete [Browser handoff](../../conduct/runtime-configuration.md#browser-handoff). Run a QA pass when the user

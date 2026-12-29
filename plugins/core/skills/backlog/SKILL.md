@@ -10,7 +10,7 @@ description: >-
 
 > Adapted from `umputun/cc-thingz` (MIT).
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 Follow `plugins/core/conduct/deferred-work-backlog.md` and `plugins/core/conduct/git-commit-workflow.md`. Operate only in
 a Git repository. Outside one, report that the workflow requires Git and stop.

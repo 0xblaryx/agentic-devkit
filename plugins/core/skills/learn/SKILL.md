@@ -11,7 +11,7 @@ disable-model-invocation: true
 > Adapted from `umputun/cc-thingz` (MIT).
 > Incremental history collection adapts Cursor's `continual-learning` workflow (MIT); see [attribution](references/continual-learning-LICENSE).
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 Review the session and capture strategic, reusable project knowledge into the current harness's native project
 instruction file. This writes **team-shared project memory** committed to the repo. It is separate from harness-provided

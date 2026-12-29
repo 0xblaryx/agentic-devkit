@@ -6,7 +6,7 @@
 #   devkit-update --if-stale  Pull only if the last successful pull was > 24h ago.
 #                             Used by SessionStart / workspaceOpen hooks.
 #
-# Updates ~/.claude/agentic-devkit (or the clone this script lives in) and, when
+# Updates ~/.local/share/agentic-devkit (or the clone this script lives in) and, when
 # DEVKIT_PROJECT_ROOT or CWD contains toolkits/agentic-devkit, fast-forwards that
 # submodule too. Never fails the caller (always exits 0). Prints status lines.
 

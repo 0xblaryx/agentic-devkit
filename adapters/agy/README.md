@@ -19,8 +19,8 @@ policy from `~/.agents/rules/` and preserves user-authored policies and symlinks
 
 ```bash
 # From the project root
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=agy
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=agy
 
 # Or via devkit-install
-~/.claude/agentic-devkit/bin/devkit-install --agy
+~/.local/share/agentic-devkit/bin/devkit-install --agy
 ```

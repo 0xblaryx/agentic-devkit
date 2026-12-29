@@ -6,7 +6,7 @@ peer (for example: Cursor/Grok without mailbox hooks, unregistered pane, or manu
 ## 1. Read-only peer inventory (`peers.py`)
 
 ```bash
-python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/peers.py --repo <checkout>
+python3 ~/.local/share/agentic-devkit/plugins/core/skills/git/scripts/peers.py --repo <checkout>
 ```
 
 - Enumerates every open agterm window, matches common Git directories and sanitized push `origin` identities, and flags
@@ -20,7 +20,7 @@ Contact only verified eligible peers competing for the same target (1 proposal +
 acknowledgments or final receipts):
 
 ```bash
-cat <<'EOF' | python3 ~/.claude/agentic-devkit/plugins/core/skills/pair/scripts/peer-chat.py --coordination \
+cat <<'EOF' | python3 ~/.local/share/agentic-devkit/plugins/core/skills/pair/scripts/peer-chat.py --coordination \
   --to <target harness> --session <target session UUID> --window <target window UUID> \
   --pane <left|right> --pane-id <target pane UUID> --target-command <observed executable> \
   --sender-session <caller session UUID> --sender-window <caller window UUID> \

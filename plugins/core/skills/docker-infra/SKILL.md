@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 # Docker Infrastructure — Setup & Audit
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 This skill covers Docker/Compose deployment infrastructure (`setup`, `audit`, `harden`) — not routine application
 releases, promoting/deploying a commit or branch, routine env-value changes or container reloads on an existing

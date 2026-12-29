@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Cursor Agent
 
-> Resolve shared conduct under the devkit clone root (`~/.claude/agentic-devkit`, the skill's symlink target).
+> Resolve shared conduct under the devkit clone root (`~/.local/share/agentic-devkit`, the skill's symlink target).
 
 `cursor-agent` is a full coding agent with shell and write access, not a second opinion. The default path is
 **delegate and let it work**.

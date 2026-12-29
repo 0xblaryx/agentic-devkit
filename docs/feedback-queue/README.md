@@ -9,7 +9,7 @@ To record workflow feedback locally with zero external API calls (prefer `--stdi
 patterns only, not JSON tokens or `Authorization: Bearer` headers, so omit credentials before submitting):
 
 ```bash
-python3 ~/.claude/agentic-devkit/plugins/core/hooks/jev-feedback.py submit \
+python3 ~/.local/share/agentic-devkit/plugins/core/hooks/jev-feedback.py submit \
   --area <skill|guidance|hook|memory|other> --cwd "$PWD" --stdin <<'EOF'
 <summary>
 EOF

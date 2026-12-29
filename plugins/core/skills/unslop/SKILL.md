@@ -9,7 +9,7 @@ description: >-
 
 # Unslop
 
-> Paths like `plugins/<plugin>/…` resolve under the devkit clone root (`~/.claude/agentic-devkit`).
+> Paths like `plugins/<plugin>/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit`).
 
 Patch existing prose, microcopy, conversational or voice replies, HTML/CSS/templates, and visual or design artifacts to
 remove neuroslop. Preserve verified facts, brand identity, and existing behavior.

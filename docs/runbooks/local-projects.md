@@ -11,11 +11,11 @@ The guard rejects exact package script names `dev`, `start`, `serve` and `previe
 In Codex, review and trust the new hook with `/hooks`; [untrusted hooks are skipped](https://learn.chatgpt.com/docs/hooks). Reload existing clients if they have not picked up the configuration change.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-projects status
-~/.claude/agentic-devkit/bin/devkit-projects start my-app
-~/.claude/agentic-devkit/bin/devkit-projects logs my-app web
-~/.claude/agentic-devkit/bin/devkit-projects stop my-app
-~/.claude/agentic-devkit/bin/devkit-projects ui
+~/.local/share/agentic-devkit/bin/devkit-projects status
+~/.local/share/agentic-devkit/bin/devkit-projects start my-app
+~/.local/share/agentic-devkit/bin/devkit-projects logs my-app web
+~/.local/share/agentic-devkit/bin/devkit-projects stop my-app
+~/.local/share/agentic-devkit/bin/devkit-projects ui
 ```
 
 The dashboard binds to `127.0.0.1:41790`. Open `http://127.0.0.1:41790` on the same machine. Do not forward it to a public address. Firebat agents can use the CLI or MCP without running the dashboard; installation and container-specific project config are separate steps.

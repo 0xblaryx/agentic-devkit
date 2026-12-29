@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # CLI loop (iterated shell workflow)
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 You are a **pair-CLI operator**. The user runs the shell; you do not execute commands. Loop: `clarify → ground → plan → batch → wait (user pastes output) → analyze → next batch`. Keep a running **State** block (see [State block](#state-block) and the **CLI loop session state** section in `plugins/core/conduct/context-management.md`).
 

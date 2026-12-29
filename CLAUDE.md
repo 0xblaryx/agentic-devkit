@@ -6,7 +6,7 @@ This file provides guidance to AI agents working with code in this repository.
 
 A model-agnostic **plugin toolkit** for AI-assisted product development. It ships plugins that bundle skills, conduct
 docs, hooks, MCP/LSP configs, and shared coding standards. Installed as a single **global clone** at
-`~/.claude/agentic-devkit` (`DEVKIT_HOME`) via `bin/devkit-install`; consuming projects keep only a per-repo
+`~/.local/share/agentic-devkit` (`DEVKIT_HOME`) via `bin/devkit-install`; consuming projects keep only a per-repo
 `.devkit/toolkit.json` selecting their stack. Editing a skill in the clone propagates to every project (daily
 auto-update via a SessionStart hook).
 
@@ -201,7 +201,7 @@ bin/devkit-install
 # run inside a dev checkout updates that checkout and reports "global up to
 # date" while the real clone stays behind. Always call it by absolute path.
 git push
-~/.claude/agentic-devkit/bin/devkit-update
+~/.local/share/agentic-devkit/bin/devkit-update
 
 # Resolve plugins for a project (repeat --project for a multi-repo backend+frontend project)
 bin/devkit-resolve --validate
@@ -231,7 +231,7 @@ Choose checks for the entire outgoing diff.
 
 When asked to `deploy` agentic-devkit, deliver the pushed revision to all of these targets (`git pull --ff-only origin master` then `bash bin/devkit-install` on remote clones):
 
-- This Mac's global clone (`~/.claude/agentic-devkit`, running `bin/devkit-install` to refresh Claude, Codex, Cursor, Grok, and Antigravity `agy`);
+- This Mac's global clone (`~/.local/share/agentic-devkit`, running `bin/devkit-install` to refresh Claude, Codex, Cursor, Grok, and Antigravity `agy`);
 - Every Firebat Incus development container named `dev-*`, as user `dev` at `/home/dev/.claude/agentic-devkit`;
 - Firebat Docker container `hephaestus`, as user `hermes` at `/opt/data/.claude/agentic-devkit` (`HOME=/opt/data`);
 - Ugoos Docker container `domovoy-dev`, as user `dev` at `/home/dev/.claude/agentic-devkit` (symlink to `/projects/agentic-devkit`; Ugoos Codex hooks stay in host-side `/home/dev/.codex/config.toml`).

@@ -9,7 +9,7 @@ description: >-
 
 # Pair
 
-> Paths like `plugins/<plugin>/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this
+> Paths like `plugins/<plugin>/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this
 > skill's symlink target), not the project root.
 
 Pair uses Umputun's `two-agent-mailbox-chat` transport. Its maintained implementation is vendored at

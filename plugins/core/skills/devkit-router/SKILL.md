@@ -19,7 +19,7 @@ registration cannot cover the request: (a) a **multi-repo** project whose plugin
 declaring the same `name:` — only the first is linked or emitted, the rest route through here), or (c) a project
 without generated project-scoped skill links for the active stack.
 
-`DEVKIT_HOME` = the global clone, default `~/.claude/agentic-devkit`. All `plugins/...` paths below resolve under it. If
+`DEVKIT_HOME` = the global clone, default `~/.local/share/agentic-devkit`. All `plugins/...` paths below resolve under it. If
 `$DEVKIT_HOME/bin/devkit-resolve` is missing, resolve this skill's own symlink under the active harness's global skills
 directory (`~/.claude/skills/`, `~/.cursor/skills/`, `~/.codex/skills/`, or `~/.agents/skills/`) to find the clone root.
 

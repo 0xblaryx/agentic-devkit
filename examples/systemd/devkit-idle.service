@@ -3,4 +3,4 @@ Description=Check managed development projects for inactivity
 
 [Service]
 Type=oneshot
-ExecStart=%h/.claude/agentic-devkit/bin/devkit-projects idle-sweep
+ExecStart=%h/.local/share/agentic-devkit/bin/devkit-projects idle-sweep

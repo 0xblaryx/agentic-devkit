@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Task Pipeline
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this
 > skill's symlink target), not the project root.
 
 A whole specification, carried from text to a pushed branch by two agents with fixed roles. The operator pays for a

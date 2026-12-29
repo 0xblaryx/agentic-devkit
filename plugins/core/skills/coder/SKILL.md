@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Coder (Compatibility Entry Point)
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit`).
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit`).
 
 Routine edits do not require loading this skill first. Follow these invariants directly when invoked:
 

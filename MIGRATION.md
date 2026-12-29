@@ -5,13 +5,13 @@
 The toolkit used to be vendored as a git submodule at `toolkits/agentic-devkit` in every consuming project, with
 `.claude/skills/devkit-*--*` symlinks pointing into that in-project checkout. Editing one skill meant committing in the
 submodule and bumping the pinned SHA on every branch of every project. Now the toolkit lives in **one global clone** at
-`~/.claude/agentic-devkit` (`DEVKIT_HOME`); skills are edited once and picked up everywhere (daily auto-update).
+`~/.local/share/agentic-devkit` (`DEVKIT_HOME`); skills are edited once and picked up everywhere (daily auto-update).
 
 ### One-time machine setup
 
 ```bash
-git clone https://github.com/0xblaryx/agentic-devkit.git ~/.claude/agentic-devkit
-~/.claude/agentic-devkit/bin/devkit-install
+git clone https://github.com/0xblaryx/agentic-devkit.git ~/.local/share/agentic-devkit
+~/.local/share/agentic-devkit/bin/devkit-install
 ```
 
 This symlinks core skills + the `devkit` router into `~/.claude/skills/`, installs core subagents into
@@ -29,7 +29,7 @@ git rm -f toolkits/agentic-devkit
 rm -f .claude/skills/devkit-*--*
 
 # 3. Regenerate only stack infra (subagents, hooks, MCP) — core/router are global now
-~/.claude/agentic-devkit/bin/devkit-install --claude --project=.
+~/.local/share/agentic-devkit/bin/devkit-install --claude --project=.
 # plus --cursor / --codex / --grok / --agy if the project uses those tools
 ```
 

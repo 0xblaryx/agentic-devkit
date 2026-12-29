@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Cross-Check
 
-> Shared conduct and CLI commands resolve under the devkit clone root (`~/.claude/agentic-devkit`, the skill's
+> Shared conduct and CLI commands resolve under the devkit clone root (`~/.local/share/agentic-devkit`, the skill's
 > symlink target), not the project root.
 
 Two independent runs of the same task, merged after verification. Costs roughly double a single run — the user pays for

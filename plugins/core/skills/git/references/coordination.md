@@ -20,7 +20,7 @@ Run the transactional coordinator (`~/Library/Application Support/agterm-deliver
 CI rerun, cancel, or deployment dispatch:
 
 ```bash
-python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py submit \
+python3 ~/.local/share/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py submit \
   --repo <checkout> --branch <branch> [--destination <env-key>] \
   --required-sha <commit-sha> [--artifact-scope <all|brands>] \
   [--harness <harness> --command <cmd>] \
@@ -62,7 +62,7 @@ obsolete reruns and duplicate dispatches are blocked before consuming runner cap
 Only the `owner` starts the single locked background monitor:
 
 ```bash
-python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py monitor \
+python3 ~/.local/share/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py monitor \
   --resource <resource_key> --repo <checkout> --branch <branch> --workflow <wf> --run-id <id> \
   --generation <gen> --deployed-scope <all|brands> --interval 30 --daemon
 ```
@@ -85,7 +85,7 @@ python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.
 Reload exact state from the ledger instead of scraping terminal scrollback:
 
 ```bash
-python3 ~/.claude/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py resume --intent <intent_id>
+python3 ~/.local/share/agentic-devkit/plugins/core/skills/git/scripts/delivery-coord.py resume --intent <intent_id>
 ```
 
 - `verify_live`: proceed to remote checks and ack the event (`delivery-coord.py ack --event <event_id>`). Never reply

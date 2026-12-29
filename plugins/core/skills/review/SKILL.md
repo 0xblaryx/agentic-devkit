@@ -10,7 +10,7 @@ description: >-
 
 # Code Reviewer
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit`).
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit`).
 
 Return review findings and the pass outcome; leave repairs to a separate authorized implementation request.
 

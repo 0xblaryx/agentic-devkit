@@ -9,7 +9,7 @@ description: >-
 
 # Wrapup
 
-> Paths like `plugins/<plugin>/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 Ship the finished task and prove it shipped. Every claim in the final report comes from a command you ran.
 

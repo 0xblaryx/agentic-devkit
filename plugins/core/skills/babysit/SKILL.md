@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 # Babysit
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this
 > skill's symlink target), not the project root. `scripts/` and `references/` are relative to this skill's directory.
 
 You are the supervisor of sessions that already work on their own. Provide decisions and unblockers while keeping

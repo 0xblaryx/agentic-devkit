@@ -5,7 +5,7 @@
 - A model-agnostic plugin toolkit for AI agents: Markdown skill/conduct definitions, POSIX-sh hooks, bash+jq
   resolution and adapter scripts, JSON schemas. There is no application runtime, no server, no database, and no
   user-facing UI. Reviewing it against web-application conventions is a category error.
-- It installs as **one global clone** at `~/.claude/agentic-devkit`. Skills and conduct are symlinked, not copied,
+- It installs as **one global clone** at `~/.local/share/agentic-devkit`. Skills and conduct are symlinked, not copied,
   so an edit on `master` reaches every project and every agent session on every machine that pulls — within a day
   through the auto-update hook, immediately for anyone already on the clone. There is no staging environment and no
   release gate between a commit and every consumer.

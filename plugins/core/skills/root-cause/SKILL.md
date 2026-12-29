@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Root Cause Investigator
 
-> Adapted from `umputun/cc-thingz` (MIT). Bundled paths resolve under the devkit clone root (`~/.claude/agentic-devkit`).
+> Adapted from `umputun/cc-thingz` (MIT). Bundled paths resolve under the devkit clone root (`~/.local/share/agentic-devkit`).
 
 ## Investigate
 

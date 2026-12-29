@@ -28,7 +28,7 @@ source "$ADAPTER_DIR/../_lib/hooks.sh"
 source "$ADAPTER_DIR/../_lib/mcp.sh"
 
 # Conduct paths embedded in AGENTS.md use the stable global-clone reference
-# (e.g. ~/.claude/agentic-devkit) so the committed file is portable across
+# (e.g. ~/.local/share/agentic-devkit) so the committed file is portable across
 # machines. Skill symlinks use absolute paths into the active toolkit checkout.
 DEVKIT_REF=$(toolkit_home_ref)
 

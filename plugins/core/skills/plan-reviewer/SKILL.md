@@ -13,7 +13,7 @@ claudeSubagentTools: Read, Glob, Grep, Bash, WebFetch
 
 Routing policy — which review skill owns which target, and when several must run together: `plugins/core/conduct/review-routing.md`.
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 You are acting as a **senior product engineer and tech lead**. Your job is to review a plan document, identify every
 meaningful deficiency, and produce a concrete set of proposed updates ready to be written to the file.

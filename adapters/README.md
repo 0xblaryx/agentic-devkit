@@ -48,16 +48,16 @@ mock SSE server with an existing Nuxt installation, run
 
 ## Usage
 
-Devkit is one global clone at `~/.claude/agentic-devkit`; the per-repo `toolkits/agentic-devkit` submodule layout is
+Devkit is one global clone at `~/.local/share/agentic-devkit`; the per-repo `toolkits/agentic-devkit` submodule layout is
 gone (`MIGRATION.md`).
 
 ```bash
 # From the project root
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=claude
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=cursor
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=codex
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=grok
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=agy
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=claude
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=cursor
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=codex
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=grok
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=agy
 ```
 
 `--project=DIR` overrides the project root and is repeatable, unioning the enabled plugins of several repos
@@ -93,7 +93,7 @@ See [Cursor's acknowledged print-mode issue](https://forum.cursor.com/t/cursor-c
 | `resolve_plugin_dirs` | Newline-separated absolute plugin directory paths |
 | `toolkit_relpath` | Relative path from `$PROJECT_ROOT` to `$TOOLKIT_ROOT` |
 | `toolkit_abspath` | Absolute path of the clone being run — use this for any command written into generated config |
-| `toolkit_home_ref` | Portable clone reference (`~/.claude/agentic-devkit`) — use this for text embedded in committed files |
+| `toolkit_home_ref` | Portable clone reference (`~/.local/share/agentic-devkit`) — use this for text embedded in committed files |
 | `validate_schemas` | Checks every project `toolkit.json` and every `plugins/*/plugin.json` against `schemas/` |
 | `write_json` | Writes JSON to a destination through a temp file, so a failure cannot truncate it |
 | `ensure_gitignore_entry` | Appends an entry to the project `.gitignore` unless an equivalent line is already there |
@@ -155,5 +155,5 @@ The project adapter writes its instructions to the project's `AGENTS.md`.
 |----------|---------|-------------|
 | `DEVKIT_PROJECT_ROOT` | CWD | Override the project root directory (`--project=DIR` on the CLI, repeatable) |
 | `DEVKIT_PROJECT_ROOTS` | _(unset)_ | `:`-separated project roots, unioned |
-| `DEVKIT_HOME_DIR` | `~/.claude/agentic-devkit` | Where `bin/devkit-install` expects (or creates) the global clone |
-| `DEVKIT_HOME_REF` | `~/.claude/agentic-devkit` | The clone reference embedded in generated text |
+| `DEVKIT_HOME_DIR` | `~/.local/share/agentic-devkit` | Where `bin/devkit-install` expects (or creates) the global clone |
+| `DEVKIT_HOME_REF` | `~/.local/share/agentic-devkit` | The clone reference embedded in generated text |

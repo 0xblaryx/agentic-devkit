@@ -6,7 +6,7 @@ The same clone also provides a local development project manager with a CLI, das
 
 ## Quick Start
 
-Install the toolkit once per machine. `devkit-install` uses `~/.claude/agentic-devkit` as the shared clone location;
+Install the toolkit once per machine. `devkit-install` uses `~/.local/share/agentic-devkit` as the shared clone location;
 the path does not require running Claude Code. It installs the universal core skills and native subagents into Cursor,
 Claude Code, and Codex where supported. Cursor receives `~/.cursor/skills/`, `~/.cursor/agents/`, an always-on
 skill-selection rule, and native hooks for session updates, edit gates, and prompt feedback. In Cursor Agent, invoke a
@@ -14,22 +14,22 @@ skill by its frontmatter name (for example, `/devkit-coder`). Claude keeps its s
 output style; Codex invokes skills by frontmatter name (for example, `$devkit-coder`).
 
 ```bash
-git clone https://github.com/0xblaryx/agentic-devkit.git ~/.claude/agentic-devkit
-~/.claude/agentic-devkit/bin/devkit-install
+git clone https://github.com/0xblaryx/agentic-devkit.git ~/.local/share/agentic-devkit
+~/.local/share/agentic-devkit/bin/devkit-install
 ```
 
 Per project, declare the stack in `.devkit/toolkit.json` and generate the adapters for the agents you use:
 
 ```bash
 cd my-project
-~/.claude/agentic-devkit/bin/devkit-resolve --init          # write .devkit/toolkit.json
-~/.claude/agentic-devkit/bin/devkit-resolve --preset=laravel-only   # same, no prompts
+~/.local/share/agentic-devkit/bin/devkit-resolve --init          # write .devkit/toolkit.json
+~/.local/share/agentic-devkit/bin/devkit-resolve --preset=laravel-only   # same, no prompts
 
-~/.claude/agentic-devkit/bin/devkit-install --cursor         # .cursor/ rules + skills + agents + hooks + MCP
-~/.claude/agentic-devkit/bin/devkit-install --codex          # .codex/ resolved skills + AGENTS.md
-~/.claude/agentic-devkit/bin/devkit-install --claude         # .claude/ stack subagents, hooks, .mcp.json
-~/.claude/agentic-devkit/bin/devkit-install --grok           # Grok native gates + Claude-compatible project stack
-~/.claude/agentic-devkit/bin/devkit-install --agy            # .agents/ rules + skills + hooks + MCP
+~/.local/share/agentic-devkit/bin/devkit-install --cursor         # .cursor/ rules + skills + agents + hooks + MCP
+~/.local/share/agentic-devkit/bin/devkit-install --codex          # .codex/ resolved skills + AGENTS.md
+~/.local/share/agentic-devkit/bin/devkit-install --claude         # .claude/ stack subagents, hooks, .mcp.json
+~/.local/share/agentic-devkit/bin/devkit-install --grok           # Grok native gates + Claude-compatible project stack
+~/.local/share/agentic-devkit/bin/devkit-install --agy            # .agents/ rules + skills + hooks + MCP
 ```
 
 Cursor uses the same core skill bodies as the other agents. Its project adapter links only the selected stack skills,
@@ -73,8 +73,8 @@ reports provenance and metadata problems, and keeps usage assumptions separate f
 Use `bin/devkit-session` to recover bounded evidence from a selected Claude, Codex, Cursor or Grok session:
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-session codex list --project=/path/to/project
-~/.claude/agentic-devkit/bin/devkit-session cursor show <session-id> --project=/path/to/project
+~/.local/share/agentic-devkit/bin/devkit-session codex list --project=/path/to/project
+~/.local/share/agentic-devkit/bin/devkit-session cursor show <session-id> --project=/path/to/project
 ```
 
 The helper never executes or resumes historical commands. Follow the [recovery workflow](howto/session-recovery.md)
@@ -90,9 +90,9 @@ machine-specific definitions in this repository's **Git-ignored** `projects.json
 project's `.env`.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-projects status
-~/.claude/agentic-devkit/bin/devkit-projects start my-app
-~/.claude/agentic-devkit/bin/devkit-projects ui
+~/.local/share/agentic-devkit/bin/devkit-projects status
+~/.local/share/agentic-devkit/bin/devkit-projects start my-app
+~/.local/share/agentic-devkit/bin/devkit-projects ui
 ```
 
 The dashboard runs on `http://127.0.0.1:41790`. It shows service checks and logs, starts and stops projects,
@@ -115,31 +115,31 @@ host and assigned port so browser cookies and CORS stay on the managed origin.
 - List resolved plugin names.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-resolve
+~/.local/share/agentic-devkit/bin/devkit-resolve
 ```
 
 - Create `.devkit/toolkit.json` interactively.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-resolve --init
+~/.local/share/agentic-devkit/bin/devkit-resolve --init
 ```
 
 - Check every `toolkit.json` and `plugin.json` against `schemas/`, then show the resolved set. Targeted validation over the draft-07 subset those schemas use, not full JSON Schema conformance.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-resolve --validate
+~/.local/share/agentic-devkit/bin/devkit-resolve --validate
 ```
 
 - List resolved plugin directories.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-resolve --dirs
+~/.local/share/agentic-devkit/bin/devkit-resolve --dirs
 ```
 
 - Generate tool-specific config.
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-resolve --adapter=...
+~/.local/share/agentic-devkit/bin/devkit-resolve --adapter=...
 ```
 
 Supported adapters: `claude`, `cursor`, `codex`, `grok`, `agy`.
@@ -233,7 +233,7 @@ Resolves: `core -> laravel`
 
 ## How It Works
 
-1. Configure enabled plugins in `.devkit/toolkit.json` (or run `~/.claude/agentic-devkit/bin/devkit-resolve --init`).
+1. Configure enabled plugins in `.devkit/toolkit.json` (or run `~/.local/share/agentic-devkit/bin/devkit-resolve --init`).
 2. Resolver auto-includes `devkit-core` and transitive dependencies, validates the graph, and sorts by layer.
 3. Adapter generation emits tool-specific files for the resolved set only.
 
@@ -244,7 +244,7 @@ Resolves: `core -> laravel`
 | `codex`  | `.codex/skills/devkit-*--*/` for non-core plugins and compact conduct indexes in `AGENTS.md`                     |
 | `agy`    | `.agents/skills/<frontmatter-name>/`, `.agents/rules/devkit-*.md`, `.agents/mcp_config.json`, `.agents/hooks.json` |
 
-Generated text (conduct paths in `.mdc` / `AGENTS.md`) references the global clone at `~/.claude/agentic-devkit`, so
+Generated text (conduct paths in `.mdc` / `AGENTS.md`) references the global clone at `~/.local/share/agentic-devkit`, so
 output is identical regardless of where the project lives on disk. Disabled plugins do not enter generated AI context.
 
 `devkit-install` keeps only `devkit-core` skills globally for Codex, Cursor, and Antigravity (`agy`) and removes stale global non-core links.
@@ -280,7 +280,7 @@ so Claude Code auto-discovers them in every project. Core skills auto-match nati
 Run the per-project Claude adapter only when a stack ships subagents, hooks, or MCP servers:
 
 ```bash
-~/.claude/agentic-devkit/bin/devkit-install --claude --project=.
+~/.local/share/agentic-devkit/bin/devkit-install --claude --project=.
 ```
 
 This emits `.claude/agents/*.md` (stack subagents), `.claude/settings.json` (plugin hooks), and `.mcp.json` — all
@@ -328,7 +328,7 @@ howto/                Developer guides (Russian)
 1. Create `plugins/<name>/plugin.json`.
 2. Add skills at `plugins/<name>/skills/<skill>/SKILL.md`.
 3. Add conduct docs at `plugins/<name>/conduct/*.md` (if applicable).
-4. Verify in a consuming project with `~/.claude/agentic-devkit/bin/devkit-resolve --validate`.
+4. Verify in a consuming project with `~/.local/share/agentic-devkit/bin/devkit-resolve --validate`.
 
 ### Add a skill
 

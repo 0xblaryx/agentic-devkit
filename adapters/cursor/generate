@@ -33,7 +33,7 @@ source "$ADAPTER_DIR/../_lib/mcp.sh"
 source "$ADAPTER_DIR/../_lib/skill_policy.sh"
 
 # Conduct paths embedded in generated .mdc use the stable global-clone reference
-# (e.g. ~/.claude/agentic-devkit) so output is identical regardless of where the
+# (e.g. ~/.local/share/agentic-devkit) so output is identical regardless of where the
 # project sits on disk. Skills are still symlinked by absolute path below.
 DEVKIT_REF=$(toolkit_home_ref)
 skill_policy_template="$ADAPTER_DIR/../../plugins/core/hooks/skill-eval.txt"
