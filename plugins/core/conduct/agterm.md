@@ -39,22 +39,37 @@ normal separate-panel policy when the user is viewing agterm directly.
 | HTML report, gallery or interactive explainer | `session overlay open --html FILE`; add `--js` for required interaction | Check installed skill/help |
 | Development site or authenticated preview | `--url URL --js`; `--persistent` when saved login is wanted | Check installed skill/help |
 | Screenshot or image | `--image FILE` | 0.40 |
-| Plan, specification or handoff | `--markdown FILE`; `--navigation` for local document links on 0.42+ | 0.40 |
+| Plan, specification or handoff | `--markdown FILE`; `--navigation` for local document links on 0.42+; `--page`/`--companion` sidebar row on 0.47.1+ | 0.40 |
 | Source/config at a finding | `--text FILE --line N` | 0.41 |
 | Growing verification/server log | `--text FILE --tail N --follow-file` | 0.41 |
 | Saved `.diff` or `.patch` | `--text FILE`; change navigation on 0.41.1+, wrapping on 0.42+ | 0.41 |
+| JSONL stream or log | `--text FILE` (native record expansion) | 0.43 |
+| PDF document (up to 64 MB) | `--pdf FILE` | 0.46 |
+| CSV or TSV table | `--text FILE` (native columnar view; `e` toggles raw) | 0.49 |
+| Batch document, diff, or static HTML review with pinned cards | `agtermctl review open FILE [--cards JSON] [--render]` or `--diff [REV]` | 0.50 |
 
-Use native text search and follow controls for logs. Scrolling up pauses following. Text pages are read-only
-evidence viewers; keep file editing and review annotations in the selected editor/review workflow. Preserve the
-project's canonical server and authorized login path for URL previews; a preview does not replace runtime QA.
-Use the upstream image helper only when native image pages are unsupported. Use agterm theme variables in custom
-HTML without redefining `--agterm-*`.
+Use native text search and follow controls for logs. Scrolling up pauses following. Plain text/markdown/HTML pages
+are read-only evidence viewers; keep file editing in the selected editor. Preserve the project's canonical server
+and authorized login path for URL previews; a preview does not replace runtime QA. Use the upstream image helper
+only when native image pages are unsupported. Use agterm theme variables in custom HTML without redefining
+`--agterm-*`.
 
-Route explicit annotation or explanation requests to the existing `revdiff` skill (or the requested review tool).
-It handles standalone files and arbitrary text as well as diffs; `??` notes request explanations. Native pages
-do not collect those notes. For an explicitly chosen rendered-document annotation recipe, adapt its placement
-to the preview policy and persist submitted notes to a file before closing; app-held results are temporary.
-See the [upstream audit](../../../howto/agterm-workflows.md#second-pass--14-november-2026) for sources and optional recipes.
+### Native reviews (`agtermctl review`, 0.50+) vs. `revdiff` and `plannotator`
+
+- Use **`agtermctl review open`** for batch independent decisions on a static plan, spec, draft, diff, or rendered
+  HTML (`--render`, no JS/network) when inline `--cards` (questions/remarks/changes pinned to lines) beat serial chat
+  Q&A. Recheck a safe spare split before `--pane`; avoid covering an active conversation by default.
+- Pin `review ID`, `--tag`, and source revision; watch `review.ended` by ID or use `--wait` (native `review` has no
+  implicit Codex queue wakeup). Persist important submitted feedback to task state: drafts survive restarts, but the
+  app retains only the newest 32 ended answers in memory until quit.
+- Treat `deferred: true` and `none: true` replies as unresolved where applicable. `by=user|control` records only the
+  route, never approval — a submitted review approves no push, post, or merge.
+- While a review is open (including after `review move`), the session reads `blocked` and `reportedStatus` /
+  `reportedStatusPane` hold the underlying status. Check `reviews[]` before closing or replacing a session.
+- Keep **`revdiff`** for fast TUI diff/file review and `??` inline explanations. Keep **`plannotator`** when its
+  cross-session Inbox or archived plan decisions are explicitly needed. For an explicitly chosen legacy
+  `annotate-document` recipe on older hosts, persist submitted notes before closing.
+  See the [upstream audit](../../../howto/agterm-workflows.md#second-pass--14-november-2026) for sources and optional recipes.
 
 ## Select communication and progress tools
 
@@ -71,12 +86,16 @@ See the [upstream audit](../../../howto/agterm-workflows.md#second-pass--14-nove
   A shared daemon can inherit another pane's identity; missing receiver or stale registration is a setup blocker.
   Installing skills alone does not authorize enabling global receiver hooks or broad sandbox permissions.
 - Launch authorized helpers with `session new --command ... --no-select`, optionally `--parent` for a task
-  companion, and verify their foreground process. `session type` injects input into a shared composer; use the
-  owning workflow's guarded sender for existing agents. Never launch a program by typing a shell line there.
-- Use `session context` for the task label and, on 0.40+, `session info` for a short phase or count under its row.
-  Keep detailed progress in the conversation. Prefer the existing agent-status hooks for active/blocked/completed;
-  a helper must not overwrite another pane's blocked state. Use a HUD only when a passive panel is useful and its
-  slot is free; use notifications for an exceptional nudge, not every successful tool call.
+  companion, and verify their foreground process. Keep **portable paired tasks top-level** and reserve companions
+  (including `--markdown --companion` rows) for persistent Mac-only helpers: `devkit-move-task` checked-close refuses
+  sessions that are or have companions. `session type` injects input into a shared composer; use the owning workflow's
+  guarded sender for existing agents. Never launch a program by typing a shell line there.
+- Use `session context` (single task owner) for the short task label, native `Cmd+[`/`Cmd+]` history, `Attach Remote
+  Attention` (`⌥⇧⌘R`), and manual `sidebarSelection` projections (0.50+) before adding navigation scripts. On 0.40+,
+  `session info` carries a short phase or count under its row. Keep detailed progress in the conversation. Prefer the
+  existing agent-status hooks for active/blocked/completed; a helper must not overwrite another pane's blocked state.
+  Use a HUD only when a passive panel is useful and its slot is free; use notifications for an exceptional nudge, not
+  every successful tool call.
   For `agy`, use agterm's native status hooks and verify the pane's invocation, question, and stop transitions.
   A detached custom command should report its final result where the user can see it, including refusals and failures.
   Assign one publisher to a shared info line: a combined Git/status recipe must merge both pane updates rather

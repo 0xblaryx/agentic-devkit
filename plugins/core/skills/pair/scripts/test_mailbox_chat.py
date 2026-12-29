@@ -1685,6 +1685,34 @@ class AgyTest(StateTest):
             self.assertIn("msg A", queued[0][-1])
             self.assertIn("msg B", queued[1][-1])
 
+    def test_codex_drops_stale_message_after_thread_change(self):
+        # Register thread T1, send a message addressed to T1, then simulate /clear registering T2.
+        mc.Courier(SID, RIGHT).register("T1", os.getpid())
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            mc.say("old turn question")
+        mc.Courier(SID, RIGHT).register("T2", os.getpid())
+        count = mc.Courier(SID, RIGHT).deliver("codex")
+        self.assertEqual(count, 0)
+        self.assertEqual(self.fake.queued, [])
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
+        # A fresh message sent after T2 registered IS delivered to T2.
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            mc.say("fresh question for T2")
+        count2 = mc.Courier(SID, RIGHT).deliver("codex")
+        self.assertEqual(count2, 1)
+        self.assertEqual(len(self.fake.queued), 1)
+        self.assertIn("fresh question for T2", self.fake.queued[0])
+
+    def test_agy_drops_stale_message_after_conversation_change(self):
+        self.register(endpoint=ENDPOINT)
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            mc.say("for old conversation")
+        # Simulate agy running a brand-new conversation C2 in the same pane.
+        new_st = {"session": SID, "conversation": "conv-new", "transcript": self.transcript, "pid": os.getpid()}
+        ans = self.agy.inject(new_st, [])
+        self.assertEqual(ans, {})
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
+
 
 class LinuxProcTest(unittest.TestCase):
     def test_linux_proc_argv_and_exe(self):

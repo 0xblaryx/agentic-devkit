@@ -1233,6 +1233,51 @@ class MoveHelperTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any(b["pane"] == "right" and not b["stoppable"] for b in blockers))
 
+    def test_v050_reviews_block_checked_close_and_idle_gate(self):
+        cases = [
+            ("open", [dict(id="r1", open=True, kind="document", notes=0)], None),
+            ("later", [dict(id="r2", open=False, later=1798552000, kind="document", notes=1)], None),
+            ("hidden", [dict(id="r3", open=False, hidden=True, kind="diff", notes=0)], None),
+            ("moved_out", [dict(id="r4", open=True, shownOver="other", kind="document", notes=0)], None),
+            ("moved_over_src", [], [dict(id="r5", open=True, shownOver="src", kind="document", notes=0)]),
+        ]
+        for label, src_reviews, other_reviews in cases:
+            with self.subTest(label):
+                sessions = [dict(
+                    id="src", name="Task", cwd="/repo", split=False,
+                    status="blocked", reportedStatus="idle", reportedStatusPane="left",
+                    reviews=src_reviews,
+                    surfaces=[dict(paneID="left", kind="left", visible=True, pendingMessages=0)],
+                )]
+                if other_reviews is not None:
+                    sessions.append(dict(
+                        id="other", name="Other", cwd="/other", split=False,
+                        reviews=other_reviews,
+                        surfaces=[dict(paneID="o-left", kind="left", visible=True, pendingMessages=0)],
+                    ))
+                tree = dict(workspaces=[dict(id="ws1", sessions=sessions)])
+                info = move.inspect_session(tree, "src", "left")
+                eligible, reason = move.can_checked_close(info, ["left"])
+                self.assertFalse(eligible)
+                self.assertIn("review", reason)
+                with patch("project_manager.handoff._git", return_value="/repo"), \
+                        patch("project_manager.move.source_agent", return_value=None), \
+                        patch("project_manager.watchers.inventory", return_value=[]), \
+                        patch("project_manager.watchers.mailbox_busy", return_value=False):
+                    ok, blockers, _ = move.check_idle_gate(info, ["left"], path="/repo")
+                self.assertFalse(ok)
+                self.assertTrue(any(b["kind"] in ("review", "review_over") and not b["stoppable"] for b in blockers))
+
+    def test_closed_v050_review_does_not_block_checked_close(self):
+        tree = dict(workspaces=[dict(id="ws1", sessions=[dict(
+            id="src", name="Task", cwd="/repo", split=False,
+            reviews=[dict(id="r-done", open=False, kind="document", notes=2)],
+            surfaces=[dict(paneID="left", kind="left", visible=True, pendingMessages=0)],
+        )])])
+        info = move.inspect_session(tree, "src", "left")
+        eligible, reason = move.can_checked_close(info, ["left"])
+        self.assertTrue(eligible, reason)
+
 
 if __name__ == "__main__":
     unittest.main()

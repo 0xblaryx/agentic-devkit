@@ -33,3 +33,8 @@ Run independent concurrent AI tasks on the same repo in isolated git worktrees s
 - Before the task's final handoff, inspect each task-created worktree with `git -C <path> status --porcelain`. Remove a clean one from its main repository with `git -C <main-repo> worktree remove <path>`, then verify it is absent from `git worktree list`. Do this when the task ends even if the branch is unmerged or unpushed; removing the worktree retains the branch and commits.
 - Keep the branch unless the user asks to delete it. Report an unpushed branch and its commit SHA. Never force-remove a dirty, locked, or ambiguously owned worktree; report its path and state and resolve how to preserve its contents before calling the task closed.
 - Remove a task-created temporary clone only after confirming it has no dirty files or commits that exist only there. Report any blocked cleanup. Scripts that create temporary clones must use an exit trap with the same safety checks; do not delete persistent project checkouts.
+
+## Shared host resources
+
+- Concurrent sessions on the same Mac share local host services (Herd, DBngin, Chrome/DevTools profiles, iOS/Android simulators, Docker daemons, and fixed local ports) even when working in different repositories.
+- Before restarting, killing, or resetting a shared service, browser process, simulator, or port listener, check `projects_status` and (inside agterm) `agtermctl tree --json` for active sibling sessions that may rely on it. Stop or clean up only resources recorded as owned by the current task; when another session holds a shared resource, coordinate or choose an isolated port/profile rather than tearing down sibling work.

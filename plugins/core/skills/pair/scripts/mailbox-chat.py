@@ -159,6 +159,72 @@ def append_log(path: str, msg: str) -> None:
         pass
 
 
+TARGET_HISTORY_LIMIT = 128
+
+
+def _targets_path(pane: str) -> str:
+    return state_path(f"targets-{pane}.json")
+
+
+def record_message_target(pane: str, message_id: str, receiver_kind: str, target_id: str) -> None:
+    """Record which receiver conversation/thread a sent message was addressed to.
+
+    Prevents pre-/clear mail from leaking into a brand-new conversation in the same pane.
+    """
+    if not pane or not message_id or not receiver_kind or not target_id:
+        return
+    try:
+        path = _targets_path(pane)
+        data = read_json(path) or {}
+        entries = data.get("entries")
+        if not isinstance(entries, dict):
+            entries = {}
+        entries[str(message_id)] = {"receiver": receiver_kind, "target": str(target_id)}
+        if len(entries) > TARGET_HISTORY_LIMIT:
+            keep = list(entries.keys())[-TARGET_HISTORY_LIMIT:]
+            entries = {k: entries[k] for k in keep}
+        write_json(path, {"entries": entries})
+    except OSError:
+        pass
+
+
+def check_stale_target(pane: str, message_id: str, receiver_kind: str, active_id: str) -> str | None:
+    """Return the stale target id if message_id was addressed to a different active conversation/thread."""
+    if not pane or not message_id or not receiver_kind or not active_id:
+        return None
+    data = read_json(_targets_path(pane)) or {}
+    entries = data.get("entries")
+    if not isinstance(entries, dict):
+        return None
+    entry = entries.get(str(message_id))
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("receiver") != receiver_kind:
+        return None
+    expected = str(entry.get("target") or "")
+    return expected if expected and expected != str(active_id) else None
+
+
+def clear_message_targets(pane: str, message_ids: list[str]) -> None:
+    if not pane or not message_ids:
+        return
+    try:
+        path = _targets_path(pane)
+        data = read_json(path) or {}
+        entries = data.get("entries")
+        if not isinstance(entries, dict):
+            return
+        changed = False
+        for mid in message_ids:
+            if str(mid) in entries:
+                entries.pop(str(mid), None)
+                changed = True
+        if changed:
+            write_json(path, {"entries": entries})
+    except OSError:
+        pass
+
+
 def pid_alive(pid: Any) -> bool:
     if not isinstance(pid, int) or pid <= 1:
         return False
@@ -535,8 +601,16 @@ class Courier:
                 return delivered
             for m in messages:
                 mid = str(m["id"])
+                stale = check_stale_target(self.pane, mid, "codex", thread)
+                if stale is not None:
+                    agtermctl("msg", "ack", "--as", identity, m["id"])
+                    clear_message_targets(self.pane, [mid])
+                    append_log(state_path(f"codex-{self.pane}.log"),
+                               f"dropped stale message {mid} addressed to thread {stale} (active thread {thread})")
+                    continue
                 if mid in delivered_set:
                     agtermctl("msg", "ack", "--as", identity, m["id"])
+                    clear_message_targets(self.pane, [mid])
                     delivered_set.discard(mid)
                     delivered_list = [i for i in delivered_list if i != mid]
                     self._record_delivered(thread, delivered_list)
@@ -552,6 +626,7 @@ class Courier:
                 delivered_set.add(mid)
                 self._record_delivered(thread, delivered_list)
                 agtermctl("msg", "ack", "--as", identity, m["id"])
+                clear_message_targets(self.pane, [mid])
                 delivered_set.discard(mid)
                 delivered_list = [i for i in delivered_list if i != mid]
                 self._record_delivered(thread, delivered_list)
@@ -858,6 +933,7 @@ class Agy:
             pending["accepted"] = True
             write_json(self.path, st)
         agtermctl("msg", "ack", "--as", f"{self.sid}:{self.pane}", *pending["ids"])
+        clear_message_targets(self.pane, [str(mid) for mid in pending["ids"]])
         self.log(f"accepted {pending['ids']}")
         st.pop("pending")
         write_json(self.path, st)
@@ -898,6 +974,22 @@ class Agy:
         """
         messages = (agtermctl("msg", "read", "--json", "--as", f"{self.sid}:{self.pane}").get("result") or {}).get(
             "messages") or []
+        active_conv = str(st.get("conversation") or "")
+        if messages and active_conv:
+            stale_ids: list[str] = []
+            fresh_messages: list[dict[str, Any]] = []
+            for m in messages:
+                mid = str(m["id"])
+                stale = check_stale_target(self.pane, mid, "agy", active_conv)
+                if stale is not None:
+                    stale_ids.append(mid)
+                    self.log(f"dropped stale message {mid} addressed to conversation {stale} (active {active_conv})")
+                else:
+                    fresh_messages.append(m)
+            if stale_ids:
+                agtermctl("msg", "ack", "--as", f"{self.sid}:{self.pane}", *stale_ids)
+                clear_message_targets(self.pane, stale_ids)
+            messages = fresh_messages
         if not messages:
             if st.pop("pending", None) is not None:
                 write_json(self.path, st)
@@ -1045,7 +1137,17 @@ def say(text: str) -> dict[str, Any]:
     # an agy peer reports its doorbell instead
     state = peer_state(sid, peer, {"receiver": served}) if served != "agy" else {"receiver": served}
     # delivery to codex is the agterm event hook's job: codex queue fails inside a codex tool sandbox
-    agtermctl("msg", "send", "--stdin", "--to", f"{sid}:{peer}", "--json", stdin=message)
+    sent_reply = agtermctl("msg", "send", "--stdin", "--to", f"{sid}:{peer}", "--json", stdin=message)
+    mid = str(((sent_reply or {}).get("result") or {}).get("messageID") or "") if isinstance(sent_reply, dict) else ""
+    if mid:
+        if served == "codex":
+            reg = Courier(sid, peer).registration()
+            if reg and reg.get("thread"):
+                record_message_target(peer, mid, "codex", str(reg["thread"]))
+        elif served == "agy":
+            agy_reg = Agy(sid, peer).registration()
+            if agy_reg and agy_reg.get("conversation"):
+                record_message_target(peer, mid, "agy", str(agy_reg["conversation"]))
     if served == "agy":
         try:
             state["agy"] = Agy(sid, peer).doorbell()
@@ -1069,7 +1171,17 @@ def send_to(target_sid: str, target_pane: str, text: str, label: str = "delivery
     message = compose_delivery(text) if label == "delivery" else compose(text)
     served = receiver(target_sid, target_pane)
     state = peer_state(target_sid, target_pane, {"receiver": served}) if served != "agy" else {"receiver": served}
-    agtermctl("msg", "send", "--stdin", "--to", f"{target_sid}:{target_pane}", "--json", stdin=message)
+    sent_reply = agtermctl("msg", "send", "--stdin", "--to", f"{target_sid}:{target_pane}", "--json", stdin=message)
+    mid = str(((sent_reply or {}).get("result") or {}).get("messageID") or "") if isinstance(sent_reply, dict) else ""
+    if mid:
+        if served == "codex":
+            reg = Courier(target_sid, target_pane).registration()
+            if reg and reg.get("thread"):
+                record_message_target(target_pane, mid, "codex", str(reg["thread"]))
+        elif served == "agy":
+            agy_reg = Agy(target_sid, target_pane).registration()
+            if agy_reg and agy_reg.get("conversation"):
+                record_message_target(target_pane, mid, "agy", str(agy_reg["conversation"]))
     if served == "agy":
         try:
             state["agy"] = Agy(target_sid, target_pane).doorbell()

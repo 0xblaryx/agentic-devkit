@@ -258,11 +258,23 @@ def source_agent(session, pane, path):
     )
 
 
+def _active_reviews(raw_reviews):
+    """Return live/unresolved v0.50 review records (open, hidden, deferred with later, or moved)."""
+    active = []
+    for item in raw_reviews or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("open") or item.get("later") or item.get("hidden") or item.get("shownOver"):
+            active.append(item)
+    return active
+
+
 def inspect_session(tree, session_id, pane_id):
-    """Extract normalized session metadata, surfaces, companions, and close eligibility flags."""
+    """Extract normalized session metadata, surfaces, companions, reviews, and close eligibility flags."""
     found = None
     workspace_id = None
     companions = []
+    reviews_over = []
     for ws in tree.get("workspaces") or []:
         for row in ws.get("sessions") or []:
             if row.get("parent") == session_id:
@@ -270,6 +282,10 @@ def inspect_session(tree, session_id, pane_id):
             if row.get("id") == session_id:
                 found = row
                 workspace_id = ws.get("id")
+            else:
+                for rev in _active_reviews(row.get("reviews")):
+                    if rev.get("shownOver") == session_id:
+                        reviews_over.append(dict(rev, owner=row.get("id")))
     if found is None:
         raise core.ProjectError(f"Session {session_id} was not found in the active agterm window.")
     surfaces = [s for s in (found.get("surfaces") or []) if isinstance(s, dict)]
@@ -279,6 +295,7 @@ def inspect_session(tree, session_id, pane_id):
         raise core.ProjectError("Run Move task to Firebat from a primary or split pane, not scratch or an overlay.")
     split_surfaces = [s for s in surfaces if s.get("kind") in ("left", "right")]
     other_surfaces = [s for s in surfaces if s.get("kind") not in ("left", "right")]
+    own_reviews = _active_reviews(found.get("reviews"))
     return dict(
         id=session_id,
         workspace=workspace_id,
@@ -296,8 +313,12 @@ def inspect_session(tree, session_id, pane_id):
         overlay=bool(found.get("overlay") or found.get("paneOverlays") or found.get("htmlOverlays")),
         scratch=bool(found.get("scratch")) or any(s.get("kind") == "scratch" for s in surfaces),
         status=found.get("status"),
+        reported_status=found.get("reportedStatus"),
+        reported_status_pane=found.get("reportedStatusPane"),
         active_panes=list(found.get("activePanes") or []),
         ask=found.get("ask"),
+        reviews=own_reviews,
+        reviews_over=reviews_over,
         cwd=found.get("cwd"),
         split_cwd=found.get("splitCwd"),
     )
@@ -315,6 +336,10 @@ def can_checked_close(session_info, transferred_panes):
         return False, "source session has a scratch terminal"
     if session_info.get("ask"):
         return False, "source session has a pending prompt"
+    if session_info.get("reviews"):
+        return False, "source session has an open or deferred review"
+    if session_info.get("reviews_over"):
+        return False, "another session's review is shown over this session"
     transferred = set(transferred_panes)
     for surface in session_info.get("surfaces") or []:
         if surface.get("pendingMessages"):
@@ -339,6 +364,12 @@ def check_idle_gate(session_info, target_panes, *, path, pinned=None, allow_unve
     if session_info.get("ask"):
         blockers.append(dict(pane=None, kind="ask", reason="pending agterm prompt", stoppable=False,
                              label="Session has a pending agterm prompt"))
+    if session_info.get("reviews"):
+        blockers.append(dict(pane=None, kind="review", reason="open or deferred agterm review", stoppable=False,
+                             label="Session has an open or deferred agterm review"))
+    if session_info.get("reviews_over"):
+        blockers.append(dict(pane=None, kind="review_over", reason="review shown over session", stoppable=False,
+                             label="Another session's review is shown over this session"))
 
     all_surfaces = {s.get("paneID"): s for s in session_info.get("split_surfaces") or [] if s.get("paneID")}
     panes_to_check = list(dict.fromkeys([*target_panes, *all_surfaces.keys()]))
