@@ -9,7 +9,7 @@ Only create commits when the user explicitly asks (including by invoking an auth
 - Never skip hooks (`--no-verify`, `--no-gpg-sign`, etc.) unless the user explicitly requests it.
 - Never force-push to `main`/`master`; warn the user if they request it.
 - Use non-interactive git commands with explicit targets; `git rebase -i` and `git add -i` require input this environment cannot provide.
-- Never resolve merge or rebase conflicts blindly with wholesale `--ours`/`--theirs` or blanket "keep `master`/branch" overrides on shared files. Inspect both parents' intent against the merge base per conflicted hunk, preserve expected functionality from both sides unless one side explicitly supersedes the other, check for leftover conflict markers (`git diff --check`), and run the verification loop (`verification-loop.md`) before reporting the merge complete.
+- Never resolve merge or rebase conflicts blindly with wholesale `--ours`/`--theirs` or blanket "keep `master`/branch" overrides on shared files. Inspect both parents' intent against the merge base per conflicted hunk, preserve expected functionality from both sides unless one side explicitly supersedes the other, check for unresolved entries and leftover conflict markers in both the working tree and index (`git ls-files -u`, `git diff --check`, and `git diff --cached --check`), and run the verification loop (`verification-loop.md`) before reporting the merge complete.
 - Never commit files that likely contain secrets (`.env`, `credentials.json`, tokens). Warn the user if they specifically request committing those.
 
 ## 2. Amend rules
@@ -55,7 +55,7 @@ Avoid `git commit --amend`. Use `--amend` only when ALL of these hold:
     local `<branch>` becomes an ancestor of `origin/<branch>`), verify if needed, push `HEAD:refs/heads/<branch>`, and
     remove the temporary worktree without touching the dirty checkout. Only an unresolved merge conflict or a failing
     required check blocks the push.
-- Pass intended paths to both `git add --` and `git commit --`. A bare `git commit` sweeps the whole index, including unrelated work staged before this task.
+- Pass intended paths to both `git add --` and `git commit --`. A bare `git commit` sweeps the whole index, including unrelated work staged before this task. Exception: completing an active merge or rebase (`MERGE_HEAD` or rebase in progress) forbids partial pathspec commits; inspect the entire resolved index (`git status --short`, `git diff --cached --stat`), verify ownership of every staged path, and finalize with `git commit` (or `git rebase --continue`) only when no foreign paths are mixed in.
 - Pass file names as literal pathspecs (`:(literal)path`) when constructing commands. Reject empty path arguments; an empty pathspec can match the whole current directory.
 - After any hook runs, inspect `git show --name-status --format= HEAD` and `git status --short`. Hooks can modify or stage files; never discard, unstage, or absorb unexpected paths without inspecting them.
 - Limit commit-phase commands to git commands and use their output for inspection; conduct code exploration before the commit phase.

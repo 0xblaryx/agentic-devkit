@@ -205,6 +205,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now devkit-idle.timer
 ```
 
+If your clone lives at a custom `DEVKIT_HOME_DIR` without `~/.local/share/agentic-devkit` linked to it, update `ExecStart` in `~/.config/systemd/user/devkit-idle.service` to that clone path before reloading systemd.
+
 The timer runs `devkit-projects idle-sweep` every minute. A project gets ten extra minutes after the timeout. A managed start, an established connection from outside the project on a service port, or service log writes reset inactivity. Monitoring gaps over three minutes, changed process identities and failed activity checks restart the clock. Short requests between observations can go unseen. An open hot-reload connection can keep a project running indefinitely.
 
 For a long unattended task call MCP `project_keep_alive` with the project ID after `project_start`. This protects the current processes for eight hours. Renew before expiry if needed. The timer cannot infer that a silent agent still needs a server. Manual stops remain available. Use `journalctl --user -u devkit-idle.service` to inspect grace and stop decisions. Disable automatic stops with `systemctl --user disable --now devkit-idle.timer`.

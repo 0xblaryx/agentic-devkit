@@ -208,11 +208,10 @@ After completing all checks above, collect every ambiguity, missing behaviour, a
 
 **Do NOT write plan updates yet.**
 
-For each ambiguity, decide:
+For each ambiguity, decide using `plugins/core/conduct/clarification-protocol.md`:
 
-- If it is a clear defect with an obvious correction (for example a broken section reference), add it to the proposed
-  updates directly.
-- If it requires a product, UX, or architectural decision, ask the user.
+- Keep routine choices and clear defects with obvious corrections (for example a broken section reference) direct — add them to the proposed updates without asking.
+- Ask only when readiness is genuinely blocked on a user-owned product, UX, architectural, scope, or approval decision, or a missing authoritative source/prerequisite.
 
 Use the environment's structured question tool (for example `AskQuestion`) to ask up to 4 questions at a time. Do not
 batch more than 4. Ask follow-up rounds if needed. Keep questions concrete and include context:
@@ -228,7 +227,7 @@ batch more than 4. Ask follow-up rounds if needed. Keep questions concrete and i
 
 ## Step 7 — Produce proposed updates
 
-After all ambiguities are resolved, produce a structured list of proposed updates:
+After all blocking ambiguities are resolved, produce a structured list of proposed updates:
 
 ```md
 ## Proposed Updates

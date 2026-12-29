@@ -11,8 +11,8 @@ Apply whenever a skill cannot ground a decision in code, plan, conduct doc, or d
 1. **Collect all ambiguities first.** Finish reading the inputs, then build the full list before asking questions.
 2. **Decide per item:**
     - Keep routine implementation choices and clear defects with obvious corrections agent-driven — proceed without asking.
-    - Ask only when further work is genuinely blocked because only the user can resolve a product, UX, architectural, scope, or approval decision.
-3. **Ask via `AskQuestion` (or the closest available structured interactive input tool) in batches of at most 4** and pause dependent work until the answer arrives (continue only independent work if any). Run follow-up rounds if more are needed. Never present a blocking question as plain-text commentary and continue past it or mark the blocked work complete.
+    - Ask only when further work is genuinely blocked because only the user can resolve a product, UX, architectural, scope, or approval decision, or supply missing facts, authoritative sources, access, or prerequisites unrecoverable through authorized means.
+3. **Ask via `AskQuestion` (or the closest available structured interactive input tool) in batches of at most 4** and pause dependent work until the answer arrives (continue only independent work if any). Run follow-up rounds if more are needed. Never present a blocking question as plain-text commentary and continue past it or mark the blocked work complete. An isolated worker or subagent without user-turn access returns its blocking questions to its owner; a top-level harness lacking a structured input tool asks a concise standalone question and stops dependent work until answered.
 4. **Each question must include:**
     - what the input currently says (quote or paraphrase),
     - what is unclear or missing,
