@@ -9,6 +9,7 @@ Only create commits when the user explicitly asks (including by invoking an auth
 - Never skip hooks (`--no-verify`, `--no-gpg-sign`, etc.) unless the user explicitly requests it.
 - Never force-push to `main`/`master`; warn the user if they request it.
 - Use non-interactive git commands with explicit targets; `git rebase -i` and `git add -i` require input this environment cannot provide.
+- Never resolve merge or rebase conflicts blindly with wholesale `--ours`/`--theirs` or blanket "keep `master`/branch" overrides on shared files. Inspect both parents' intent against the merge base per conflicted hunk, preserve expected functionality from both sides unless one side explicitly supersedes the other, check for leftover conflict markers (`git diff --check`), and run the verification loop (`verification-loop.md`) before reporting the merge complete.
 - Never commit files that likely contain secrets (`.env`, `credentials.json`, tokens). Warn the user if they specifically request committing those.
 
 ## 2. Amend rules

@@ -59,6 +59,7 @@ The repeated-failure trigger is informed by [ub-mode](https://github.com/unclebo
 ## Failure handling
 
 - If any step fails, fix the issue before proceeding to the next task.
+- A completed diagnostic run or targeted retry that confirms reproducible in-scope failures is not a stopping point — continue localizing and fixing the confirmed failures within authorized scope unless blocked on user input or an explicit approval gate.
 - Resolve failures before moving to the next task so each task leaves the codebase in a passing state.
 - Record pre-existing failures unrelated to the current change explicitly before continuing.
 - Fix what a failing check reports; never weaken the check to pass it. Disabling a rule, lowering a threshold, widening an exclusion or adding a suppression directive that hides an unresolved defect is not a fix.

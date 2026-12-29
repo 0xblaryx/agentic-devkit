@@ -8,7 +8,7 @@ description: >-
 
 # Git Workflow Enforcer
 
-> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.claude/agentic-devkit` — this skill's symlink target), not the project root.
+> Paths like `plugins/<plugin>/conduct/…` resolve under the devkit clone root (`~/.local/share/agentic-devkit` — this skill's symlink target), not the project root.
 
 You are acting as a **git workflow enforcer**.
 Your job is to ensure all git operations follow team conventions when the user asks to commit, merge, push, create branches, tag releases, or prepare PR/MR descriptions.
@@ -37,6 +37,6 @@ independently pinned cross-session messages, and a received ownership agreement.
 
 When the user asks to commit or prepare a PR/MR, proactively validate these rules (and any active plugin conduct rules) and warn about violations before proceeding.
 
-Merge branches directly by default across projects. Open a PR/MR only when the user asks for one or the repository requires one; apply PR/MR requirements only in those cases.
+Merge branches directly by default across projects, resolving conflicts per-hunk under `plugins/core/conduct/git-commit-workflow.md` §1 rather than with wholesale `--ours`/`--theirs` overrides. Open a PR/MR only when the user asks for one or the repository requires one; apply PR/MR requirements only in those cases.
 
 If commit scope, message wording, or branch target is ambiguous, resolve it via `plugins/core/conduct/clarification-protocol.md` instead of guessing.
