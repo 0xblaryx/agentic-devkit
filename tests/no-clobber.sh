@@ -106,4 +106,24 @@ HOME="$HOME_DIR" DEVKIT_HOME_DIR="$ROOT" bash "$ROOT/bin/devkit-install" > "$out
   || fail "second devkit-install failed"
 [ "$(cat "$cursor_style")" = 'my Cursor style' ] || fail "Cursor user style was overwritten"
 
+# Neutral clone install creates no ~/.claude/agentic-devkit symlink and deduplicates stale devkit-update hooks
+NEUTRAL_HOME="$TMP_DIR/neutral-home"
+mkdir -p "$NEUTRAL_HOME/.claude" "$NEUTRAL_HOME/.local/share"
+git clone -q --local "$ROOT" "$NEUTRAL_HOME/.local/share/agentic-devkit"
+cp "$ROOT/bin/devkit-install" "$NEUTRAL_HOME/.local/share/agentic-devkit/bin/devkit-install"
+jq -n '{hooks:{SessionStart:[{hooks:[{type:"command",command:"/old/path/bin/devkit-update --if-stale"}]}]}}' \
+  > "$NEUTRAL_HOME/.claude/settings.json"
+neutral_out="$NEUTRAL_HOME/install.log"
+HOME="$NEUTRAL_HOME" bash "$NEUTRAL_HOME/.local/share/agentic-devkit/bin/devkit-install" > "$neutral_out" 2>&1 \
+  || fail "neutral-clone devkit-install failed: $(cat "$neutral_out")"
+[ ! -e "$NEUTRAL_HOME/.claude/agentic-devkit" ] && [ ! -L "$NEUTRAL_HOME/.claude/agentic-devkit" ] \
+  || fail "neutral-clone install should not create legacy ~/.claude/agentic-devkit symlink"
+update_count=$(jq '[.hooks.SessionStart[].hooks[] | select((.command // "") | contains("bin/devkit-update"))] | length' \
+  "$NEUTRAL_HOME/.claude/settings.json")
+[ "$update_count" = "1" ] \
+  || fail "expected 1 devkit-update SessionStart hook after migration, got $update_count"
+jq -e --arg cmd "$NEUTRAL_HOME/.local/share/agentic-devkit/bin/devkit-update --if-stale" \
+  '.hooks.SessionStart[].hooks[] | select(.command == $cmd)' "$NEUTRAL_HOME/.claude/settings.json" >/dev/null \
+  || fail "SessionStart devkit-update hook was not updated to neutral clone path"
+
 echo "no-clobber tests passed"

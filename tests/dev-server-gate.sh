@@ -72,7 +72,7 @@ class DevServerGateTest(unittest.TestCase):
 
     def test_manager_checks_builds_and_fixtures_are_allowed(self):
         for command in [
-            'devkit-projects start pdd', '~/.claude/agentic-devkit/bin/devkit-projects start pdd',
+            'devkit-projects start pdd', '~/.local/share/agentic-devkit/bin/devkit-projects start pdd',
             'cd /repo && devkit-projects status',
             'pnpm test', 'bun run build', 'npm run lint', 'npx next info',
             'vite build', 'vite optimize', 'nuxt prepare', 'php artisan test', 'git status',

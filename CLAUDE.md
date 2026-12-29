@@ -232,9 +232,9 @@ Choose checks for the entire outgoing diff.
 When asked to `deploy` agentic-devkit, deliver the pushed revision to all of these targets (`git pull --ff-only origin master` then `bash bin/devkit-install` on remote clones):
 
 - This Mac's global clone (`~/.local/share/agentic-devkit`, running `bin/devkit-install` to refresh Claude, Codex, Cursor, Grok, and Antigravity `agy`);
-- Every Firebat Incus development container named `dev-*`, as user `dev` at `/home/dev/.claude/agentic-devkit`;
-- Firebat Docker container `hephaestus`, as user `hermes` at `/opt/data/.claude/agentic-devkit` (`HOME=/opt/data`);
-- Ugoos Docker container `domovoy-dev`, as user `dev` at `/home/dev/.claude/agentic-devkit` (symlink to `/projects/agentic-devkit`; Ugoos Codex hooks stay in host-side `/home/dev/.codex/config.toml`).
+- Every Firebat Incus development container named `dev-*`, as user `dev` at `/home/dev/.local/share/agentic-devkit`;
+- Firebat Docker container `hephaestus`, as user `hermes` at `/opt/data/.local/share/agentic-devkit` (`HOME=/opt/data`);
+- Ugoos Docker container `domovoy-dev`, as user `dev` at `/home/dev/.local/share/agentic-devkit` (symlink to `/projects/agentic-devkit`; Ugoos Codex hooks stay in host-side `/home/dev/.codex/config.toml`).
 
 Never install to the Firebat or Ugoos host account, or to any other Docker service container, unless explicitly named.
 

@@ -93,7 +93,7 @@ probe 0 'codex mcp get exec'            'codex mcp get exec'                    
 probe 0 'codex --version'               'codex --version'
 probe 0 'claude without -p'             'claude mcp list'
 probe 0 'codex only as a path'          'grep -rn codex adapters/codex/generate'
-probe 0 'dot-claude in a path'          'ls ~/.claude/agentic-devkit && echo codex'
+probe 0 'dot-claude in a path'          'ls ~/.claude/settings.json && echo codex'
 probe 0 'not the Bash tool'             'codex exec "p"' 'Read'
 probe 0 'unrelated command'             'git status --porcelain'
 

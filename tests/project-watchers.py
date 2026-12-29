@@ -122,7 +122,7 @@ class WatcherTests(unittest.TestCase):
         self.table[19] = (18, 19, "time", "node")
         self.commands[19] = "node /repo/node_modules/shadcn-vue/dist/index.js mcp"
         self.table[20] = (12, 20, "time", "node")
-        self.commands[20] = "node /home/test/.claude/agentic-devkit/adapters/_lib/mcp-sse.mjs http://127.0.0.1:3030/__mcp/sse"
+        self.commands[20] = "node /home/test/.local/share/agentic-devkit/adapters/_lib/mcp-sse.mjs http://127.0.0.1:3030/__mcp/sse"
         self.table[21] = (12, 21, "time", "npm exec @mobilenext/mobile-mcp@latest")
         self.table[22] = (21, 22, "time", "node")
         self.commands[22] = "node /home/test/node_modules/@mobilenext/mobile-mcp/lib/index.js"

@@ -74,9 +74,6 @@ if [ "$SELF_ROOT" = "$TARGET" ]; then
 elif [ -d "$TARGET/.git" ]; then
   echo "==> Using existing global clone at $TARGET"
   DEVKIT_HOME="$TARGET"
-elif [ -z "${DEVKIT_HOME_DIR:-}" ] && [ ! -e "$TARGET" ] && [ -d "$HOME/.claude/agentic-devkit/.git" ] && [ ! -L "$HOME/.claude/agentic-devkit" ]; then
-  echo "==> Using legacy global clone at $HOME/.claude/agentic-devkit"
-  DEVKIT_HOME="$HOME/.claude/agentic-devkit"
 else
   url=$(git -C "$SELF_ROOT" remote get-url origin 2>/dev/null || true)
   if [ -z "$url" ]; then
@@ -87,13 +84,6 @@ else
   mkdir -p "$(dirname "$TARGET")"
   git clone -q "$url" "$TARGET"
   DEVKIT_HOME="$TARGET"
-fi
-
-# Maintain ~/.claude/agentic-devkit compatibility symlink when using the neutral clone path
-if [ "$DEVKIT_HOME" = "$HOME/.local/share/agentic-devkit" ] && [ -d "$HOME/.claude" ]; then
-  if [ ! -e "$HOME/.claude/agentic-devkit" ] && [ ! -L "$HOME/.claude/agentic-devkit" ]; then
-    ln -s "$DEVKIT_HOME" "$HOME/.claude/agentic-devkit"
-  fi
 fi
 
 DEVKIT_HOME_REAL="$(cd "$DEVKIT_HOME" && pwd -P)"
@@ -716,7 +706,7 @@ if [ -f "$SETTINGS" ]; then
     .hooks //= {} |
     .hooks.SessionStart = (
       ((.hooks.SessionStart // []) | map(select(
-        (.hooks // []) | any(.command == $cmd) | not
+        (.hooks // []) | any((.command // "") | test("(^|/)bin/devkit-update([[:space:]]|$)")) | not
       )))
       + [ { hooks: [ { type: "command", command: $cmd } ] } ]
     )

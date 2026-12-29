@@ -49,7 +49,7 @@ class TransferTests(unittest.TestCase):
         self.prepare()
         home = self.base / "home"
         self.enterContext(patch.dict(os.environ, HOME=str(home)))
-        installed = home / ".claude/agentic-devkit"
+        installed = home / ".local/share/agentic-devkit"
         development = home / "projects/agentic-devkit"
         fixtures.git(self.base, "clone", self.remote, installed)
         self.config.write_text(json.dumps(dict(version=1, projects=[])))
@@ -65,7 +65,7 @@ class TransferTests(unittest.TestCase):
         home = self.base / "home"
         self.enterContext(patch.dict(os.environ, HOME=str(home)))
         development = home / "projects/agentic-devkit"
-        fixtures.git(self.base, "clone", self.remote, home / ".claude/agentic-devkit")
+        fixtures.git(self.base, "clone", self.remote, home / ".local/share/agentic-devkit")
         self.config.write_text(json.dumps(dict(version=1, projects=[])))
         with self.assertRaisesRegex(core.ProjectError, "No registered repository"):
             transfer.run(self.src)
