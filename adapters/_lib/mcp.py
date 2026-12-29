@@ -54,6 +54,7 @@ DEFAULT_CHROME_ARGS = {
     "--pageIdRouting",
     "--experimentalPageIdRouting",
     "--isolated",
+    "--chromeArg=--no-sandbox",
 }
 
 

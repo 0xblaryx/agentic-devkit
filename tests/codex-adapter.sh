@@ -59,6 +59,9 @@ printf '%s\n' \
   'command = "npx"' \
   'args = [' \
   '  "chrome-devtools-mcp@latest",' \
+  '  "--userDataDir=/tmp/legacy-profile",' \
+  '  "--user-data-dir",' \
+  '  "/tmp/legacy-profile-2",' \
   '  "--experimentalPageIdRouting",' \
   '  "--headless=false",' \
   '  "--isolated",' \
@@ -148,6 +151,22 @@ assert_contains "$codex_home/config.toml" 'jev-feedback.py'
 assert_contains "$codex_home/config.toml" 'args = ["chrome-devtools-mcp@latest", "--custom-flag", "--headless", "--pageIdRouting", "--isolated"]'
 assert_not_contains "$codex_home/config.toml" '--experimentalPageIdRouting'
 assert_not_contains "$codex_home/config.toml" '--headless=false'
+assert_not_contains "$codex_home/config.toml" '--userDataDir'
+assert_not_contains "$codex_home/config.toml" '--user-data-dir'
+assert_not_contains "$codex_home/config.toml" '/tmp/legacy-profile'
+
+# Remote-browser Codex config (--browserUrl) must be left untouched (not forced to --headless/--isolated)
+remote_home="$TMP_DIR/remote-browser-home"
+mkdir -p "$remote_home/.codex" "$remote_home/.claude" "$remote_home/.cursor"
+printf '%s\n' \
+  '[mcp_servers.chrome-devtools]' \
+  'command = "npx"' \
+  'args = ["-y", "chrome-devtools-mcp@latest", "--browserUrl=http://127.0.0.1:9222"]' \
+  > "$remote_home/.codex/config.toml"
+HOME="$remote_home" CODEX_HOME="$remote_home/.codex" CURSOR_HOME="$remote_home/.cursor" DEVKIT_HOME_DIR="$ROOT" \
+  bash "$ROOT/bin/devkit-install" >/dev/null
+assert_contains "$remote_home/.codex/config.toml" 'args = ["-y", "chrome-devtools-mcp@latest", "--browserUrl=http://127.0.0.1:9222"]'
+assert_not_contains "$remote_home/.codex/config.toml" '--isolated'
 [ "$(grep -Fc 'dev-server-gate.sh' "$codex_home/config.toml")" = "1" ] || fail "expected one Codex dev-server gate"
 python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$codex_home/config.toml"
 codex_devkit_home=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["shell_environment_policy"]["set"]["DEVKIT_HOME"])' "$codex_home/config.toml")

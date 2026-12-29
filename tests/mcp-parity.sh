@@ -332,6 +332,24 @@ for client in ("codex", "grok"):
     assert "chrome-devtools" not in cfg.get("mcp_servers", {}), f"stale default chrome survived in {client}"
 PY
 
+# Linux fallback appends --chromeArg=--no-sandbox and still prunes cleanly when global Chrome is present
+linux_project="$TMP_DIR/linux chrome fallback"
+mkdir -p "$linux_project"
+HOME="$TMP_DIR/home" DEVKIT_OS_NAME=Linux DEVKIT_PROJECT_ROOT="$linux_project" bash -c '
+  source "$1/adapters/_lib/resolve.sh"
+  source "$1/adapters/_lib/mcp.sh"
+  index=$(_build_plugin_index)
+  sync_project_mcp_servers "$index" "devkit-frontend" >/dev/null
+  jq -e '\''.mcpServers["chrome-devtools"].args == ["-y","chrome-devtools-mcp@latest","--headless","--pageIdRouting","--isolated","--chromeArg=--no-sandbox"]'\'' "$PROJECT_ROOT/.mcp.json" >/dev/null
+' _ "$ROOT"
+HOME="$TMP_DIR/global-home" DEVKIT_OS_NAME=Linux DEVKIT_PROJECT_ROOT="$linux_project" bash -c '
+  source "$1/adapters/_lib/resolve.sh"
+  source "$1/adapters/_lib/mcp.sh"
+  index=$(_build_plugin_index)
+  sync_project_mcp_servers "$index" "devkit-frontend" >/dev/null
+  jq -e '\''.mcpServers | has("chrome-devtools") | not'\'' "$PROJECT_ROOT/.mcp.json" >/dev/null
+' _ "$ROOT"
+
 if [ -n "${DEVKIT_MCP_SSE_PROJECT:-}" ]; then
   node "$ROOT/tests/mcp-sse.mjs" "$DEVKIT_MCP_SSE_PROJECT"
 fi

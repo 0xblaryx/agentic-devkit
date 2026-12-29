@@ -321,11 +321,38 @@ def normalize_chrome_devtools_args(content):
                     return content
                 if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
                     return content
+                remote_flags = (
+                    "--browserUrl",
+                    "--browser-url",
+                    "--wsEndpoint",
+                    "--ws-endpoint",
+                    "--autoConnect",
+                    "--auto-connect",
+                )
+                if any(
+                    arg in remote_flags or any(arg.startswith(f"{flag}=") for flag in remote_flags)
+                    for arg in args
+                ):
+                    return content
                 managed = {"--experimentalPageIdRouting", "--pageIdRouting", "--isolated"}
-                normalized = [
-                    arg for arg in args
-                    if arg not in managed and arg != "--headless" and not arg.startswith("--headless=")
-                ]
+                value_flags = {"--userDataDir", "--user-data-dir"}
+                normalized = []
+                skip_next = False
+                for arg in args:
+                    if skip_next:
+                        skip_next = False
+                        continue
+                    if arg in value_flags:
+                        skip_next = True
+                        continue
+                    if (
+                        arg in managed
+                        or arg == "--headless"
+                        or arg.startswith("--headless=")
+                        or any(arg.startswith(f"{flag}=") for flag in value_flags)
+                    ):
+                        continue
+                    normalized.append(arg)
                 normalized.extend(("--headless", "--pageIdRouting", "--isolated"))
                 replacement = json.dumps(normalized, ensure_ascii=False)
                 return content[:array_start] + replacement + content[index + 1:]

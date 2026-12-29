@@ -101,20 +101,26 @@ merge_plugin_mcp_servers() {
 
 apply_chrome_devtools_profile() {
   local servers_json="$1"
+  local os_name="${DEVKIT_OS_NAME:-$(uname -s)}"
+  local extra_args="[]"
+  if [ "$os_name" = "Linux" ]; then
+    extra_args='["--chromeArg=--no-sandbox"]'
+  fi
 
-  echo "$servers_json" | jq '
+  echo "$servers_json" | jq --argjson extra "$extra_args" '
     if .["chrome-devtools"].command == "npx"
       and ((.["chrome-devtools"].args // []) | index("chrome-devtools-mcp@latest"))
       and ((.["chrome-devtools"].args // []) | all(. == "-y" or . == "chrome-devtools-mcp@latest"
-        or . == "--headless" or . == "--pageIdRouting" or . == "--experimentalPageIdRouting" or . == "--isolated"))
+        or . == "--headless" or . == "--pageIdRouting" or . == "--experimentalPageIdRouting"
+        or . == "--isolated" or . == "--chromeArg=--no-sandbox"))
     then
-      .["chrome-devtools"].args = [
+      .["chrome-devtools"].args = ([
         "-y",
         "chrome-devtools-mcp@latest",
         "--headless",
         "--pageIdRouting",
         "--isolated"
-      ]
+      ] + $extra)
     else
       .
     end
