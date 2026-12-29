@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BASE_URL = "https://api.typesafe.ai"
-DEFAULT_MODEL = "jev-latest"
+DEFAULT_MODEL = "jev-1.16.0"
 DEFAULT_KEY_FILE = Path.home() / ".config/jev/typesafe-key"
 USAGE_LOG = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "jev/usage.jsonl"
 PRICE_PER_MTOK = 0.042
