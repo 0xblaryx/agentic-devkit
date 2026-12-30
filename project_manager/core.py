@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from . import resources
 
 
+DEVKIT_ROOT = str(Path(__file__).resolve().parent.parent)
 CONFIG_PATH = Path(os.environ.get("DEVKIT_PROJECTS_CONFIG", Path(__file__).resolve().parent.parent / "projects.json")).expanduser()
 STATE_PATH = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "agentic-devkit/projects"
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -107,6 +108,7 @@ def load_config(path=CONFIG_PATH):
                 raise ProjectError(f"Invalid startup budget for {identifier}/{sid}")
             if not isinstance(service.get("argv"), list) or not service["argv"] or not all(isinstance(arg, str) for arg in service["argv"]):
                 raise ProjectError(f"Service {identifier}/{sid} needs an argv list")
+            service["argv"] = [arg.replace("{devkit_root}", DEVKIT_ROOT) for arg in service["argv"]]
             if not isinstance(service.get("cwd", "."), str):
                 raise ProjectError(f"Invalid working directory for {identifier}/{sid}")
             service["cwd"] = str((root / service.get("cwd", ".")).resolve())
@@ -150,9 +152,10 @@ def load_config(path=CONFIG_PATH):
             raise ProjectError(f"Invalid profile env file for {identifier}")
         if not isinstance(project.get("profile_hooks", []), list):
             raise ProjectError(f"Invalid profile hooks for {identifier}")
-        for argv in project.get("profile_hooks", []):
+        for index, argv in enumerate(project.get("profile_hooks", [])):
             if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
                 raise ProjectError(f"Invalid profile hook for {identifier}")
+            project["profile_hooks"][index] = [arg.replace("{devkit_root}", DEVKIT_ROOT) for arg in argv]
     ranges = []
     for project in projects:
         for source in project.get("_worktree_sources", []):
@@ -331,7 +334,7 @@ def _render_worktree(value, settings, slot):
             if offset >= settings["slot_size"]:
                 raise ProjectError(f"Worktree port offset {offset} exceeds slot size")
             return str(settings["port_base"] + slot * settings["slot_size"] + offset)
-        return PORT_TOKEN.sub(replace, value)
+        return PORT_TOKEN.sub(replace, value).replace("{devkit_root}", DEVKIT_ROOT)
     if isinstance(value, list):
         return [_render_worktree(item, settings, slot) for item in value]
     if isinstance(value, dict):
@@ -475,7 +478,7 @@ def _prepare_worktree(project):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(source, target_is_directory=source.is_dir())
 
-    for argv in settings.get("setup", []):
+    for argv in project.get("setup", settings.get("setup", [])):
         try:
             result = subprocess.run(argv, cwd=worktree_root, capture_output=True, text=True, timeout=300, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:

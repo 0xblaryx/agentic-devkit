@@ -22,7 +22,7 @@ The dashboard binds to `127.0.0.1:41790`. Open `http://127.0.0.1:41790` on the s
 
 On macOS with Herd, `herd proxy agentic-devkit http://127.0.0.1:41790` gives the dashboard `http://agentic-devkit.test` without editing `/etc/hosts`. Start the dashboard with `bin/devkit-projects ui --origin http://agentic-devkit.test` so its host and origin checks accept that address. Herd's proxy does not start the dashboard; a user LaunchAgent can run that command at login if desired. Set a stable Node path in that agent's `PATH` when project commands use `pnpm` or `fnm`; launchd does not inherit the shell's `PATH`. The dashboard still listens only on loopback. Remove the proxy with `herd unproxy agentic-devkit`.
 
-Each `projects` entry has an `id`, `name`, checkout `root`, and one or more `services`. A service has an `id`, an argument array `argv`, optional relative `cwd`, optional environment overrides `env`, reserved `ports`, and readiness `checks`. Checks support `{"type":"tcp","host":"127.0.0.1","port":3000}` and `{"type":"http","url":"http://example.test"}`; an optional `id` names the status chip. HTTP checks accept 2xx and 3xx responses by default. For an application that deliberately returns another status at the checked URL, add `"allow_statuses":[404]` to that check. `external` uses the same check shape for services supplied by Herd or another manager. `links` maps button labels to URLs. Commands run directly from argument arrays without a shell. Store secrets in each application's existing `.env`, not in this config.
+Each `projects` entry has an `id`, `name`, checkout `root`, and one or more `services`. A service has an `id`, an argument array `argv`, optional relative `cwd`, optional environment overrides `env`, reserved `ports`, and readiness `checks`. Command arrays (`argv`, `profile_hooks`, and worktree `setup`) expand `{devkit_root}` to the active toolkit directory so helper paths such as `{devkit_root}/bin/devkit-firebat-site` or `{devkit_root}/bin/devkit-herd-site` never break when the clone moves. Checks support `{"type":"tcp","host":"127.0.0.1","port":3000}` and `{"type":"http","url":"http://example.test"}`; an optional `id` names the status chip. HTTP checks accept 2xx and 3xx responses by default. For an application that deliberately returns another status at the checked URL, add `"allow_statuses":[404]` to that check. `external` uses the same check shape for services supplied by Herd or another manager. `links` maps button labels to URLs. Commands run directly from argument arrays without a shell. Store secrets in each application's existing `.env`, not in this config.
 
 Commands inherit the dashboard or MCP process's runtime environment. A version file such as `.nvmrc` does not select Node by itself for background launches. On a machine with fnm, use an `argv` such as `["fnm", "exec", "--", "corepack", "pnpm", "dev"]` to follow the project's version file.
 
@@ -132,20 +132,23 @@ routed by the application. In worktree templates, profile links can use `{portN}
 Worktree templates inherit the parent project's `profile_env_file`, `profiles`, and
 `profile_hooks`. When a checkout relies on ignored local files, the template can
 prepare them on first start. `env_source` copies a source environment file from
-the registered repository into the worktree, and `shared_paths` creates symlinks
+the registered repository into the worktree, `env_overrides` updates specific
+slot-dependent keys (supporting `{port0}`, `{port1}`, ...) in that private
+worktree `.env` on every start (keeping secrets intact), and `shared_paths` creates symlinks
 for reusable dependency directories such as `node_modules`. Composer `vendor`
 should be installed per checkout because its generated autoload metadata contains
 absolute source paths. The manager removes a stale worktree `vendor` symlink to the
 source checkout and never creates a shared `vendor` symlink for a Composer project.
-`setup` runs configured idempotent argument arrays in the worktree before its
-services start, which is useful for dependency installation that must rebuild
-checkout-specific metadata.
+`setup` runs configured idempotent argument arrays (supporting `{devkit_root}` and
+`{portN}`) in the worktree before its services start, which is useful for dependency
+installation that must rebuild checkout-specific metadata.
 
 ```json
 "worktrees": {
   "env_source": ".env",
+  "env_overrides": {"APP_URL": "http://my-app-wt{port0}.test"},
   "shared_paths": ["node_modules"],
-  "setup": [["composer", "install", "--no-interaction", "--prefer-dist"]],
+  "setup": [["{devkit_root}/bin/devkit-firebat-site", "prepare"]],
   "services": []
 }
 ```

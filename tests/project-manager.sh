@@ -711,6 +711,50 @@ class ProjectManagerTest(unittest.TestCase):
         finally:
             core.stop(child)
 
+    def test_devkit_root_placeholder_expands_in_main_and_worktree_commands(self):
+        repo = self.root / "repo-dk"
+        wt = self.root / "repo-dk-wt"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.test"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / "README.md").write_text("ok\n")
+        subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "feat", str(wt)], check=True)
+        base = self.free_port()
+        while base > 65000:
+            base = self.free_port()
+        marker = wt / "setup-ran.txt"
+        cfg = {
+            "version": 1,
+            "projects": [{
+                "id": "dk", "name": "DK", "root": str(repo),
+                "services": [{"id": "web", "argv": [sys.executable, "-c", "print('{devkit_root}')"],
+                              "ports": [self.port], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": self.port}]}],
+                "worktrees": {
+                    "port_base": base, "slot_size": 1, "slots": 1,
+                    "setup": [[sys.executable, "-c", f"from pathlib import Path; Path({str(marker)!r}).write_text('{{devkit_root}}')"]],
+                    "services": [{"id": "web", "argv": [sys.executable, "-m", "http.server", "{port0}", "--bind", "127.0.0.1"],
+                                  "env": {"TOOL": "{devkit_root}/bin/devkit-projects"},
+                                  "ports": ["{port0}"], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": "{port0}"}]}],
+                },
+            }],
+        }
+        cfg_path = self.root / "dk-projects.json"
+        cfg_path.write_text(json.dumps(cfg))
+        projects = core.load_config(cfg_path)
+        parent = core.find_project(projects, "dk")
+        self.assertEqual(parent["services"][0]["argv"][2], f"print('{core.DEVKIT_ROOT}')")
+        child = next(p for p in projects if p.get("parent_id") == "dk")
+        try:
+            started = core.start(child, timeout=5)
+            self.assertEqual(started["state"], "running")
+            self.assertEqual(marker.read_text(), core.DEVKIT_ROOT)
+            self.assertEqual(child["services"][0]["env"]["TOOL"], f"{core.DEVKIT_ROOT}/bin/devkit-projects")
+        finally:
+            core.stop(child)
+
 
 unittest.main(verbosity=2)
 PY
