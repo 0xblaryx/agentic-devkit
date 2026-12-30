@@ -81,6 +81,16 @@ class IdleTests(unittest.TestCase):
         self.sample()
         core._stop_locked.assert_not_called()
 
+    def test_skips_locked_project_and_tracks_preview_mode(self):
+        self.project["modes"] = {"preview": {"services": [dict(id="preview_web", ports=[8080])]}}
+        with core._locked(self.project):
+            self.assertEqual(self.sample(), {})
+        preview_owner = dict(pid=77, birth="pstart", mode="preview")
+        with patch.object(core, "_owned", side_effect=lambda _, s: preview_owner if s["id"] == "preview_web" else None):
+            self.quiet(130)
+            self.sample()
+            core._stop_locked.assert_called_once_with(self.project)
+
 
 class ConnectionTests(unittest.TestCase):
     def test_internal_and_external(self):

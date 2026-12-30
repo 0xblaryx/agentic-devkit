@@ -5,10 +5,12 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -21,10 +23,12 @@ from . import resources
 
 DEVKIT_ROOT = str(Path(__file__).resolve().parent.parent)
 CONFIG_PATH = Path(os.environ.get("DEVKIT_PROJECTS_CONFIG", Path(__file__).resolve().parent.parent / "projects.json")).expanduser()
-STATE_PATH = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "agentic-devkit/projects"
+STATE_PATH = Path(os.environ.get("DEVKIT_PROJECTS_STATE_DIR") or (Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "agentic-devkit/projects")).expanduser()
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]*$")
 PROFILE_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
+SUPPORTED_MODES = ("dev", "preview")
+RESERVED_SERVICE_IDS = {"build"}
 SECRET = re.compile(r'''(?i)(["']?\b[a-z0-9_-]*(?:password|token|secret|(?:api|app|private|access)[_-]?key|authorization|cookie|database[_-]?url|redis[_-]?url|dsn)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}]+)''')
 AUTHORIZATION = re.compile(r"(?i)(\bAuthorization\s*[:=]\s*)[^\r\n]+")
 BEARER = re.compile(r"(?i)\bBearer\s+[^\s,}\]]+")
@@ -57,6 +61,108 @@ def _valid_links(links):
         isinstance(label, str) and isinstance(url, str) and urlsplit(url).scheme in ("http", "https")
         for label, url in links.items()
     )
+
+
+def _validate_memory_max(value, label):
+    if value is not None and (type(value) is not int or value < 64):
+        raise ProjectError(f"Invalid memory_max_mib for {label}, minimum 64 MiB")
+
+
+def _validate_service(identifier, service, root, guard, service_ids, mode_ports, global_ports):
+    if not isinstance(service, dict):
+        raise ProjectError(f"Invalid service in {identifier}")
+    sid = service.get("id")
+    if not isinstance(sid, str) or not IDENTIFIER.fullmatch(sid) or sid in RESERVED_SERVICE_IDS or sid in service_ids or (identifier == "worktree" and sid == "slots"):
+        raise ProjectError(f"Invalid or repeated service ID in {identifier}: {sid}")
+    service_ids.add(sid)
+    if guard and (type(service.get("startup_mib", 256)) is not int or service.get("startup_mib", 256) <= 0):
+        raise ProjectError(f"Invalid startup budget for {identifier}/{sid}")
+    _validate_memory_max(service.get("memory_max_mib"), f"{identifier}/{sid}")
+    if not isinstance(service.get("argv"), list) or not service["argv"] or not all(isinstance(arg, str) for arg in service["argv"]):
+        raise ProjectError(f"Service {identifier}/{sid} needs an argv list")
+    service["argv"] = [arg.replace("{devkit_root}", DEVKIT_ROOT) for arg in service["argv"]]
+    if not isinstance(service.get("cwd", "."), str):
+        raise ProjectError(f"Invalid working directory for {identifier}/{sid}")
+    service["cwd"] = str((root / service.get("cwd", ".")).resolve())
+    if not Path(service["cwd"]).is_dir():
+        raise ProjectError(f"Missing working directory for {identifier}/{sid}")
+    if not isinstance(service.get("ports", []), list):
+        raise ProjectError(f"Invalid ports for {identifier}/{sid}")
+    for port in service.get("ports", []):
+        if type(port) is not int or not 0 < port < 65536 or port in mode_ports or port in global_ports:
+            raise ProjectError(f"Invalid or repeated managed port: {port}")
+        mode_ports.add(port)
+    if not isinstance(service.get("env", {}), dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in service.get("env", {}).items()):
+        raise ProjectError(f"Invalid environment overrides for {identifier}/{sid}")
+    if not isinstance(service.get("checks", []), list):
+        raise ProjectError(f"Invalid checks for {identifier}/{sid}")
+    for check in service.get("checks", []):
+        _validate_check(check)
+
+
+def _validate_build_step(identifier, mode_name, step, root, step_ids):
+    if not isinstance(step, dict):
+        raise ProjectError(f"Invalid build step in {identifier}/{mode_name}")
+    step_id = step.get("id")
+    if not isinstance(step_id, str) or not IDENTIFIER.fullmatch(step_id) or step_id in step_ids:
+        raise ProjectError(f"Invalid or repeated build step ID in {identifier}/{mode_name}: {step_id}")
+    step_ids.add(step_id)
+    if not isinstance(step.get("argv"), list) or not step["argv"] or not all(isinstance(arg, str) for arg in step["argv"]):
+        raise ProjectError(f"Build step {identifier}/{mode_name}/{step_id} needs an argv list")
+    step["argv"] = [arg.replace("{devkit_root}", DEVKIT_ROOT) for arg in step["argv"]]
+    if not isinstance(step.get("cwd", "."), str):
+        raise ProjectError(f"Invalid working directory for build step {identifier}/{mode_name}/{step_id}")
+    step["cwd"] = str((root / step.get("cwd", ".")).resolve())
+    if not Path(step["cwd"]).is_dir():
+        raise ProjectError(f"Missing working directory for build step {identifier}/{mode_name}/{step_id}")
+    if not isinstance(step.get("env", {}), dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in step.get("env", {}).items()):
+        raise ProjectError(f"Invalid environment overrides for build step {identifier}/{mode_name}/{step_id}")
+    _validate_memory_max(step.get("memory_max_mib"), f"{identifier}/{mode_name}/{step_id}")
+    timeout = step.get("timeout_seconds", 300)
+    if type(timeout) is not int or timeout <= 0:
+        raise ProjectError(f"Invalid timeout_seconds for build step {identifier}/{mode_name}/{step_id}")
+
+
+def _validate_modes(identifier, modes, root, guard, global_ports, project_ports):
+    if not isinstance(modes, dict):
+        raise ProjectError(f"Invalid modes for {identifier}")
+    for mode_name, mode_cfg in modes.items():
+        if mode_name != "preview" or not isinstance(mode_cfg, dict):
+            raise ProjectError(f"Invalid mode in {identifier}: {mode_name}")
+        if not isinstance(mode_cfg.get("services"), list) or not mode_cfg["services"]:
+            raise ProjectError(f"Mode {identifier}/{mode_name} needs services")
+        mode_service_ids = set()
+        mode_ports = set()
+        for service in mode_cfg["services"]:
+            _validate_service(identifier, service, root, guard, mode_service_ids, mode_ports, global_ports)
+        project_ports.update(mode_ports)
+        build_steps = mode_cfg.get("build", [])
+        if not isinstance(build_steps, list):
+            raise ProjectError(f"Invalid build steps for {identifier}/{mode_name}")
+        step_ids = set()
+        for step in build_steps:
+            _validate_build_step(identifier, mode_name, step, root, step_ids)
+        if "build_startup_mib" in mode_cfg:
+            val = mode_cfg["build_startup_mib"]
+            if type(val) is not int or val <= 0:
+                raise ProjectError(f"Invalid build_startup_mib for {identifier}/{mode_name}")
+        outputs = mode_cfg.get("outputs", [])
+        if not isinstance(outputs, list) or any(
+            not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts
+            for rel in outputs
+        ):
+            raise ProjectError(f"Invalid outputs for {identifier}/{mode_name}")
+        env_files = mode_cfg.get("env_files", [])
+        if not isinstance(env_files, list) or any(
+            not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts
+            for rel in env_files
+        ):
+            raise ProjectError(f"Invalid env_files for {identifier}/{mode_name}")
+        env_keys = mode_cfg.get("env_keys", [])
+        if not isinstance(env_keys, list) or any(not isinstance(k, str) or not ENV_KEY.fullmatch(k) for k in env_keys):
+            raise ProjectError(f"Invalid env_keys for {identifier}/{mode_name}")
+        if not _valid_links(mode_cfg.get("links", {})):
+            raise ProjectError(f"Invalid links for {identifier}/{mode_name}")
 
 
 def load_config(path=CONFIG_PATH):
@@ -94,38 +200,16 @@ def load_config(path=CONFIG_PATH):
         if not root.is_dir():
             raise ProjectError(f"Missing project directory for {identifier}: {root}")
         project["root"] = str(root.resolve())
-        if not isinstance(project.get("services"), list) or (not project["services"] and not (project.get("parent_id") and project.get("slot") is None)):
+        unassigned_worktree = bool(project.get("parent_id") and project.get("slot") is None)
+        if not isinstance(project.get("services"), list) or (not project["services"] and not unassigned_worktree):
             raise ProjectError(f"Project {identifier} needs services")
         service_ids = set()
+        project_ports = set()
         for service in project["services"]:
-            if not isinstance(service, dict):
-                raise ProjectError(f"Invalid service in {identifier}")
-            sid = service.get("id")
-            if not isinstance(sid, str) or not IDENTIFIER.fullmatch(sid) or sid in service_ids:
-                raise ProjectError(f"Invalid or repeated service ID in {identifier}: {sid}")
-            service_ids.add(sid)
-            if guard and (type(service.get("startup_mib", 256)) is not int or service.get("startup_mib", 256) <= 0):
-                raise ProjectError(f"Invalid startup budget for {identifier}/{sid}")
-            if not isinstance(service.get("argv"), list) or not service["argv"] or not all(isinstance(arg, str) for arg in service["argv"]):
-                raise ProjectError(f"Service {identifier}/{sid} needs an argv list")
-            service["argv"] = [arg.replace("{devkit_root}", DEVKIT_ROOT) for arg in service["argv"]]
-            if not isinstance(service.get("cwd", "."), str):
-                raise ProjectError(f"Invalid working directory for {identifier}/{sid}")
-            service["cwd"] = str((root / service.get("cwd", ".")).resolve())
-            if not Path(service["cwd"]).is_dir():
-                raise ProjectError(f"Missing working directory for {identifier}/{sid}")
-            if not isinstance(service.get("ports", []), list):
-                raise ProjectError(f"Invalid ports for {identifier}/{sid}")
-            for port in service.get("ports", []):
-                if not isinstance(port, int) or not 0 < port < 65536 or port in ports:
-                    raise ProjectError(f"Invalid or repeated managed port: {port}")
-                ports.add(port)
-            if not isinstance(service.get("env", {}), dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in service.get("env", {}).items()):
-                raise ProjectError(f"Invalid environment overrides for {identifier}/{sid}")
-            if not isinstance(service.get("checks", []), list):
-                raise ProjectError(f"Invalid checks for {identifier}/{sid}")
-            for check in service.get("checks", []):
-                _validate_check(check)
+            _validate_service(identifier, service, root, guard, service_ids, project_ports, ports)
+        if not unassigned_worktree and "modes" in project:
+            _validate_modes(identifier, project["modes"], root, guard, ports, project_ports)
+        ports.update(project_ports)
         if not isinstance(project.get("external", []), list):
             raise ProjectError(f"Invalid external checks for {identifier}")
         for check in project.get("external", []):
@@ -162,7 +246,7 @@ def load_config(path=CONFIG_PATH):
             settings = source["settings"]
             start = settings["port_base"]
             end = start + settings["slots"] * settings["slot_size"]
-            base_ports = (port for parent in projects if not parent.get("parent_id") for service in parent["services"] for port in service.get("ports", []))
+            base_ports = (port for parent in projects if not parent.get("parent_id") for service in _all_mode_services(parent) for port in service.get("ports", []))
             if any(start <= port < end for port in base_ports) or any(start < other_end and other_start < end for other_start, other_end in ranges):
                 raise ProjectError(f"Reserved worktree ports overlap in {project['id']}")
             ranges.append((start, end))
@@ -259,6 +343,29 @@ def _worktree_settings(project, settings):
             match = PORT_TOKEN.fullmatch(str(port))
             if not match or int(match.group(1)) >= settings["slot_size"]:
                 raise ProjectError(f"Worktree managed ports must use a slot offset in {project['id']}")
+    modes = settings.get("modes")
+    if modes is not None:
+        if not isinstance(modes, dict):
+            raise ProjectError(f"Invalid worktree modes for {project['id']}")
+        for mode_name, mode_cfg in modes.items():
+            if mode_name != "preview" or not isinstance(mode_cfg, dict) or not isinstance(mode_cfg.get("services"), list) or not mode_cfg["services"]:
+                raise ProjectError(f"Invalid worktree mode {mode_name} for {project['id']}")
+            for service in mode_cfg["services"]:
+                if not isinstance(service, dict) or not isinstance(service.get("ports"), list) or not service["ports"]:
+                    raise ProjectError(f"Worktree mode services need managed ports for {project['id']}")
+                for port in service["ports"]:
+                    match = PORT_TOKEN.fullmatch(str(port))
+                    if not match or int(match.group(1)) >= settings["slot_size"]:
+                        raise ProjectError(f"Worktree managed ports must use a slot offset in {project['id']}")
+            build_steps = mode_cfg.get("build", [])
+            if not isinstance(build_steps, list) or any(not isinstance(step, dict) for step in build_steps):
+                raise ProjectError(f"Invalid worktree build steps for {project['id']}/{mode_name}")
+            outputs = mode_cfg.get("outputs", [])
+            if not isinstance(outputs, list) or any(
+                not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts
+                for rel in outputs
+            ):
+                raise ProjectError(f"Invalid worktree mode outputs for {project['id']}/{mode_name}")
     env_source = settings.get("env_source")
     if env_source is not None and (
         not isinstance(env_source, str)
@@ -342,17 +449,25 @@ def _render_worktree(value, settings, slot):
     return value
 
 
+def _normalize_worktree_services(root, services):
+    for service in services:
+        service["ports"] = [int(port) for port in service.get("ports", [])]
+        service["cwd"] = str((Path(root) / service.get("cwd", ".")).resolve())
+        for check in service.get("checks", []):
+            if check.get("type") == "tcp":
+                check["port"] = int(check["port"])
+
+
 def _materialize_worktree(project, slot):
     settings = project["_worktree_template"]
     values = _render_worktree({key: value for key, value in settings.items() if key not in ("port_base", "slot_size", "slots", "id", "name", "root", "parent_id", "branch", "slot")}, settings, slot)
     project.update(values)
     project["slot"] = slot
-    for service in project["services"]:
-        service["ports"] = [int(port) for port in service.get("ports", [])]
-        service["cwd"] = str((Path(project["root"]) / service.get("cwd", ".")).resolve())
-        for check in service.get("checks", []):
-            if check.get("type") == "tcp":
-                check["port"] = int(check["port"])
+    _normalize_worktree_services(project["root"], project["services"])
+    for mode_cfg in project.get("modes", {}).values():
+        _normalize_worktree_services(project["root"], mode_cfg.get("services", []))
+        for step in mode_cfg.get("build", []):
+            step["cwd"] = str((Path(project["root"]) / step.get("cwd", ".")).resolve())
     for check in project.get("external", []):
         if check.get("type") == "tcp":
             check["port"] = int(check["port"])
@@ -420,14 +535,16 @@ def _detach_shared_worktree_env(project):
     return source, raw_target
 
 
-def _prepare_worktree(project):
+def _prepare_worktree(project, services=None):
     settings = project["_worktree_template"]
     worktree_root = Path(project["root"])
     if worktree_root.is_symlink() or not worktree_root.is_dir():
         raise ProjectError(f"Worktree directory no longer exists for {project['id']}: {worktree_root}")
     worktree_root = worktree_root.resolve()
+    admit_services = services if services is not None else project["services"]
     if settings.get("setup") and project.get("_guard"):
-        _admit(project, project["services"])
+        setup_demand = settings.get("setup_startup_mib", max(sum(s.get("startup_mib", 256) for s in admit_services), 1024))
+        _admit(project, admit_services, demand_mib=setup_demand)
     source_root = Path(project["_worktree_source_root"]).resolve()
     composer_project = (source_root / "composer.json").is_file() or (worktree_root / "composer.json").is_file()
 
@@ -478,14 +595,19 @@ def _prepare_worktree(project):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(source, target_is_directory=source.is_dir())
 
-    for argv in project.get("setup", settings.get("setup", [])):
-        try:
-            result = subprocess.run(argv, cwd=worktree_root, capture_output=True, text=True, timeout=300, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise ProjectError(f"Worktree setup failed for {project['id']}: {error}") from error
-        if result.returncode:
-            detail = redact((result.stderr or result.stdout)[-500:]).strip()
-            raise ProjectError(f"Worktree setup failed for {project['id']}: {detail}")
+    setup_mem_max = settings.get("setup_memory_max_mib", 2048) if project.get("_guard") else None
+    for index, argv in enumerate(project.get("setup", settings.get("setup", []))):
+        if project.get("_guard"):
+            _run_bounded_command(project, f"setup-{index}", argv, str(worktree_root), {}, _build_log_path(project),
+                                 timeout_seconds=300, memory_max_mib=setup_mem_max, mode=None, label="Worktree setup")
+        else:
+            try:
+                result = subprocess.run(argv, cwd=worktree_root, capture_output=True, text=True, timeout=300, check=False)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise ProjectError(f"Worktree setup failed for {project['id']}: {error}") from error
+            if result.returncode:
+                detail = redact((result.stderr or result.stdout)[-500:]).strip()
+                raise ProjectError(f"Worktree setup failed for {project['id']}: {detail}")
 
 
 def _discover_worktrees(parents):
@@ -524,14 +646,49 @@ def _discover_worktrees(parents):
     return children
 
 
+def _worktree_template_services(settings):
+    services = list(settings.get("services", []))
+    seen = {s.get("id") for s in services}
+    for mode_cfg in settings.get("modes", {}).values():
+        for service in mode_cfg.get("services", []):
+            if service.get("id") not in seen:
+                services.append(service)
+                seen.add(service.get("id"))
+    return services
+
+
 def _worktree_slot_ports(settings, slot):
-    services = _render_worktree(settings["services"], settings, slot)
-    return [int(port) for service in services for port in service.get("ports", [])]
+    ports = []
+    for service in _render_worktree(settings["services"], settings, slot):
+        ports.extend(int(port) for port in service.get("ports", []))
+    for mode_cfg in settings.get("modes", {}).values():
+        for service in _render_worktree(mode_cfg.get("services", []), settings, slot):
+            ports.extend(int(port) for port in service.get("ports", []))
+    return sorted(set(ports))
 
 
 def _worktree_slot_running(parent_id, path, settings):
     identifier = _worktree_id(parent_id, path)
-    return any(_owned({"id": identifier}, service) for service in settings["services"])
+    stub = {"id": identifier}
+    if _active_build(stub):
+        return True
+    return any(_owned(stub, service) for service in _worktree_template_services(settings))
+
+
+def _validate_materialized_worktree(project):
+    root = Path(project["root"]).resolve()
+    guard = project.get("_guard")
+    identifier = project["id"]
+    service_ids = set()
+    project_ports = set()
+    for service in project.get("services", []):
+        _validate_service(identifier, service, root, guard, service_ids, project_ports, set())
+    if "modes" in project:
+        _validate_modes(identifier, project["modes"], root, guard, set(), project_ports)
+    for check in project.get("external", []):
+        _validate_check(check)
+    if not _valid_links(project.get("links", {})):
+        raise ProjectError(f"Invalid links for {identifier}")
 
 
 def _assign_worktree_slot(project):
@@ -551,18 +708,25 @@ def _assign_worktree_slot(project):
             choices += [(entry["slot"], old_path) for old_path, entry in sorted(assignments.items(), key=lambda item: item[1].get("used", 0))
                         if entry.get("pending_until", 0) < time.time() and not _worktree_slot_running(parent_id, old_path, settings)]
             slot = None
+            evict_path = None
             for candidate, old_path in choices:
                 if not any(_port_busy(port) for port in _worktree_slot_ports(settings, candidate)):
                     slot = candidate
-                    if old_path:
-                        del assignments[old_path]
+                    evict_path = old_path
                     break
             if slot is None:
                 raise ProjectError(f"No free worktree port slots for {parent_id}")
+            # Validate materialized worktree BEFORE mutating or evicting registry entries (M5)
+            probe = copy.deepcopy(project)
+            _materialize_worktree(probe, slot)
+            _validate_materialized_worktree(probe)
+            if evict_path:
+                del assignments[evict_path]
         assignments[path] = {"slot": slot, "used": time.time(), "pending_until": time.time() + 120}
         _write_worktree_registry(registry)
     if project.get("slot") != slot:
         _materialize_worktree(project, slot)
+        _validate_materialized_worktree(project)
 
 
 def _clear_worktree_pending(project):
@@ -627,7 +791,7 @@ def remove_worktree(project, parent, confirmation=None):
         with _locked(project):
             registry = _worktree_registry()
             entry = registry.get(project["_worktree_registry_key"], {}).get(project["root"], {})
-            if entry.get("pending_until", 0) > time.time() or any(_owned(project, service) for service in project["services"]):
+            if entry.get("pending_until", 0) > time.time() or _project_is_busy(project):
                 raise ProjectError("Stop this worktree before deleting it")
             flags = worktree_flags(project)
             if flags["detached"] and flags["unpushed"]:
@@ -652,6 +816,75 @@ def _state_file(project, service):
     return STATE_PATH / f"{project['id']}-{service['id']}.json"
 
 
+def _build_log_path(project):
+    return STATE_PATH / f".build-{project['id']}.log"
+
+
+def _building_path(project):
+    return STATE_PATH / f".building-{project['id']}.json"
+
+
+def _stamp_path(project, mode):
+    return STATE_PATH / f".stamp-{project['id']}-{mode}.json"
+
+
+def _available_modes(project):
+    configured = project.get("modes")
+    if configured is None and project.get("_worktree_template"):
+        configured = project["_worktree_template"].get("modes")
+    configured = configured or {}
+    return ["dev"] + [name for name in ("preview",) if name in configured]
+
+
+def _mode_services(project, mode="dev"):
+    if mode == "dev":
+        return project["services"]
+    mode_cfg = project.get("modes", {}).get(mode)
+    if not mode_cfg:
+        raise ProjectError(f"Mode '{mode}' is not configured for {project['id']}")
+    return mode_cfg["services"]
+
+
+def _all_mode_services(project):
+    services = list(project.get("services", []))
+    for mode_cfg in project.get("modes", {}).values():
+        services.extend(mode_cfg.get("services", []))
+    return services
+
+
+def _all_services(project):
+    services = list(project.get("services", []))
+    seen = {service["id"] for service in services}
+    for mode_cfg in project.get("modes", {}).values():
+        for service in mode_cfg.get("services", []):
+            if service["id"] not in seen:
+                services.append(service)
+                seen.add(service["id"])
+    return services
+
+
+def _reap_spawned():
+    for pid, proc in list(SPAWNED.items()):
+        if proc.poll() is not None:
+            SPAWNED.pop(pid, None)
+
+
+def _atomic_write_new(path, data, mode=0o600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temp = tempfile.mkstemp(prefix=".devkit-projects-", dir=path.parent)
+    try:
+        os.fchmod(descriptor, mode)
+        with os.fdopen(descriptor, "wb") as handle:
+            descriptor = None
+            handle.write(data)
+        os.replace(temp, path)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
 @contextlib.contextmanager
 def _locked(project):
     STATE_PATH.mkdir(parents=True, exist_ok=True)
@@ -661,20 +894,112 @@ def _locked(project):
         yield
 
 
+@contextlib.contextmanager
+def _try_locked(project):
+    STATE_PATH.mkdir(parents=True, exist_ok=True)
+    STATE_PATH.chmod(0o700)
+    with (STATE_PATH / f"{project['id']}.lock").open("a+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
 def _birth(pid):
     result = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def _owned(project, service):
+    _reap_spawned()
     try:
         state = json.loads(_state_file(project, service).read_text())
+        if not isinstance(state, dict):
+            return None
+        if state.get("project") not in (None, project["id"]) or state.get("service") not in (None, service["id"]):
+            return None
         pid = state["pid"]
         if _birth(pid) == state["birth"] and os.getpgid(pid) == pid:
             return state
+        if state.get("scope") and resources.scope_active(state["scope"]):
+            return dict(state, orphaned_scope=True)
     except (OSError, ValueError, KeyError, ProcessLookupError):
         pass
     return None
+
+
+def _read_build_record(project):
+    path = _building_path(project)
+    try:
+        state = json.loads(path.read_text())
+        if isinstance(state, dict) and state.get("project") == project["id"]:
+            return state
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _active_build(project):
+    state = _read_build_record(project)
+    if not state:
+        return None
+    if state.get("phase") == "failed":
+        if state.get("scope") and resources.scope_active(state["scope"]):
+            return state
+        return None
+    pid = state.get("pid")
+    if isinstance(pid, int) and state.get("birth") and _birth(pid) == state["birth"]:
+        return state
+    if state.get("scope") and resources.scope_active(state["scope"]):
+        return state
+    current = _read_build_record(project)
+    if current and current.get("op_id") == state.get("op_id") and current.get("phase") != "failed":
+        _building_path(project).unlink(missing_ok=True)
+    return None
+
+
+def _failed_build(project):
+    state = _read_build_record(project)
+    return state if state and state.get("phase") == "failed" else None
+
+
+def _clear_build_record(project, op_id=None):
+    if op_id is not None:
+        current = _read_build_record(project)
+        if current and current.get("op_id") != op_id:
+            return
+    _building_path(project).unlink(missing_ok=True)
+
+
+def _record_build_failure(project, op_id, mode, error):
+    if not op_id:
+        return
+    current = _read_build_record(project)
+    if current and current.get("op_id") not in (None, op_id):
+        return
+    record = {"op_id": op_id, "project": project["id"], "mode": mode, "phase": "failed",
+              "error": redact(str(error))[:600], "finished_at": time.time()}
+    if current and current.get("scope") and resources.scope_active(current["scope"]):
+        record["scope"] = current["scope"]
+        record["pid"] = current.get("pid")
+        record["birth"] = current.get("birth")
+    _atomic_write_new(_building_path(project), json.dumps(record).encode(), 0o600)
+
+
+def _active_mode_and_generation(project):
+    owned = [state for service in _all_services(project) if (state := _owned(project, service))]
+    if not owned:
+        return None, None
+    chosen = next((s for s in owned if s.get("mode") not in (None, "dev")), owned[0])
+    return chosen.get("mode", "dev"), chosen.get("generation")
+
+
+def _project_is_busy(project):
+    if _active_build(project):
+        return True
+    return any(_owned(project, service) for service in _all_services(project))
 
 
 def _port_busy(port):
@@ -790,27 +1115,310 @@ def selected_profile(project):
     return None
 
 
+BUILD_ENV_KEYS = (
+    "NODE_ENV", "API_ORIGIN", "BASE_URI", "NEXT_DIST_DIR", "LINEIKA_NEXT_DIST_DIR",
+    "NEXT_OUTPUT", "NEXT_PUBLIC_API_URL", "GHOSTFLOW_API_ORIGIN",
+    "NUXT_PUBLIC_SITE_URL", "NUXT_PUBLIC_API_BASE", "NUXT_PUBLIC_API_BASE_URL",
+    "NUXT_API_PROXY_TARGET", "NUXT_ADMIN_ORIGIN",
+)
+
+
+def _file_sha256(path, *, follow_symlinks=False):
+    try:
+        if path.is_symlink() and not follow_symlinks:
+            return "symlink:" + os.readlink(path)
+        target = path.resolve() if follow_symlinks else path
+        if not target.is_file():
+            return "missing"
+        digest = hashlib.sha256()
+        with target.open("rb") as handle:
+            while chunk := handle.read(65536):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _check_executable(argv, cwd, env):
+    exe = argv[0]
+    if "/" in exe:
+        candidate = Path(exe) if Path(exe).is_absolute() else (Path(cwd) / exe)
+        if not candidate.is_file():
+            raise ProjectError(f"Executable not found: {exe}")
+        return str(candidate.resolve())
+    resolved = shutil.which(exe, path=env.get("PATH"))
+    if not resolved:
+        raise ProjectError(f"Executable not found on PATH: {exe}")
+    return resolved
+
+
+def _output_digests(project, mode_cfg):
+    outputs = mode_cfg.get("outputs", [])
+    if not outputs:
+        return {}
+    root = Path(project["root"]).resolve()
+    digests = {}
+    for rel in outputs:
+        target = (root / rel).resolve()
+        if not target.is_relative_to(root) or not target.exists():
+            return None
+        if target.is_file():
+            if target.stat().st_size == 0:
+                return None
+            file_hash = _file_sha256(target, follow_symlinks=True)
+            if not file_hash:
+                return None
+            digests[rel] = file_hash
+        elif target.is_dir():
+            if not any(target.iterdir()):
+                return None
+            digests[rel] = f"dir:{target.stat().st_mtime_ns}"
+        else:
+            return None
+    return digests
+
+
+def _outputs_present(project, mode_cfg):
+    if not mode_cfg.get("outputs"):
+        return True
+    return _output_digests(project, mode_cfg) is not None
+
+
+def _build_fingerprint(project, mode):
+    mode_cfg = project.get("modes", {}).get(mode)
+    if not mode_cfg or not mode_cfg.get("build"):
+        return None
+    root = Path(project["root"]).resolve()
+    try:
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=False)
+        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain=v1", "-z", "--untracked-files=all"], capture_output=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if head.returncode != 0 or dirty.returncode != 0:
+        return None
+    digest = hashlib.sha256()
+    digest.update(f"root={root}\nhead={head.stdout.strip()}\nprofile={selected_profile(project) or ''}\n".encode())
+    env_files = list(dict.fromkeys([project.get("profile_env_file", ".env"), *mode_cfg.get("env_files", [])]))
+    for rel_env in env_files:
+        env_path = (root / rel_env)
+        env_digest = _file_sha256(env_path, follow_symlinks=True)
+        if env_digest is None:
+            return None
+        digest.update(f"env_file:{rel_env}={env_digest}\n".encode())
+    output_paths = {Path(rel) for rel in mode_cfg.get("outputs", [])}
+    entries = dirty.stdout.split(b"\0")
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        index += 1
+        if not entry:
+            continue
+        status_code = entry[:2].decode(errors="replace")
+        rel = entry[3:].decode(errors="surrogateescape")
+        if status_code[0] in ("R", "C") and index < len(entries):
+            index += 1
+        rel_path = Path(rel)
+        if any(rel_path == out or out in rel_path.parents for out in output_paths):
+            continue
+        file_digest = _file_sha256(root / rel)
+        if file_digest is None:
+            return None
+        digest.update(f"git:{status_code}:{rel}:{file_digest}\n".encode(errors="surrogateescape"))
+    base_env = os.environ.copy()
+    tracked_keys = set(BUILD_ENV_KEYS) | set(mode_cfg.get("env_keys", []))
+    for runtime_bin in ("node", "bun"):
+        rt_path = shutil.which(runtime_bin, path=base_env.get("PATH"))
+        if rt_path:
+            try:
+                rt_stat = Path(rt_path).resolve().stat()
+                digest.update(f"rt:{runtime_bin}={rt_path}:{rt_stat.st_mtime_ns}:{rt_stat.st_size}\n".encode())
+            except OSError:
+                pass
+    for step in mode_cfg["build"]:
+        step_env = dict(base_env)
+        step_env.update(step.get("env", {}))
+        try:
+            exe_path = _check_executable(step["argv"], step["cwd"], step_env)
+            exe_stat = Path(exe_path).stat()
+            exe_sig = f"{exe_path}:{exe_stat.st_mtime_ns}:{exe_stat.st_size}"
+        except (ProjectError, OSError):
+            return None
+        effective_keys = sorted(tracked_keys | set(step.get("env", {}).keys()))
+        effective_env = [[k, step_env.get(k)] for k in effective_keys if k in step_env]
+        step_payload = json.dumps(
+            {"id": step["id"], "cwd": step["cwd"], "argv": step["argv"],
+             "env": effective_env, "exe": exe_sig},
+            sort_keys=True,
+        )
+        digest.update(step_payload.encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _build_is_cached(project, mode):
+    mode_cfg = project.get("modes", {}).get(mode)
+    if not mode_cfg or not mode_cfg.get("build"):
+        return True, None
+    if not mode_cfg.get("outputs"):
+        return False, None
+    fingerprint = _build_fingerprint(project, mode)
+    if not fingerprint:
+        return False, None
+    try:
+        stamp = json.loads(_stamp_path(project, mode).read_text())
+    except (OSError, ValueError):
+        return False, fingerprint
+    if not isinstance(stamp, dict) or stamp.get("fingerprint") != fingerprint:
+        return False, fingerprint
+    digests = _output_digests(project, mode_cfg)
+    if digests is None:
+        return False, fingerprint
+    expected = stamp.get("outputs")
+    if isinstance(expected, dict) and expected != digests:
+        return False, fingerprint
+    return True, fingerprint
+
+
+def _stop_process_and_scope(pid, scope, *, orphaned_scope=False, timeout=8):
+    if not orphaned_scope and isinstance(pid, int):
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    scope_ok = True
+    if scope:
+        scope_ok = resources.stop_scope(scope, timeout=timeout)
+    if not orphaned_scope and isinstance(pid, int):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.2)
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if scope and not scope_ok:
+        scope_ok = resources.stop_scope(scope, timeout=2)
+    return scope_ok
+
+
+def _run_bounded_command(project, step_id, argv, cwd, extra_env, log_path, *, timeout_seconds=300, memory_max_mib=None, mode=None, label="Build", op_id=None):
+    env = os.environ.copy()
+    env.update(extra_env)
+    _check_executable(argv, cwd, env)
+    unit, scope = resources.scope_unit(project["id"], step_id) if project.get("_guard") else (None, None)
+    cmd = (
+        resources.wrap(argv, memory_max_mib=memory_max_mib, unit=unit, runtime_max_sec=timeout_seconds)
+        if project.get("_guard") else argv
+    )
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("ab", buffering=0) as log:
+        log_path.chmod(0o600)
+        log.write(f"==> [{time.strftime('%Y-%m-%d %H:%M:%S')}] {label} step: {step_id}\n".encode())
+        process = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    deadline = time.monotonic() + timeout_seconds
+    timed_out = False
+    cleanup_failed_scope = None
+    step_op_id = op_id or secrets.token_hex(6)
+    try:
+        birth = _birth(process.pid)
+        building = {"op_id": step_op_id, "project": project["id"], "pid": process.pid, "birth": birth, "scope": scope,
+                    "mode": mode or "setup", "phase": "building", "step": step_id, "started_at": time.time()}
+        _atomic_write_new(_building_path(project), json.dumps(building).encode(), 0o600)
+        while True:
+            rc = process.poll()
+            if rc is not None:
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+            time.sleep(0.2)
+        if timed_out:
+            scope_ok = _stop_process_and_scope(process.pid, scope, timeout=8)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            if not scope_ok:
+                cleanup_failed_scope = scope
+                raise ProjectError(f"{label} step '{step_id}' for {project['id']} timed out after {timeout_seconds}s and scope {scope} is still active")
+            raise ProjectError(f"{label} step '{step_id}' for {project['id']} timed out after {timeout_seconds}s; inspect build logs")
+        if scope and resources.scope_active(scope):
+            if not resources.stop_scope(scope, timeout=5):
+                cleanup_failed_scope = scope
+                raise ProjectError(f"{label} step '{step_id}' for {project['id']} left active scope {scope}")
+        if rc != 0:
+            tail = _read_log_tail(log_path, lines=20)
+            raise ProjectError(f"{label} step '{step_id}' failed for {project['id']} (exit {rc}): {tail[-500:].strip()}")
+    except BaseException:
+        if process.poll() is None:
+            if not _stop_process_and_scope(process.pid, scope, timeout=5):
+                cleanup_failed_scope = scope
+        raise
+    finally:
+        if not cleanup_failed_scope and op_id is None:
+            _clear_build_record(project, step_op_id)
+
+
+def _read_log_tail(path, lines=80):
+    if not path.exists():
+        return ""
+    with path.open("rb") as handle:
+        handle.seek(max(0, path.stat().st_size - 65536))
+        return redact("\n".join(handle.read().decode(errors="replace").splitlines()[-min(lines, 200):]))
+
+
 def status(project):
+    modes = _available_modes(project)
+    building = _active_build(project)
+    failed = None if building else _failed_build(project)
     if project.get("parent_id") and project.get("slot") is None:
-        result = {"id": project["id"], "name": project["name"], "root": project["root"], "state": "stopped", "services": [], "external": [], "links": {}, "profiles": list(project.get("profiles", {})), "profile": selected_profile(project),
+        state_val = "building" if building else "failed" if failed else "stopped"
+        result = {"id": project["id"], "name": project["name"], "root": project["root"],
+                  "state": state_val, "services": [], "external": [], "links": {},
+                  "profiles": list(project.get("profiles", {})), "profile": selected_profile(project),
+                  "modes": modes, "mode": None, "generation": None,
                   "parent_id": project["parent_id"], "branch": project["branch"], "slot": None, "created_at": project.get("created_at")}
+        if building:
+            result["building"] = {"op_id": building.get("op_id"), "mode": building.get("mode"), "phase": building.get("phase", "building"), "step": building.get("step")}
+        elif failed:
+            result["building"] = {"op_id": failed.get("op_id"), "mode": failed.get("mode"), "phase": "failed", "error": failed.get("error")}
         if project.get("source"):
             result["source"] = project["source"]
         return result
+    active_mode, generation = _active_mode_and_generation(project)
+    display_mode = active_mode or (building.get("mode") if building and building.get("mode") in project.get("modes", {}) else "dev")
+    active_services = _mode_services(project, display_mode) if (display_mode == "dev" or display_mode in project.get("modes", {})) else project["services"]
     services = []
-    for service in project["services"]:
+    for service in active_services:
         owned = _owned(project, service)
         checks = [{"id": c.get("id", c.get("url", str(c.get("port")))), "ok": _check(c)} for c in service.get("checks", [])]
         busy = [port for port in service.get("ports", []) if _port_busy(port)]
-        state = "running" if owned and all(c["ok"] for c in checks) else "starting" if owned else "conflict" if busy else "stopped"
+        state = "running" if owned and not owned.get("orphaned_scope") and all(c["ok"] for c in checks) else "starting" if owned else "conflict" if busy else "stopped"
         services.append({"id": service["id"], "state": state, "checks": checks, "busy_ports": busy, "listeners": [listener for port in busy for listener in _port_listeners(port)] if not owned else [], "pid": owned["pid"] if owned else None})
     external = [{"id": c.get("id", c.get("url", str(c.get("port")))), "ok": _check(c)} for c in project.get("external", [])]
     states = {s["state"] for s in services}
-    overall = "conflict" if "conflict" in states else "stopped" if states == {"stopped"} else "running" if states == {"running"} and all(c["ok"] for c in external) else "degraded"
+    if building:
+        overall = "building"
+    elif failed and states == {"stopped"}:
+        overall = "failed"
+    else:
+        overall = "conflict" if "conflict" in states else "stopped" if states == {"stopped"} else "running" if states == {"running"} and all(c["ok"] for c in external) else "degraded"
     profiles = project.get("profiles", {})
     profile = selected_profile(project)
-    links = profiles.get(profile, {}).get("links", project.get("links", {}))
-    result = {"id": project["id"], "name": project.get("name", project["id"]), "root": project["root"], "state": overall, "services": services, "external": external, "links": links, "profiles": list(profiles), "profile": profile}
+    mode_links = project.get("modes", {}).get(display_mode, {}).get("links") if display_mode != "dev" else None
+    links = mode_links or profiles.get(profile, {}).get("links", project.get("links", {}))
+    result = {"id": project["id"], "name": project.get("name", project["id"]), "root": project["root"],
+              "state": overall, "services": services, "external": external, "links": links,
+              "profiles": list(profiles), "profile": profile,
+              "modes": modes, "mode": active_mode, "generation": generation}
+    if building:
+        result["building"] = {"op_id": building.get("op_id"), "mode": building.get("mode"), "phase": building.get("phase", "building"), "step": building.get("step")}
+    elif failed and overall == "failed":
+        result["building"] = {"op_id": failed.get("op_id"), "mode": failed.get("mode"), "phase": "failed", "error": failed.get("error")}
     if project.get("parent_id"):
         result.update(parent_id=project["parent_id"], branch=project["branch"], slot=project["slot"], created_at=project.get("created_at"))
         if project.get("source"):
@@ -822,25 +1430,40 @@ def status(project):
     return result
 
 
-def _spawn(project, service):
+def _spawn(project, service, *, mode="dev", generation=None):
     conflicts = [port for port in service.get("ports", []) if _port_busy(port)]
     if conflicts:
         raise ProjectError(f"{project['id']}/{service['id']}: ports in use by another process: {conflicts}")
     log_path = STATE_PATH / f"{project['id']}-{service['id']}.log"
     env = os.environ.copy()
     env.update(service.get("env", {}))
+    unit, scope = resources.scope_unit(project["id"], service["id"]) if project.get("_guard") else (None, None)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab", buffering=0) as log:
         log_path.chmod(0o600)
-        argv = resources.wrap(service["argv"]) if project.get("_guard") else service["argv"]
+        if project.get("_guard"):
+            argv = resources.wrap(service["argv"], memory_max_mib=service.get("memory_max_mib"), unit=unit)
+        else:
+            argv = service["argv"]
         process = subprocess.Popen(argv, cwd=service["cwd"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     SPAWNED[process.pid] = process
     birth = _birth(process.pid)
     if not birth:
+        if scope:
+            resources.stop_scope(scope, timeout=3)
         raise ProjectError(f"{project['id']}/{service['id']} exited immediately; see logs")
-    state = {"pid": process.pid, "birth": birth}
+    state = {"project": project["id"], "service": service["id"], "mode": mode, "generation": generation,
+             "pid": process.pid, "birth": birth}
     if project.get("_guard"):
         state["startup_mib"] = service.get("startup_mib", 256)
-    _state_file(project, service).write_text(json.dumps(state))
+        state["scope"] = scope
+        if service.get("memory_max_mib") is not None:
+            state["memory_max_mib"] = service["memory_max_mib"]
+    try:
+        _atomic_write_new(_state_file(project, service), json.dumps(state).encode(), 0o600)
+    except BaseException:
+        _stop_process_and_scope(process.pid, scope, timeout=5)
+        raise
 
 
 def _capacity(guard, replacing=()):
@@ -848,19 +1471,85 @@ def _capacity(guard, replacing=()):
     reserved = 0
     usage = {}
     for path in STATE_PATH.glob("*.json"):
+        if path.name.startswith("."):
+            continue
         try:
             state = json.loads(path.read_text())
             if not isinstance(state, dict) or "startup_mib" not in state or _birth(state["pid"]) != state["birth"]:
                 continue
-            anon = resources.scope_anon(state["pid"])
-            if path in replacing:
-                sample = dict(sample, available_mib=sample["available_mib"] + anon)
-                continue
-            usage[path.stem] = anon
-            reserved += max(0, state["startup_mib"] - anon)
         except (KeyError, ValueError, OSError):
             continue
+        try:
+            anon = resources.scope_anon(state["pid"])
+        except (KeyError, ValueError, OSError):
+            anon = 0
+        if path in replacing:
+            sample = dict(sample, available_mib=sample["available_mib"] + anon)
+            continue
+        usage[path.stem] = anon
+        reserved += max(0, state["startup_mib"] - anon)
     return dict(sample, reserved_mib=reserved, scope_anon_mib=usage)
+
+
+def _build_demand_mib(mode_cfg):
+    if not mode_cfg.get("build"):
+        return 0
+    if "build_startup_mib" in mode_cfg:
+        return mode_cfg["build_startup_mib"]
+    serve_sum = sum(s.get("startup_mib", 256) for s in mode_cfg.get("services", []))
+    return max(serve_sum, 2048)
+
+
+def _sample_with_replacement(sample, project):
+    owned_states = [
+        (service, state) for service in _all_services(project)
+        if (state := _owned(project, service))
+    ]
+    if not owned_states:
+        return sample
+    usage = sample.get("scope_anon_mib", {})
+    freed_anon = 0
+    freed_reserved = 0
+    for service, state in owned_states:
+        stem = _state_file(project, service).stem
+        anon = usage.get(stem, 0)
+        freed_anon += anon
+        if "startup_mib" in state:
+            freed_reserved += max(0, state["startup_mib"] - anon)
+    return dict(
+        sample,
+        available_mib=sample["available_mib"] + freed_anon,
+        reserved_mib=max(0, sample.get("reserved_mib", 0) - freed_reserved),
+    )
+
+
+def _mode_resource_estimates(sample, guard, project):
+    active_mode, _ = _active_mode_and_generation(project)
+    replace_sample = _sample_with_replacement(sample, project)
+    estimates = {}
+    if active_mode == "dev":
+        dev_pending = [s for s in project["services"] if not _owned(project, s)]
+        estimates["dev"] = resources.decision(sample, guard, dev_pending)
+        estimates["dev_replace"] = resources.decision(replace_sample, guard, project["services"])
+    else:
+        dev_sample = replace_sample if active_mode else sample
+        estimates["dev"] = resources.decision(dev_sample, guard, project["services"])
+    preview_cfg = project.get("modes", {}).get("preview")
+    if preview_cfg:
+        preview_services = preview_cfg["services"]
+        cached, _ = _build_is_cached(project, "preview")
+        serve_mib = sum(s.get("startup_mib", 256) for s in preview_services)
+        cold_mib = max(_build_demand_mib(preview_cfg), serve_mib)
+        if active_mode == "preview":
+            cached_pending = [s for s in preview_services if not _owned(project, s)]
+            estimates["preview_cached"] = resources.decision(sample, guard, cached_pending)
+        else:
+            prev_sample = replace_sample if active_mode else sample
+            estimates["preview_cached"] = resources.decision(prev_sample, guard, preview_services)
+        estimates["preview_cold"] = resources.decision(replace_sample if active_mode else sample, guard, preview_services, demand_mib=cold_mib)
+        estimates["preview_effective"] = estimates["preview_cached"] if cached else estimates["preview_cold"]
+        estimates["preview_build_cached"] = cached
+    return estimates
 
 
 def resource_report(projects):
@@ -871,17 +1560,34 @@ def resource_report(projects):
     decisions = {}
     for project in projects:
         if project["services"]:
-            pending = [s for s in project["services"] if not _owned(project, s)]
-            decisions[project["id"]] = resources.decision(sample, guard, pending)
+            active_mode, _ = _active_mode_and_generation(project)
+            cur_services = _mode_services(project, active_mode or "dev")
+            pending = [s for s in cur_services if not _owned(project, s)]
+            entry = resources.decision(sample, guard, pending)
+            if "preview" in project.get("modes", {}):
+                entry["modes"] = _mode_resource_estimates(sample, guard, project)
+            decisions[project["id"]] = entry
     return {"enabled": True, "sample": sample, "projects": decisions}
 
 
-def _admit(project, pending, replacing=()):
+def _admit(project, pending, replacing=(), *, demand_mib=None, mode="dev"):
     guard = project.get("_guard")
-    if guard and pending:
-        decision = resources.decision(_capacity(guard, replacing), guard, pending)
+    if guard and (pending or (demand_mib is not None and demand_mib > 0)):
+        sample = _capacity(guard, replacing)
+        decision = resources.decision(sample, guard, pending, demand_mib=demand_mib)
         if not decision["allowed"]:
-            raise ProjectError(f"{project['id']} start deferred: " + ", ".join(decision["reasons"]))
+            message = f"{project['id']} start deferred: " + ", ".join(decision["reasons"])
+            capacity_only = bool(decision["reasons"]) and all(reason.startswith("need ") for reason in decision["reasons"])
+            if mode == "dev" and capacity_only and "preview" in project.get("modes", {}):
+                preview_cfg = project["modes"]["preview"]
+                cached, _ = _build_is_cached(project, "preview")
+                preview_services = preview_cfg["services"]
+                serve_mib = sum(s.get("startup_mib", 256) for s in preview_services)
+                req_mib = serve_mib if cached else max(_build_demand_mib(preview_cfg), serve_mib)
+                preview_decision = resources.decision(sample, guard, preview_services, demand_mib=req_mib)
+                if preview_decision["allowed"]:
+                    message += f" (hint: 'preview' mode fits at ~{preview_decision['required_mib']} MiB; pass mode='preview' if HMR is not needed)"
+            raise ProjectError(message)
 
 
 def _idle_path(project):
@@ -902,8 +1608,15 @@ def _idle_write(project, state):
     _atomic_write(path, json.dumps(state).encode())
 
 
+def _idle_services(project):
+    active_mode, _ = _active_mode_and_generation(project)
+    if active_mode and active_mode in project.get("modes", {}):
+        return project["modes"][active_mode]["services"]
+    return project["services"]
+
+
 def _idle_owners(project):
-    return [_owned(project, s) for s in project["services"]]
+    return [_owned(project, s) for s in _idle_services(project)]
 
 
 def _touch_idle(project, hold=False):
@@ -920,13 +1633,15 @@ def _touch_idle(project, hold=False):
 
 def keep_alive(project):
     with _locked(project):
-        if not project.get("idle_minutes") or not all(_idle_owners(project)):
+        owners = _idle_owners(project)
+        if not project.get("idle_minutes") or not owners or not all(owners):
             raise ProjectError("Requires a running project with idle shutdown enabled")
         return {"hold_until_epoch": _touch_idle(project, hold=True)}
 
 
 def _idle_activity(project, previous):
-    ports = {port for s in project["services"] for port in s.get("ports", [])}
+    services = _idle_services(project)
+    ports = {port for s in services for port in s.get("ports", [])}
     if not ports:
         return True
     result = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, timeout=3, check=True)
@@ -941,7 +1656,7 @@ def _idle_activity(project, previous):
             clients = peers.get((remote, local))
             if not clients or any(os.getpgid(int(pid)) not in groups for pid in clients):
                 return True
-    for service, owner in zip(project["services"], owners):
+    for service, owner in zip(services, owners):
         log = STATE_PATH / f"{project['id']}-{service['id']}.log"
         if owner and log.stat().st_mtime >= previous:
             return True
@@ -953,7 +1668,11 @@ def idle_sweep(projects):
     for project in projects:
         if not project.get("idle_minutes") or not project["services"]:
             continue
-        with _locked(project):
+        with _try_locked(project) as acquired:
+            if not acquired:
+                continue
+            if _active_build(project):
+                continue
             owners = _idle_owners(project)
             if not any(owners):
                 continue
@@ -983,29 +1702,216 @@ def _startup_lock(project):
     return _locked({"id": ".startup"}) if project.get("_guard") else contextlib.nullcontext()
 
 
-def start(project, timeout=60):
+def _validate_start_args(project, mode, rebuild):
+    if mode is not None and mode not in SUPPORTED_MODES:
+        raise ProjectError(f"Unsupported mode: {mode}")
+    if mode == "preview" and "preview" not in _available_modes(project):
+        raise ProjectError(f"Mode 'preview' is not configured for {project['id']}")
+    if type(rebuild) is not bool:
+        raise ProjectError("rebuild must be boolean")
+    if rebuild and mode == "dev":
+        raise ProjectError("rebuild is only supported for preview mode")
+
+
+def _preflight_switch(project, target_mode, target_services, mode_cfg, active_mode, active_gen, expected_generation, needs_build, rebuild):
+    if expected_generation is not None and active_gen != expected_generation:
+        raise ProjectError("Runtime generation changed; refresh status")
+    switching = active_mode is not None and active_mode != target_mode
+    destructive = switching or (active_mode is not None and (needs_build or rebuild))
+    if destructive:
+        hold_until = _idle_read(project).get("until", 0)
+        if hold_until > time.time() and expected_generation is None:
+            raise ProjectError(f"{project['id']} has an active keep_alive hold in '{active_mode}' mode; pass expected_generation or stop explicitly")
+    base_env = os.environ.copy()
+    if needs_build:
+        for step in mode_cfg.get("build", []):
+            step_env = dict(base_env)
+            step_env.update(step.get("env", {}))
+            _check_executable(step["argv"], step["cwd"], step_env)
+    for service in target_services:
+        svc_env = dict(base_env)
+        svc_env.update(service.get("env", {}))
+        _check_executable(service["argv"], service["cwd"], svc_env)
+    active_services = _mode_services(project, active_mode) if active_mode else []
+    self_ports = {port for s in active_services if _owned(project, s) for port in s.get("ports", [])}
+    for service in target_services:
+        if not _owned(project, service) or destructive:
+            foreign = [port for port in service.get("ports", []) if _port_busy(port) and port not in self_ports]
+            if foreign:
+                raise ProjectError(f"{project['id']}/{service['id']}: ports in use by another process: {foreign}")
+    return switching
+
+
+def _spawn_async_start(project, config_path, mode, rebuild, expected_generation):
+    op_id = secrets.token_hex(6)
+    cli = Path(DEVKIT_ROOT) / "bin/devkit-projects"
+    cmd = [sys.executable, str(cli), "--config", str(config_path), "start", project["id"], "--mode", mode, "--op-id", op_id]
+    if rebuild:
+        cmd.append("--rebuild")
+    if expected_generation:
+        cmd.extend(["--expected-generation", expected_generation])
+    env = os.environ.copy()
+    env["DEVKIT_PROJECTS_STATE_DIR"] = str(STATE_PATH)
+    log_path = _build_log_path(project)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    # Publish atomic operation record BEFORE spawning so worker never races parent
+    placeholder = {"op_id": op_id, "project": project["id"], "pid": os.getpid(), "birth": _birth(os.getpid()),
+                   "scope": None, "mode": mode, "expected_generation": expected_generation,
+                   "phase": "queued", "step": "queued", "started_at": time.time()}
+    _atomic_write_new(_building_path(project), json.dumps(placeholder).encode(), 0o600)
+    try:
+        with log_path.open("ab", buffering=0) as log:
+            log_path.chmod(0o600)
+            process = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except BaseException:
+        _clear_build_record(project, op_id)
+        raise
+    SPAWNED[process.pid] = process
+    birth = _birth(process.pid)
+    current = _read_build_record(project)
+    if current and current.get("op_id") == op_id and current.get("phase") == "queued":
+        updated = dict(placeholder, pid=process.pid, birth=birth)
+        _atomic_write_new(_building_path(project), json.dumps(updated).encode(), 0o600)
+    return status(project)
+
+
+def start(project, timeout=60, mode=None, rebuild=False, expected_generation=None, async_config_path=None, op_id=None):
+    _validate_start_args(project, mode, rebuild)
+    if async_config_path is not None:
+        with _try_locked(project) as acquired:
+            if not acquired:
+                active = _active_build(project)
+                if active:
+                    if mode is not None and active.get("mode") != mode:
+                        raise ProjectError(f"{project['id']} is currently building '{active.get('mode')}' (op {active.get('op_id')}); wait before requesting '{mode}'")
+                    return status(project)
+                raise ProjectError(f"{project['id']} has another operation in progress; retry shortly")
+            active = _active_build(project)
+            if active:
+                if mode is not None and active.get("mode") != mode:
+                    raise ProjectError(f"{project['id']} is currently building '{active.get('mode')}' (op {active.get('op_id')}); wait before requesting '{mode}'")
+                return status(project)
+            active_mode, active_gen = _active_mode_and_generation(project)
+            effective_mode = mode if mode is not None else (active_mode or "dev")
+            # Omitted mode preserves an already-running runtime identically to synchronous start (B1)
+            if mode is None and active_mode is not None and not rebuild:
+                cur_services = _mode_services(project, active_mode)
+                if all(_owned(project, s) for s in cur_services):
+                    if expected_generation is not None and active_gen != expected_generation:
+                        raise ProjectError("Runtime generation changed; refresh status")
+                    return status(project)
+            if effective_mode == "preview":
+                unassigned = bool(project.get("parent_id") and project.get("slot") is None)
+                mode_cfg = (project.get("_worktree_template") or {}).get("modes", {}).get("preview", {}) if unassigned else project.get("modes", {}).get("preview", {})
+                if mode_cfg.get("build"):
+                    if unassigned:
+                        if expected_generation is not None and active_gen != expected_generation:
+                            raise ProjectError("Runtime generation changed; refresh status")
+                        return _spawn_async_start(project, async_config_path, effective_mode, rebuild, expected_generation)
+                    cached, _ = _build_is_cached(project, "preview")
+                    if rebuild or not cached:
+                        target_services = _mode_services(project, "preview")
+                        _preflight_switch(project, "preview", target_services, mode_cfg, active_mode, active_gen, expected_generation, True, rebuild)
+                        return _spawn_async_start(project, async_config_path, effective_mode, rebuild, expected_generation)
+        if project.get("_guard"):
+            with _try_locked({"id": ".startup"}) as startup_free:
+                if not startup_free:
+                    raise ProjectError("Another guarded project build or start is in progress; retry shortly or inspect projects_status")
     with _startup_lock(project):
-        return _start(project, timeout)
+        return _start(project, timeout, mode=mode, rebuild=rebuild, expected_generation=expected_generation, op_id=op_id)
 
 
-def _start(project, timeout, admitted=False):
+def _start(project, timeout, admitted=False, mode=None, rebuild=False, expected_generation=None, op_id=None):
+    _validate_start_args(project, mode, rebuild)
+    target_mode = "dev"
+    target_services = project["services"]
+    spawned_now = []
     try:
         if project.get("parent_id"):
             _assign_worktree_slot(project)
         with _locked(project):
-            if project.get("parent_id"):
-                _prepare_worktree(project)
-            for service in project["services"]:
-                if not _owned(project, service):
-                    conflicts = [port for port in service.get("ports", []) if _port_busy(port)]
-                    if conflicts:
-                        raise ProjectError(f"{project['id']}/{service['id']}: ports in use by another process: {conflicts}")
-            pending = [s for s in project["services"] if not _owned(project, s)]
-            if not admitted:
-                _admit(project, pending)
-            for service in pending:
-                _spawn(project, service)
-            _touch_idle(project)
+            active_mode, active_gen = _active_mode_and_generation(project)
+            target_mode = mode if mode is not None else (active_mode or "dev")
+            _validate_start_args(project, target_mode, rebuild)
+            target_services = _mode_services(project, target_mode)
+            mode_cfg = project.get("modes", {}).get(target_mode, {}) if target_mode != "dev" else {}
+            if rebuild and not mode_cfg.get("build"):
+                raise ProjectError(f"Mode '{target_mode}' has no build steps for {project['id']}")
+            already_all_owned = active_mode == target_mode and all(_owned(project, s) for s in target_services)
+            cached, _ = _build_is_cached(project, target_mode) if mode_cfg.get("build") else (True, None)
+            pure_reuse = already_all_owned and not rebuild and (mode is None or cached)
+            if pure_reuse:
+                if expected_generation is not None and active_gen != expected_generation:
+                    raise ProjectError("Runtime generation changed; refresh status")
+                _clear_build_record(project, op_id)
+            else:
+                if _failed_build(project):
+                    _clear_build_record(project)
+                if project.get("parent_id"):
+                    _prepare_worktree(project, target_services)
+                cached, _ = _build_is_cached(project, target_mode) if mode_cfg.get("build") else (True, None)
+                needs_build = bool(mode_cfg.get("build")) and (rebuild or not cached)
+                switching = _preflight_switch(project, target_mode, target_services, mode_cfg, active_mode, active_gen, expected_generation, needs_build, rebuild)
+                will_stop_existing = switching or (active_mode is not None and needs_build)
+                if not admitted and project.get("_guard"):
+                    replacing = {_state_file(project, s) for s in _all_services(project) if _owned(project, s)} if will_stop_existing else ()
+                    if needs_build:
+                        serve_mib = sum(s.get("startup_mib", 256) for s in target_services)
+                        _admit(project, target_services, replacing, demand_mib=max(_build_demand_mib(mode_cfg), serve_mib), mode=target_mode)
+                    else:
+                        pending_est = target_services if will_stop_existing else [s for s in target_services if not _owned(project, s)]
+                        _admit(project, pending_est, replacing, mode=target_mode)
+                if will_stop_existing:
+                    _stop_locked(project)
+                if needs_build:
+                    pre_fp = _build_fingerprint(project, target_mode)
+                    _stamp_path(project, target_mode).unlink(missing_ok=True)
+                    log_path = _build_log_path(project)
+                    log_path.parent.mkdir(parents=True, exist_ok=True)
+                    log_path.write_bytes(b"")
+                    log_path.chmod(0o600)
+                    if project.get("_guard"):
+                        _admit(project, target_services, demand_mib=_build_demand_mib(mode_cfg), mode=target_mode)
+                    for step in mode_cfg["build"]:
+                        _run_bounded_command(
+                            project, step["id"], step["argv"], step["cwd"], step.get("env", {}), log_path,
+                            timeout_seconds=step.get("timeout_seconds", 300),
+                            memory_max_mib=step.get("memory_max_mib"), mode=target_mode, label="Build", op_id=op_id,
+                        )
+                    if not _outputs_present(project, mode_cfg):
+                        raise ProjectError(f"{project['id']} build completed, but expected outputs are missing")
+                    post_fp = _build_fingerprint(project, target_mode)
+                    if pre_fp is not None and post_fp is not None and post_fp != pre_fp:
+                        raise ProjectError(f"{project['id']} inputs changed during build; refusing to serve mixed artifacts (rerun start to rebuild)")
+                    if pre_fp is not None and post_fp == pre_fp and mode_cfg.get("outputs"):
+                        stamp = {"fingerprint": post_fp, "outputs": _output_digests(project, mode_cfg),
+                                 "built_at": time.time(), "mode": target_mode}
+                        _atomic_write_new(_stamp_path(project, target_mode), json.dumps(stamp).encode(), 0o600)
+                for service in target_services:
+                    if not _owned(project, service):
+                        conflicts = [port for port in service.get("ports", []) if _port_busy(port)]
+                        if conflicts:
+                            raise ProjectError(f"{project['id']}/{service['id']}: ports in use by another process: {conflicts}")
+                pending = [s for s in target_services if not _owned(project, s)]
+                if pending and project.get("_guard") and (not admitted or needs_build or will_stop_existing):
+                    _admit(project, pending, mode=target_mode)
+                generation = active_gen if (active_mode == target_mode and active_gen and not will_stop_existing) else secrets.token_hex(6)
+                try:
+                    for service in pending:
+                        _spawn(project, service, mode=target_mode, generation=generation)
+                        spawned_now.append((service, generation))
+                except BaseException:
+                    for service, gen in spawned_now:
+                        _stop_service(project, service, expected_generation=gen)
+                    raise
+                _touch_idle(project)
+                _clear_build_record(project, op_id)
+    except ProjectError as error:
+        _record_build_failure(project, op_id, target_mode, error)
+        raise
+    except BaseException as error:
+        _record_build_failure(project, op_id, target_mode, error)
+        raise
     finally:
         if project.get("parent_id"):
             _clear_worktree_pending(project)
@@ -1014,7 +1920,7 @@ def _start(project, timeout, admitted=False):
         current = status(project)
         if current["state"] == "running":
             return current
-        if current["state"] == "conflict" or any(not _owned(project, s) for s in project["services"]):
+        if current["state"] == "conflict" or any(not _owned(project, s) for s in target_services):
             break
         time.sleep(0.5)
     current = status(project)
@@ -1022,38 +1928,110 @@ def _start(project, timeout, admitted=False):
         return current
     if all(service["state"] == "running" for service in current["services"]):
         failed = ", ".join(check["id"] for check in current["external"] if not check["ok"])
-        raise ProjectError(f"{project['id']} started, but external checks did not become healthy: {failed}")
-    raise ProjectError(f"{project['id']} did not become healthy ({current['state']}); inspect logs and external checks")
+        error = ProjectError(f"{project['id']} started, but external checks did not become healthy: {failed}")
+        _record_build_failure(project, op_id, target_mode, error)
+        raise error
+    if spawned_now:
+        with _locked(project):
+            for service, gen in spawned_now:
+                _stop_service(project, service, expected_generation=gen)
+    error = ProjectError(f"{project['id']} did not become healthy ({current['state']}); inspect logs and external checks")
+    _record_build_failure(project, op_id, target_mode, error)
+    raise error
+
+
+def _stop_service(project, service, expected_generation=None):
+    state = _owned(project, service)
+    if not state:
+        return
+    if expected_generation is not None and state.get("generation") != expected_generation:
+        return
+    scope = state.get("scope")
+    scope_ok = _stop_process_and_scope(state["pid"], scope, orphaned_scope=bool(state.get("orphaned_scope")), timeout=8)
+    if not state.get("orphaned_scope") and state["pid"] in SPAWNED:
+        try:
+            SPAWNED.pop(state["pid"]).wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+    if scope and not scope_ok:
+        raise ProjectError(f"{project['id']}/{service['id']} scope {scope} is still active after stop")
+    _state_file(project, service).unlink(missing_ok=True)
 
 
 def _stop_locked(project):
-    owned = [(service, _owned(project, service)) for service in project["services"]]
+    services = _all_services(project)
+    owned = [(service, _owned(project, service)) for service in services]
     for _, state in owned:
-        if state:
-            os.killpg(state["pid"], signal.SIGTERM)
+        if state and not state.get("orphaned_scope"):
+            try:
+                os.killpg(state["pid"], signal.SIGTERM)
+            except ProcessLookupError:
+                pass
     deadline = time.monotonic() + 8
-    while time.monotonic() < deadline and any(state and _owned(project, service) for service, state in owned):
+    while time.monotonic() < deadline:
+        still_running = False
+        for service, state in owned:
+            if not state or state.get("orphaned_scope"):
+                continue
+            live = _owned(project, service)
+            if live and not live.get("orphaned_scope"):
+                still_running = True
+                break
+        if not still_running:
+            break
         time.sleep(0.2)
+    failed_scopes = []
     for service, state in owned:
-        if state and _owned(project, service):
-            os.killpg(state["pid"], signal.SIGKILL)
-        if state and state["pid"] in SPAWNED:
-            SPAWNED.pop(state["pid"]).wait(timeout=1)
+        if not state:
+            sf = _state_file(project, service)
+            try:
+                raw = json.loads(sf.read_text())
+                if (isinstance(raw, dict)
+                        and raw.get("project") in (None, project["id"])
+                        and raw.get("service") in (None, service["id"])
+                        and not (raw.get("scope") and resources.scope_active(raw["scope"]))):
+                    sf.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
+            continue
+        live = _owned(project, service)
+        if live and not live.get("orphaned_scope"):
+            try:
+                os.killpg(live["pid"], signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if not state.get("orphaned_scope") and state["pid"] in SPAWNED:
+            try:
+                SPAWNED.pop(state["pid"]).wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+        scope = state.get("scope")
+        if scope and not resources.stop_scope(scope, timeout=8):
+            failed_scopes.append(f"{service['id']} ({scope})")
+            continue
         _state_file(project, service).unlink(missing_ok=True)
+    if failed_scopes:
+        raise ProjectError(f"{project['id']} failed to stop scopes: {', '.join(failed_scopes)}")
 
 
-def stop(project):
+def stop(project, generation=None):
     if project.get("parent_id") and project.get("slot") is None:
         return status(project)
     with _locked(project):
+        if generation is not None:
+            _, active_gen = _active_mode_and_generation(project)
+            if active_gen is not None and active_gen != generation:
+                raise ProjectError("Runtime generation changed; refusing to stop replacement runtime")
         _stop_locked(project)
+        if _failed_build(project):
+            _clear_build_record(project)
     return status(project)
 
 
 def release_port(project, port, pid, birth):
     if type(port) is not int or type(pid) is not int or not isinstance(birth, str) or not birth:
         raise ProjectError("Port, PID, and process identity required")
-    if not any(port in service.get("ports", []) for service in project["services"]):
+    if not any(port in service.get("ports", []) for service in _all_mode_services(project)):
         raise ProjectError("Port is not managed by this project")
     with _locked(project):
         listener = next((item for item in _port_listeners(port) if item["pid"] == pid and item["birth"] == birth), None)
@@ -1109,6 +2087,9 @@ def _select_profile(project, name):
     assigned_pending = bool(project.get("parent_id") and project.get("slot") is None)
     if assigned_pending:
         _assign_worktree_slot(project)
+    active_mode = None
+    path = None
+    original = None
     try:
         with _locked(project):
             if assigned_pending:
@@ -1117,11 +2098,19 @@ def _select_profile(project, name):
                 _detach_shared_worktree_env(project)
             if selected_profile(project) == name:
                 return status(project)
-            running = any(_owned(project, service) for service in project["services"])
-            if any(not _owned(project, service) and any(_port_busy(port) for port in service.get("ports", [])) for service in project["services"]):
+            active_mode, _ = _active_mode_and_generation(project)
+            active_services = _mode_services(project, active_mode) if active_mode else project["services"]
+            self_ports = {port for s in active_services if _owned(project, s) for port in s.get("ports", [])}
+            if any(not _owned(project, service) and any(_port_busy(port) and port not in self_ports for port in service.get("ports", [])) for service in active_services):
                 raise ProjectError("Cannot switch profile while an external server uses this project's ports")
-            if running:
-                _admit(project, project["services"], {_state_file(project, s) for s in project["services"] if _owned(project, s)})
+            if active_mode:
+                replacing = {_state_file(project, s) for s in _all_services(project) if _owned(project, s)}
+                if active_mode == "preview" and project.get("modes", {}).get("preview", {}).get("build"):
+                    mode_cfg = project["modes"]["preview"]
+                    serve_mib = sum(s.get("startup_mib", 256) for s in active_services)
+                    _admit(project, active_services, replacing, demand_mib=max(_build_demand_mib(mode_cfg), serve_mib), mode=active_mode)
+                else:
+                    _admit(project, active_services, replacing, mode=active_mode)
                 _stop_locked(project)
             path = _profile_file(project)
             original = path.read_bytes()
@@ -1134,26 +2123,61 @@ def _select_profile(project, name):
             except (OSError, subprocess.TimeoutExpired, ProjectError) as error:
                 _atomic_write(path, original)
                 for argv in project.get("profile_hooks", []):
-                    subprocess.run(argv, cwd=project["root"], capture_output=True, timeout=30, check=False)
-                if running:
-                    for service in project["services"]:
-                        _spawn(project, service)
-                raise ProjectError(str(error)) from error
+                    try:
+                        subprocess.run(argv, cwd=project["root"], capture_output=True, timeout=30, check=False)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                restore_note = ""
+                if active_mode:
+                    try:
+                        can_restore = active_mode == "dev" or _build_is_cached(project, active_mode)[0]
+                        if can_restore:
+                            _admit(project, active_services, mode=active_mode)
+                            gen = secrets.token_hex(6)
+                            restored = []
+                            try:
+                                for service in active_services:
+                                    _spawn(project, service, mode=active_mode, generation=gen)
+                                    restored.append(service)
+                            except BaseException:
+                                for service in restored:
+                                    _stop_service(project, service)
+                                raise
+                        else:
+                            restore_note = " (previous preview build unavailable; project left stopped)"
+                    except (ProjectError, OSError) as restore_error:
+                        restore_note = f" (project left stopped: {restore_error})"
+                raise ProjectError(f"{error}{restore_note}") from error
     finally:
         if assigned_pending:
             _clear_worktree_pending(project)
-    if running:
-        return _start(project, 60, admitted=True)
+    if active_mode:
+        try:
+            return _start(project, 60, mode=active_mode, admitted=(active_mode == "dev"))
+        except (ProjectError, OSError) as start_error:
+            restore_note = ""
+            if path is not None and original is not None:
+                with _locked(project):
+                    _stop_locked(project)
+                    _atomic_write(path, original)
+                    for argv in project.get("profile_hooks", []):
+                        try:
+                            subprocess.run(argv, cwd=project["root"], capture_output=True, timeout=30, check=False)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
+                try:
+                    _start(project, 60, mode=active_mode)
+                    restore_note = " (restored previous profile)"
+                except (ProjectError, OSError) as restore_error:
+                    restore_note = f" (previous profile restored in env, runtime stopped: {restore_error})"
+            raise ProjectError(f"{start_error}{restore_note}") from start_error
     return status(project)
 
 
 def logs(project, service_id, lines=80):
-    service = next((item for item in project["services"] if item["id"] == service_id), None)
+    if service_id == "build":
+        return _read_log_tail(_build_log_path(project), lines=lines)
+    service = next((item for item in _all_services(project) if item["id"] == service_id), None)
     if service is None:
         raise ProjectError(f"Unknown service: {service_id}")
-    path = STATE_PATH / f"{project['id']}-{service_id}.log"
-    if not path.exists():
-        return ""
-    with path.open("rb") as handle:
-        handle.seek(max(0, path.stat().st_size - 65536))
-        return redact("\n".join(handle.read().decode(errors="replace").splitlines()[-min(lines, 200):]))
+    return _read_log_tail(STATE_PATH / f"{project['id']}-{service_id}.log", lines=lines)

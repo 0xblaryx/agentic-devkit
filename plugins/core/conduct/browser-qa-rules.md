@@ -95,9 +95,25 @@ even when an origin already responds. Resolve the registered checkout through th
 in a canonical setup; then probe that configured origin first and use its existing env and database.
 Do not start an alternate server, switch databases, or override session configuration just for browser QA. If the
 configured origin is not up, use the registered manager when explicitly canonical. Otherwise use existing
-project/dev-runtime commands. Wait for a real HTTP readiness signal and record exactly what this QA pass started. During cleanup, stop
-only those recorded processes/sessions; if the environment was already running (for example on the user's Mac), leave
-it running.
+project/dev-runtime commands. Wait for a real HTTP readiness signal and record exactly what this QA pass started.
+
+When the registered checkout exposes `"preview"` in `projects_status["modes"]`, the QA lead selects and pins one
+serving mode **once** after scoping the pass (§1.4) and estimating route/lane concurrency — before browser startup,
+with workers inheriting that decision (do not delegate mode routing to Jev):
+
+1. **Explicit user choice** ("in dev mode", "on built/preview") wins, subject to resource admission.
+2. **`Exhaustive` pass** → `mode="preview"` (built serving).
+3. **`Targeted` pass** → `mode="preview"` when planned scope spans **≥ 5 distinct routes**, OR **≥ 2 concurrent browser
+   lanes**, OR `project_resources` shows `dev` startup is capacity-deferred while the complete `preview` path fits;
+   otherwise reuse a compatible healthy runtime or use `mode="dev"`.
+4. **`Spot` pass or browser handoff** → reuse a compatible healthy runtime (in either mode on a matching revision),
+   otherwise `mode="dev"`.
+
+Record `{mode, generation, was_running, previous_mode}` in environment pins and cleanup state using the **final**
+`generation` and verified `mode` once `projects_status` reaches `state="running"` (if an async preview build ends in
+`state="failed"`, inspect `project_logs` `service="build"` and treat the pass preflight as blocked rather than polling
+indefinitely). During cleanup, stop only runtimes this pass started (§10.1), passing the recorded `generation` to
+`project_stop` so a replacement runtime started by another session is never stopped.
 
 2.3. Verify fixture readiness for every data-dependent local lane under §3.1–§3.2 before execution. An existing
 seeder/factory is preferred; use the supported ORM/console, API or UI when one is unavailable. Prepare required local
@@ -553,7 +569,11 @@ under this skill. If a click's effects are uncertain, treat it as a mutation and
 
 ## 10. Cleanup
 
-10.1. Stop only the dev-server processes/sessions this pass started (§2.2). Leave an already-running environment up.
+10.1. Stop only the server processes/sessions this pass started from a stopped state (§2.2), passing the recorded
+runtime `generation` to `project_stop` when available so a replacement runtime started by another session is never
+disturbed. Leave an already-running environment up; if this pass switched an already-running `dev` project to
+`preview`, leave it in `preview` and report `mode switched dev -> preview` in the cleanup summary rather than blindly
+restarting a heavy `dev` stack during cleanup.
 
 10.2. Apply [test-implementation.md](./test-implementation.md#data-ownership-and-cleanup) → **Data ownership and cleanup** after every outcome. Dispose of exact run-owned dedicated non-production databases only through their authorised lifecycle; leave seeded append-only records in shared databases unless the project ships an explicit safe cleanup command scoped to the recorded IDs. Revalidate connection/environment immediately before teardown. Report retained IDs, failed cleanup and orphaned manifests; never sweep databases by prefix or age.
 

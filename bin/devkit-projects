@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,8 +24,15 @@ def main():
     create.add_argument("--handoff-id", required=True)
     create.add_argument("--source")
     create.add_argument("--origin")
-    commands.add_parser("start").add_argument("project")
-    commands.add_parser("stop").add_argument("project")
+    start_parser = commands.add_parser("start")
+    start_parser.add_argument("project")
+    start_parser.add_argument("--mode", choices=["dev", "preview"])
+    start_parser.add_argument("--rebuild", action="store_true")
+    start_parser.add_argument("--expected-generation")
+    start_parser.add_argument("--op-id", help=argparse.SUPPRESS)
+    stop_parser = commands.add_parser("stop")
+    stop_parser.add_argument("project")
+    stop_parser.add_argument("--generation")
     log_parser = commands.add_parser("logs")
     log_parser.add_argument("project")
     log_parser.add_argument("service")
@@ -64,9 +72,9 @@ def main():
             if args.command == "worktree-create":
                 result = handoff.create(project, branch=args.branch, handoff_id=args.handoff_id, source=args.source, origin=args.origin)
             elif args.command == "start":
-                result = core.start(project)
+                result = core.start(project, mode=args.mode, rebuild=args.rebuild, expected_generation=args.expected_generation, op_id=args.op_id)
             elif args.command == "stop":
-                result = core.stop(project)
+                result = core.stop(project, generation=args.generation)
             elif args.command == "profile":
                 result = core.select_profile(project, args.name)
             else:
@@ -74,7 +82,7 @@ def main():
                 return 0
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except (core.ProjectError, OSError) as error:
+    except (core.ProjectError, OSError, subprocess.TimeoutExpired) as error:
         print(f"devkit-projects: {error}", file=sys.stderr)
         return 1
 

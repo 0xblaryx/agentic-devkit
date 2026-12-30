@@ -335,7 +335,7 @@ button:disabled { opacity: .46; cursor: default; box-shadow: none; }
 <script>
 let token=__TOKEN__;const home=__HOME__;const grid=document.querySelector('#grid');let latestProjects=[];let lastSnapshot='';const pending=new Map();const openLogs=new Set();const openWorktrees=new Set();const selectedLogs=new Map();const errors=new Map();const worktreeFlags=new Map();const flagErrors=new Map();const flagTimes=new Map();const flagLoading=new Set();const selectedWorktrees=new Set();let bulkDeleting=false;
 const flagTooltip=el('div','flag-tooltip');flagTooltip.hidden=true;flagTooltip.setAttribute('role','tooltip');document.body.append(flagTooltip);
-const labels={running:'Работает',stopped:'Остановлен',starting:'Запускается',degraded:'Требует внимания',conflict:'Конфликт порта'};
+const labels={running:'Работает',stopped:'Остановлен',starting:'Запускается',building:'Сборка',failed:'Ошибка сборки',degraded:'Требует внимания',conflict:'Конфликт порта'};
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node}
 function displayPath(path){return path===home?'~':path.startsWith(home+'/')?'~'+path.slice(home.length):path}
 function setExpanded(button,panel,open,label){button.firstChild.textContent=(open?'▾':'▸')+' '+label;button.setAttribute('aria-expanded',String(open));panel.classList.toggle('expanded',open);panel.inert=!open}
@@ -400,7 +400,7 @@ function profileSelect(project,label){
   const select=el('select');const placeholder=el('option','','Выбрать бренд');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
   for(const name of project.profiles){const option=el('option','',name);option.value=name;select.append(option)}
   select.value=project.profile||'';select.setAttribute('aria-label','Бренд '+label);
-  select.disabled=pending.has(project.id);select.onchange=()=>act(project.id,'profile',select.value);
+  select.disabled=pending.has(project.id)||project.state==='building';select.onchange=()=>act(project.id,'profile',select.value);
   const wrapper=el('label','profile-select');wrapper.append(select,el('span','chevron'));return wrapper;
 }
 function worktreeRow(project,onSelectionChange){
@@ -411,9 +411,9 @@ function worktreeRow(project,onSelectionChange){
   if(project.created_at){const created=new Date(project.created_at*1000);const date=el('time','worktree-date',created.toLocaleDateString('ru-RU'));date.dateTime=created.toISOString();date.title='Создан (по локальным метаданным): '+created.toLocaleString('ru-RU');selection.append(date)}row.append(selection);
   const flags=worktreeFlags.get(project.id);if(flags){const indicators=el('span','worktree-flags');for(const [key,symbol,label] of [['dirty','✎','Изменены файлы под контролем Git'],['untracked','＋','Новые файлы, не добавленные в Git'],['unpushed','↑','Текущий коммит не найден в локально известных удалённых ветках']])if(flags[key]){const badge=el('span','',symbol);badge.dataset.tooltip=label;badge.tabIndex=0;badge.setAttribute('role','img');badge.setAttribute('aria-label',label);badge.onmouseenter=showFlagTooltip;badge.onfocus=showFlagTooltip;badge.onmouseleave=hideFlagTooltip;badge.onblur=hideFlagTooltip;indicators.append(badge)}row.append(indicators)}
   if(project.profiles.length)row.append(profileSelect(project,'worktree '+worktreeName));
-  const canStop=project.services.some(s=>s.pid);const operation=pending.get(project.id);const controlText=operation?{start:'Запускается…',stop:'Останавливается…',delete:'Удаляется…',profile:'Меняется бренд…',release_port:'Освобождается…'}[operation]:project.state==='conflict'?'Конфликт порта':canStop?project.state==='degraded'?'⚠ Остановить':'■ Остановить':'▶ Запустить';
-  const control=el('button',canStop?'danger':project.state==='conflict'?'':'primary',controlText);control.title=(labels[project.state]||project.state)+' · '+(canStop?'остановить':'запустить')+' worktree '+worktreeName;
-  control.disabled=pending.has(project.id)||(!canStop&&project.state==='conflict');control.onclick=()=>act(project.id,canStop?'stop':'start');row.append(control);
+  const canStop=project.services.some(s=>s.pid);const isBuilding=project.state==='building';const operation=pending.get(project.id);const controlText=operation?{start:'Запускается…',stop:'Останавливается…',delete:'Удаляется…',profile:'Меняется бренд…',release_port:'Освобождается…'}[operation]:isBuilding?'Сборка…':project.state==='conflict'?'Конфликт порта':canStop?project.state==='degraded'?'⚠ Остановить':'■ Остановить':'▶ Запустить';
+  const control=el('button',canStop?'danger':(project.state==='conflict'||isBuilding)?'':'primary',controlText);control.title=(labels[project.state]||project.state)+' · '+(canStop?'остановить':'запустить')+' worktree '+worktreeName;
+  control.disabled=pending.has(project.id)||isBuilding||(!canStop&&project.state==='conflict');control.onclick=()=>act(project.id,canStop?'stop':'start',undefined,undefined,canStop&&project.generation?{generation:project.generation}:{});row.append(control);
   const front=Object.values(project.links)[0];if(front&&canStop){const link=el('a','button','Открыть ↗');link.href=front;link.target='_blank';link.rel='noopener';row.append(link)}
   const remove=el('button','worktree-remove');remove.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v6m4-6v6"/></svg>';remove.setAttribute('aria-label','Удалить worktree '+worktreeName);
   remove.disabled=bulkDeleting||!canDeleteWorktree(project);
@@ -424,11 +424,12 @@ function worktreeRow(project,onSelectionChange){
     async function loadLog(){
       let read=worktreeLogReads.get(project.id);
       if(!read){
-        read=Promise.all(project.services.map(async service=>{
+        const sources=[...project.services.map(service=>service.id),...((project.modes||[]).includes('preview')?['build']:[])];
+        read=Promise.all(sources.map(async serviceId=>{
           try{
-            const result=await api('/api/logs?project='+encodeURIComponent(project.id)+'&service='+encodeURIComponent(service.id));
-            return service.id+'\\n'+(result.log||'Нет записей');
-          }catch(error){return service.id+'\\n'+error.message}
+            const result=await api('/api/logs?project='+encodeURIComponent(project.id)+'&service='+encodeURIComponent(serviceId));
+            return serviceId+'\\n'+(result.log||'Нет записей');
+          }catch(error){return serviceId+'\\n'+error.message}
         })).finally(()=>worktreeLogReads.delete(project.id));
         worktreeLogReads.set(project.id,read);
       }
@@ -446,7 +447,7 @@ function card(project,children){
   const article=el('article','card');article.dataset.id=project.id;
   const head=el('div','card-head');head.append(el('div','avatar',project.name.slice(0,1).toUpperCase()));
   const title=el('div','title');title.append(el('strong','',project.name),el('p','',displayPath(project.root)));
-  head.append(title,el('span','state '+(pending.has(project.id)?'starting':project.state),pending.has(project.id)?{start:'Запускается',stop:'Останавливается',profile:'Меняется бренд'}[pending.get(project.id)]:labels[project.state]||project.state));
+  head.append(title,el('span','state '+(pending.has(project.id)||project.state==='building'?'starting':project.state),(pending.has(project.id)?{start:'Запускается',stop:'Останавливается',profile:'Меняется бренд'}[pending.get(project.id)]:labels[project.state]||project.state)+(project.mode==='preview'?' · preview':'')));
   article.append(head);
   const body=el('div','body');const checks=el('div','checks');
   for(const service of project.services){
@@ -455,27 +456,29 @@ function card(project,children){
   }
   for(const check of project.external)checks.append(el('span','chip '+(check.ok?'ok':'bad'),check.id));
   body.append(el('div','section-label','Проверки'),checks);
-  const actions=el('div','actions');const canStop=project.services.some(s=>s.pid);
-  const control=el('button',canStop?'danger':'primary',canStop?'■ Остановить':'▶ Запустить');
-  control.disabled=pending.has(project.id)||(!canStop&&project.state==='conflict');
-  control.onclick=()=>act(project.id,canStop?'stop':'start');actions.append(control);
+  const actions=el('div','actions');const canStop=project.services.some(s=>s.pid);const isBuilding=project.state==='building';
+  const control=el('button',canStop?'danger':isBuilding?'':'primary',isBuilding?'Сборка…':canStop?'■ Остановить':'▶ Запустить');
+  control.disabled=pending.has(project.id)||isBuilding||(!canStop&&project.state==='conflict');
+  control.onclick=()=>act(project.id,canStop?'stop':'start',undefined,undefined,canStop&&project.generation?{generation:project.generation}:{});actions.append(control);
   for(const [name,url] of Object.entries(project.links)){
     const a=el('a','button',name+' ↗');a.href=url;a.target='_blank';a.rel='noopener';actions.append(a);
   }
   if(project.profiles.length)actions.append(profileSelect(project,project.name));
   body.append(actions);
   if(project.state==='conflict')body.append(conflictDetails(project));
-  if(pending.has(project.id)){
-    const operation=el('div','operation',{'start':'Запуск проекта…','stop':'Остановка проекта…','profile':'Смена бренда…',release_port:'Освобождение порта…'}[pending.get(project.id)]);
+  if(pending.has(project.id)||isBuilding){
+    const label=pending.has(project.id)?{'start':'Запуск проекта…','stop':'Остановка проекта…','profile':'Смена бренда…',release_port:'Освобождение порта…'}[pending.get(project.id)]:('Сборка'+(project.building?.step?' ('+project.building.step+')':'')+'…');
+    const operation=el('div','operation',label);
     const progress=el('div','progress');progress.setAttribute('role','progressbar');progress.setAttribute('aria-label',operation.textContent);
     operation.append(progress);body.append(operation);
   }
   const expanders=el('div','expanders');const toggle=el('button','log-toggle',(openLogs.has(project.id)?'▾':'▸')+' Журнал запуска');toggle.setAttribute('aria-expanded',String(openLogs.has(project.id)));expanders.append(toggle);
-  let logService=project.services.find(service=>service.id===selectedLogs.get(project.id))?.id||project.services[0].id;
+  const logServices=[...project.services,...((project.modes||[]).includes('preview')?[{id:'build',checks:[{id:'Сборка'}]}]:[])];
+  let logService=logServices.find(service=>service.id===selectedLogs.get(project.id))?.id||(logServices[0]?.id||'build');
   const log=el('pre','log');const logPanel=el('div','expander-panel');const logInner=el('div','expander-inner');
-  if(project.services.length>1){
+  if(logServices.length>1){
     const sources=el('div','log-sources');sources.setAttribute('role','group');sources.setAttribute('aria-label','Показать журнал модуля '+project.name);sources.append(el('span','log-sources-label','Журнал модуля:'));
-    for(const service of project.services){
+    for(const service of logServices){
       const name=service.checks.length===1?service.checks[0].id:service.id;const button=el('button','log-source',name);button.setAttribute('aria-pressed',String(service.id===logService));
       button.onclick=()=>{logService=service.id;selectedLogs.set(project.id,logService);for(const source of sources.querySelectorAll('button'))source.setAttribute('aria-pressed',String(source===button));loadLog()};
       sources.append(button);
@@ -586,7 +589,7 @@ def serve(config_path, port, origin=None):
                 if data["action"] == "start":
                     result = core.start(project)
                 elif data["action"] == "stop":
-                    result = core.stop(project)
+                    result = core.stop(project, generation=data.get("generation"))
                 elif data["action"] == "release_port":
                     result = core.release_port(project, data["port"], data["pid"], data["birth"])
                 elif data["action"] == "profile":

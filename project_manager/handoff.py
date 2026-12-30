@@ -271,7 +271,7 @@ def _checkout(project, request, folder, key, path, *, expected_base=None):
                       for record in core._worktree_records(Path(root)) if record["path"] == path), None)
     if (not child or child["branch"] != branch or child["detached"] or _git(path, "rev-parse", "HEAD") != head):
         raise core.ProjectError("Destination no longer matches handoff")
-    if any(core._owned(child, s) for s in child["services"]):
+    if core._project_is_busy(child):
         raise core.ProjectError("Destination worktree is running")
     if _git(path, "status", "--porcelain", "--ignored=matching", "--untracked-files=normal", timeout=30):
         raise core.ProjectError("Destination contains local changes")
@@ -514,7 +514,7 @@ def prune(projects, *, project_id=None, ids=(), force=False):
                         skipped.append(dict(id=handoff_id, key=key[:12], project=proj_name, root=str(checkout),
                                             reason="worktree start pending"))
                         continue
-                    if child_proj and any(core._owned(child_proj, svc) for svc in child_proj.get("services", [])):
+                    if child_proj and core._project_is_busy(child_proj):
                         skipped.append(dict(id=handoff_id, key=key[:12], project=proj_name, root=str(checkout),
                                             reason="worktree services are running"))
                         continue

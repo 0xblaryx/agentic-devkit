@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 
 from . import core, handoff
@@ -14,24 +15,44 @@ def _tools():
              "oneOf": [{"required": ["origin"]}, {"required": ["path"]}], "additionalProperties": False}
     create = _schema({"branch": string, "handoff_id": string})
     create["properties"].update(source=string, origin=string)
+    start_schema = {
+        "type": "object",
+        "properties": {
+            "project": {"type": "string"},
+            "mode": {"type": "string", "enum": ["dev", "preview"]},
+            "rebuild": {"type": "boolean"},
+            "expected_generation": string,
+        },
+        "required": ["project"],
+        "additionalProperties": False,
+    }
+    stop_schema = {
+        "type": "object",
+        "properties": {
+            "project": {"type": "string"},
+            "generation": string,
+        },
+        "required": ["project"],
+        "additionalProperties": False,
+    }
     return [
         {"name": "project_match", "description": "Resolve a registered Git source by origin or local checkout directory. Check can_create before worktree_create.",
          "inputSchema": match, "annotations": {"readOnlyHint": True}},
         {"name": "worktree_create", "description": "Create a stopped worktree from origin. Pass the matched project, source and origin, a short branch name and a unique handoff ID. Retry with the same ID.",
          "inputSchema": create, "annotations": {"idempotentHint": True}},
-        {"name": "project_resources", "description": "Inspect host memory pressure, service health and estimated startup capacity.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
-        {"name": "projects_status", "description": "Check local projects and, with a project ID, its discovered worktrees and their IDs before opening or testing pages.", "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
-        {"name": "project_start", "description": "Start a configured project or discovered worktree and check readiness before browser testing. Open only the returned links as browser entrypoints. Service check hosts and URLs are internal readiness probes.", "inputSchema": _schema({}), "annotations": {"idempotentHint": True}},
+        {"name": "project_resources", "description": "Inspect host memory pressure, service health and estimated startup capacity (including preview mode when configured).", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
+        {"name": "projects_status", "description": "Check local projects and, with a project ID, its discovered worktrees, available modes, active mode and generation before opening or testing pages.", "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
+        {"name": "project_start", "description": "Start a configured project or discovered worktree and check readiness before browser testing. Omitting mode preserves an already-running mode (defaulting to dev when stopped). Pass mode='preview' for built serving when supported; cold builds return state='building' so status/logs remain responsive. Open only the returned links as browser entrypoints.", "inputSchema": start_schema},
         {"name": "project_keep_alive", "description": "Protect a running project from idle shutdown for eight hours. Renew during extended unattended tasks.", "inputSchema": _schema({})},
-        {"name": "project_stop", "description": "Stop only processes launched by this project manager.", "inputSchema": _schema({}), "annotations": {"destructiveHint": True, "idempotentHint": True}},
-        {"name": "project_logs", "description": "Read recent, redacted output for a managed service.", "inputSchema": _schema({"service": {"type": "string"}}), "annotations": {"readOnlyHint": True}},
+        {"name": "project_stop", "description": "Stop only processes launched by this project manager. Optional generation guards against stopping a replacement runtime.", "inputSchema": stop_schema, "annotations": {"destructiveHint": True, "idempotentHint": True}},
+        {"name": "project_logs", "description": "Read recent, redacted output for a managed service (or service='build' for build logs).", "inputSchema": _schema({"service": {"type": "string"}}), "annotations": {"readOnlyHint": True}},
         {"name": "worktree_flags", "description": "Inspect a discovered worktree for modified, untracked, ignored, or unpublished files and commits.", "inputSchema": _schema({}), "annotations": {"readOnlyHint": True}},
         {"name": "worktree_remove", "description": "Remove a stopped worktree checkout and its local files while keeping its branch. Requires the worktree branch name as confirmation when modified, untracked, or ignored files exist.", "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}, "confirmation": {"type": "string"}}, "required": ["project"], "additionalProperties": False}, "annotations": {"destructiveHint": True}},
         {"name": "project_select_profile", "description": "Persist a project profile's local environment settings and restart managed services if running.", "inputSchema": _schema({"profile": {"type": "string"}}), "annotations": {"destructiveHint": True}},
     ]
 
 
-def _call(projects, name, arguments):
+def _call(projects, name, arguments, config_path=None):
     if name == "project_match":
         return handoff.match(projects, origin=arguments.get("origin"), path=arguments.get("path"))
     if name == "project_resources":
@@ -45,11 +66,17 @@ def _call(projects, name, arguments):
         return handoff.create(project, branch=arguments["branch"], handoff_id=arguments["handoff_id"],
                               source=arguments.get("source"), origin=arguments.get("origin"))
     if name == "project_start":
-        return core.start(project)
+        return core.start(
+            project,
+            mode=arguments.get("mode"),
+            rebuild=arguments.get("rebuild", False),
+            expected_generation=arguments.get("expected_generation"),
+            async_config_path=config_path,
+        )
     if name == "project_keep_alive":
         return core.keep_alive(project)
     if name == "project_stop":
-        return core.stop(project)
+        return core.stop(project, generation=arguments.get("generation"))
     if name == "project_logs":
         return core.logs(project, arguments["service"])
     if name == "worktree_flags":
@@ -101,9 +128,9 @@ def serve(config_path):
                     raise ValueError("Invalid params: expected object")
                 try:
                     projects = core.load_config(config_path)
-                    value = _call(projects, params["name"], params.get("arguments", {}))
+                    value = _call(projects, params["name"], params.get("arguments", {}), config_path=config_path)
                     result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
-                except (core.ProjectError, KeyError, OSError) as error:
+                except (core.ProjectError, KeyError, OSError, subprocess.TimeoutExpired) as error:
                     result = {"content": [{"type": "text", "text": str(error)}], "isError": True}
             else:
                 if has_id:

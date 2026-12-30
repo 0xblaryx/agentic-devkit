@@ -191,11 +191,34 @@ On a systemd host with a user bus and cgroup v2 mounted at the container root, o
 "resource_guard": {"unit": "devbot.service", "budget_mib": 10240, "reserve_mib": 1024}
 ```
 
-Set `startup_mib` on each service to its estimated memory demand after opening a page (default 256 MiB). Keep the usual development commands. New services run in separate scopes under `devkit-serve.slice`. Existing servers keep running and enter scopes on their next managed restart.
+Set `startup_mib` on each service to its estimated memory demand after opening a page (default 256 MiB), and optional `memory_max_mib` (`>= 64`) to apply a per-service `MemoryMax` cgroup limit on its transient scope. New services and bounded builds run in named scopes under `devkit-serve.slice` with `OOMPolicy=stop` so one service hitting its cap terminates cleanly without affecting sibling projects or interactive terminals. Build steps also set a systemd `RuntimeMaxSec` backstop. Existing servers keep running and enter scopes on their next managed restart.
 
-Use MCP `project_resources` before starting multiple projects. The report samples the configured unit and container memory, then estimates capacity for each project individually. The ceiling is the lowest of the configured budget and the cgroup soft and hard limits. The estimate credits 75% of clean inactive file cache. For each guarded service the manager reserves the difference between its startup estimate and current anonymous memory when positive. These estimates cannot limit later growth.
+### Serving modes (`dev` vs `preview`)
 
-Starts serialize through readiness and recheck capacity. New launches defer if the unit is inactive, its probe takes 1.5 seconds or more, memory pressure reaches 5% over ten seconds, high events increase during sampling, or estimated capacity is insufficient. Reuse and stops remain available. Retry after pressure subsides or explicitly stop an unused project through `project_stop`. The guard never evicts a project to make room for another.
+Projects with heavy JS dev bundlers can add an optional `"modes": {"preview": { ... }}` block (on the project and/or its `worktrees` template) alongside base `dev` services without changing `profiles`:
+
+```json
+"modes": {
+  "preview": {
+    "build_startup_mib": 2560,
+    "build": [
+      {"id": "web", "cwd": "apps/web", "argv": ["pnpm", "run", "preview:build"], "memory_max_mib": 4096, "timeout_seconds": 300}
+    ],
+    "outputs": ["apps/web/.next-preview/BUILD_ID"],
+    "services": [
+      {"id": "web", "cwd": "apps/web", "argv": ["pnpm", "run", "preview"], "ports": [3010], "startup_mib": 384, "memory_max_mib": 1024, "checks": [{"type": "tcp", "host": "127.0.0.1", "port": 3010}]}
+    ]
+  }
+}
+```
+
+- `devkit-projects start <project> --mode preview [--rebuild]` (or MCP `project_start` with `mode="preview"`) stops any running `dev` services first to free RAM, runs serialized bounded `build` steps when the Git/env/command fingerprint or `outputs` changed, and starts the lightweight `preview` services.
+- Omitting `mode` on `start` preserves an already-running mode (defaulting to `dev` only when stopped). `status` reports `modes`, active `mode`, and `generation`; pass `generation` to `stop` (or `expected_generation` to `start`) to prevent clobbering a replacement runtime.
+- Over MCP, a cold `preview` build launches asynchronously and returns `state: "building"` immediately so `projects_status` and `project_logs <project> build` remain responsive.
+
+Use MCP `project_resources` before starting multiple projects. The report samples the configured unit and container memory, then estimates capacity for each project individually (including `preview_cached` and `preview_cold` when configured). The ceiling is the lowest of the configured budget and the cgroup soft and hard limits. The estimate credits 75% of clean inactive file cache. For each guarded service the manager reserves the difference between its startup estimate and current anonymous memory when positive.
+
+Starts serialize through readiness and recheck capacity. New launches defer if the unit is inactive, its probe takes 1.5 seconds or more, memory pressure reaches 5% over ten seconds, high events increase during sampling, or estimated capacity is insufficient. Reuse and stops remain available. Retry after pressure subsides, switch to `mode="preview"` when hinted, or explicitly stop an unused project through `project_stop`. The guard never evicts a project to make room for another.
 
 ### Idle shutdown on Linux
 

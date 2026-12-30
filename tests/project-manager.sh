@@ -755,6 +755,281 @@ class ProjectManagerTest(unittest.TestCase):
         finally:
             core.stop(child)
 
+    def test_preview_mode_build_fingerprint_switch_and_generation_guards(self):
+        repo = self.root / "mode-repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / ".gitignore").write_text(".env\nbuild-count.txt\nfail-build.flag\ndist/\n")
+        (repo / ".env").write_text("APP_NAME=Alpha\nTOKEN=build-secret-val\n")
+        (repo / "src.txt").write_text("v1\n")
+        subprocess.run(["git", "-C", str(repo), "add", ".gitignore", "src.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        port = self.free_port()
+        build_count = repo / "build-count.txt"
+        fail_flag = repo / "fail-build.flag"
+        build_script = (
+            "from pathlib import Path; import sys; "
+            "c = Path('build-count.txt'); "
+            "n = int(c.read_text()) + 1 if c.exists() else 1; "
+            "c.write_text(str(n)); "
+            "print('TOKEN=build-secret-val'); "
+            "sys.exit(2) if Path('fail-build.flag').exists() else None; "
+            "Path('dist').mkdir(exist_ok=True); "
+            "Path('dist/BUILD_ID').write_text(f'build-{n}')"
+        )
+        cfg = {
+            "version": 1,
+            "projects": [{
+                "id": "demo", "name": "Demo", "root": str(repo),
+                "profile_env_file": ".env",
+                "profiles": {
+                    "Alpha": {"set": {"APP_NAME": "Alpha"}},
+                    "Beta": {"set": {"APP_NAME": "Beta"}},
+                },
+                "services": [{
+                    "id": "stack",
+                    "argv": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+                    "ports": [port],
+                    "checks": [{"type": "tcp", "host": "127.0.0.1", "port": port}],
+                }],
+                "modes": {
+                    "preview": {
+                        "build": [{
+                            "id": "compile",
+                            "argv": [sys.executable, "-c", build_script],
+                            "timeout_seconds": 30,
+                        }],
+                        "outputs": ["dist/BUILD_ID"],
+                        "services": [{
+                            "id": "web",
+                            "argv": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+                            "ports": [port],
+                            "checks": [{"type": "tcp", "host": "127.0.0.1", "port": port}],
+                        }],
+                    }
+                },
+            }],
+        }
+        cfg_path = self.root / "mode-projects.json"
+        cfg_path.write_text(json.dumps(cfg))
+        projects = core.load_config(cfg_path)
+        proj = core.find_project(projects, "demo")
+        try:
+            # Start in dev first
+            dev = core.start(proj, timeout=5)
+            self.assertEqual(dev["state"], "running")
+            self.assertEqual(dev["mode"], "dev")
+            self.assertEqual(dev["modes"], ["dev", "preview"])
+            dev_gen = dev["generation"]
+            self.assertTrue(dev_gen)
+
+            # Switch dev -> preview stops dev stack before building and serves web
+            prev = mcp._call(projects, "project_start", {"project": "demo", "mode": "preview"})
+            self.assertEqual(prev["state"], "running")
+            self.assertEqual(prev["mode"], "preview")
+            self.assertEqual(build_count.read_text(), "1")
+            self.assertIsNone(core._owned(proj, proj["services"][0]))
+            self.assertIn("[redacted]", core.logs(proj, "build"))
+            self.assertNotIn("build-secret-val", core.logs(proj, "build"))
+            prev_gen = prev["generation"]
+            self.assertNotEqual(prev_gen, dev_gen)
+
+            # Omitted mode preserves active preview mode (B1)
+            reused = mcp._call(projects, "project_start", {"project": "demo"})
+            self.assertEqual(reused["mode"], "preview")
+            self.assertEqual(reused["generation"], prev_gen)
+            self.assertEqual(build_count.read_text(), "1")
+
+            # Wrong generation refuses stop; matching generation stops cleanly (B1)
+            with self.assertRaisesRegex(core.ProjectError, "generation changed"):
+                mcp._call(projects, "project_stop", {"project": "demo", "generation": "wrong"})
+            self.assertEqual(mcp._call(projects, "project_stop", {"project": "demo", "generation": prev_gen})["state"], "stopped")
+
+            # Restarting preview with unchanged inputs skips build via stamp
+            warm = core.start(proj, timeout=5, mode="preview")
+            self.assertEqual(warm["mode"], "preview")
+            self.assertEqual(build_count.read_text(), "1")
+
+            # Editing a file inside a new untracked directory invalidates stamp (B4)
+            untracked_dir = repo / "extra"
+            untracked_dir.mkdir()
+            (untracked_dir / "note.txt").write_text("a")
+            core.start(proj, timeout=5, mode="preview")
+            self.assertEqual(build_count.read_text(), "2")
+            (untracked_dir / "note.txt").write_text("b")
+            core.start(proj, timeout=5, mode="preview")
+            self.assertEqual(build_count.read_text(), "3")
+
+            # Profile switch preserves preview mode and rebuilds due to .env digest change (B5)
+            switched = core.select_profile(proj, "Beta")
+            self.assertEqual(switched["profile"], "Beta")
+            self.assertEqual(switched["mode"], "preview")
+            self.assertEqual(build_count.read_text(), "4")
+
+            # Failed forced rebuild invalidates old stamp so stale artifacts cannot be reused (B4)
+            fail_flag.write_text("fail")
+            with self.assertRaisesRegex(core.ProjectError, "Build step 'compile' failed"):
+                core.start(proj, timeout=5, mode="preview", rebuild=True)
+            self.assertFalse(core._stamp_path(proj, "preview").exists())
+            fail_flag.unlink()
+
+            # Async MCP cold start returns building immediately and finishes via CLI worker (M1)
+            async_state = mcp._call(projects, "project_start", {"project": "demo", "mode": "preview"}, config_path=cfg_path)
+            self.assertEqual(async_state["state"], "building")
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                cur = core.status(proj)
+                if cur["state"] == "running":
+                    break
+                time.sleep(0.2)
+            cur = core.status(proj)
+            self.assertEqual(cur["state"], "running")
+            self.assertEqual(cur["mode"], "preview")
+            self.assertEqual(build_count.read_text(), "6")
+        finally:
+            core.stop(proj)
+
+    def test_worktree_preview_mode_slots_and_removal_guard(self):
+        repo = self.root / "wt-mode-repo"
+        wt = self.root / "wt-mode-branch"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / "README.md").write_text("ok\n")
+        subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "feat-preview", str(wt)], check=True)
+        base = self.free_port()
+        while base > 65000:
+            base = self.free_port()
+        cfg = {
+            "version": 1,
+            "projects": [{
+                "id": "wtm", "name": "WTM", "root": str(repo),
+                "services": [{"id": "web", "argv": [sys.executable, "-m", "http.server", str(self.port), "--bind", "127.0.0.1"],
+                              "ports": [self.port], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": self.port}]}],
+                "worktrees": {
+                    "port_base": base, "slot_size": 1, "slots": 1,
+                    "services": [{"id": "dev_web", "argv": [sys.executable, "-m", "http.server", "{port0}", "--bind", "127.0.0.1"],
+                                  "ports": ["{port0}"], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": "{port0}"}]}],
+                    "modes": {
+                        "preview": {
+                            "services": [{"id": "preview_web", "argv": [sys.executable, "-m", "http.server", "{port0}", "--bind", "127.0.0.1"],
+                                          "ports": ["{port0}"], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": "{port0}"}]}],
+                        }
+                    },
+                },
+            }],
+        }
+        cfg_path = self.root / "wtm-projects.json"
+        cfg_path.write_text(json.dumps(cfg))
+        projects = core.load_config(cfg_path)
+        parent = core.find_project(projects, "wtm")
+        child = next(p for p in projects if p.get("parent_id") == "wtm")
+        # Unassigned worktree still advertises preview capability
+        self.assertEqual(core.status(child)["modes"], ["dev", "preview"])
+        try:
+            started = core.start(child, timeout=5, mode="preview")
+            self.assertEqual(started["state"], "running")
+            self.assertEqual(started["mode"], "preview")
+            # Removal guard must block deletion while preview-only service runs (B3)
+            with self.assertRaisesRegex(core.ProjectError, "Stop this worktree"):
+                core.remove_worktree(child, parent, confirmation="feat-preview")
+            self.assertTrue(core._worktree_slot_running("wtm", Path(child["root"]), child["_worktree_template"]))
+        finally:
+            core.stop(child)
+
+    def test_codex_regressions_omitted_mcp_reuse_midbuild_drift_async_failure_and_profile_rollback(self):
+        repo = self.root / "reg-repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / ".gitignore").write_text(".env\ndist/\n*.flag\n")
+        (repo / ".env").write_text("APP_NAME=Alpha\n")
+        (repo / "src.txt").write_text("v1\n")
+        subprocess.run(["git", "-C", str(repo), "add", ".gitignore", "src.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        port = self.free_port()
+        build_script = (
+            "from pathlib import Path; import sys; "
+            "Path('dist').mkdir(exist_ok=True); "
+            "Path('dist/BUILD_ID').write_text('ok'); "
+            "Path('src.txt').write_text('mutated-mid-build\\n') if Path('drift.flag').exists() else None; "
+            "sys.exit(3) if Path('fail.flag').exists() else None; "
+            "sys.exit(4) if 'APP_NAME=Beta' in Path('.env').read_text() and Path('fail-beta.flag').exists() else None"
+        )
+        cfg = {
+            "version": 1,
+            "projects": [{
+                "id": "reg", "name": "Reg", "root": str(repo),
+                "profile_env_file": ".env",
+                "profiles": {
+                    "Alpha": {"set": {"APP_NAME": "Alpha"}},
+                    "Beta": {"set": {"APP_NAME": "Beta"}},
+                },
+                "services": [{"id": "dev", "argv": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+                              "ports": [port], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": port}]}],
+                "modes": {"preview": {
+                    "build": [{"id": "compile", "argv": [sys.executable, "-c", build_script], "timeout_seconds": 30}],
+                    "outputs": ["dist/BUILD_ID"],
+                    "services": [{"id": "web", "argv": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+                                  "ports": [port], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": port}]}],
+                }},
+            }],
+        }
+        cfg_path = self.root / "reg-projects.json"
+        cfg_path.write_text(json.dumps(cfg))
+        projects = core.load_config(cfg_path)
+        proj = core.find_project(projects, "reg")
+        try:
+            # Start preview cleanly
+            prev = core.start(proj, timeout=5, mode="preview")
+            self.assertEqual(prev["mode"], "preview")
+            prev_gen = prev["generation"]
+            # Make fingerprint stale, then call MCP project_start with OMITTED mode -> must preserve running preview (B1)
+            (repo / "src.txt").write_text("v2\n")
+            kept = mcp._call(projects, "project_start", {"project": "reg"}, config_path=cfg_path)
+            self.assertEqual(kept["state"], "running")
+            self.assertEqual(kept["mode"], "preview")
+            self.assertEqual(kept["generation"], prev_gen)
+            core.stop(proj)
+
+            # Mid-build source drift rejects build and refuses to spawn services (B5)
+            (repo / "drift.flag").write_text("1")
+            with self.assertRaisesRegex(core.ProjectError, "inputs changed during build"):
+                core.start(proj, timeout=5, mode="preview")
+            self.assertEqual(core.status(proj)["state"], "stopped")
+            (repo / "drift.flag").unlink()
+
+            # Failed async MCP build surfaces terminal state='failed' with error (M1)
+            (repo / "fail.flag").write_text("1")
+            started = mcp._call(projects, "project_start", {"project": "reg", "mode": "preview"}, config_path=cfg_path)
+            self.assertIn(started["state"], ("building", "failed"))
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                cur = core.status(proj)
+                if cur["state"] == "failed":
+                    break
+                time.sleep(0.2)
+            cur = core.status(proj)
+            self.assertEqual(cur["state"], "failed")
+            self.assertIn("Build step 'compile' failed", cur["building"]["error"])
+            (repo / "fail.flag").unlink()
+
+            # Profile switch build failure rolls back .env to Alpha (M4)
+            core.start(proj, timeout=5, mode="preview")
+            (repo / "fail-beta.flag").write_text("1")
+            with self.assertRaisesRegex(core.ProjectError, "restored previous profile"):
+                core.select_profile(proj, "Beta")
+            self.assertEqual(core.selected_profile(proj), "Alpha")
+            self.assertEqual(core.status(proj)["state"], "running")
+        finally:
+            core.stop(proj)
+
 
 unittest.main(verbosity=2)
 PY
