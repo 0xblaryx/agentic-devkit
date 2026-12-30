@@ -57,6 +57,7 @@ pid "{rd}/nginx.pid";
 error_log stderr;
 events {{ worker_connections 512; }}
 http {{
+ map $http_x_forwarded_proto $devkit_https {{ https on; default ""; }}
  fastcgi_buffer_size 64k;
  fastcgi_buffers 8 64k;
  include /etc/nginx/mime.types;
@@ -73,7 +74,7 @@ http {{
   root "{pub}";
   index index.php;
   location / {{ try_files $uri $uri/ /index.php?$query_string; }}
-  location = /index.php {{ include /etc/nginx/fastcgi.conf; fastcgi_pass unix:{php_sock}; }}
+  location = /index.php {{ include /etc/nginx/fastcgi.conf; fastcgi_param HTTPS $devkit_https; fastcgi_pass unix:{php_sock}; }}
   location ~ \\.php {{ return 404; }}
   location ~ /\\. {{ deny all; }}
  }}

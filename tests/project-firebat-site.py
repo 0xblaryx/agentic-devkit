@@ -35,6 +35,8 @@ class FirebatSiteTests(unittest.TestCase):
             self.assertIn("listen 127.0.0.1:44120;", conf)
             self.assertIn("client_max_body_size 64m;", conf)
             self.assertIn("location = /index.php", conf)
+            self.assertIn("map $http_x_forwarded_proto $devkit_https", conf)
+            self.assertIn("fastcgi_param HTTPS $devkit_https;", conf)
             self.assertIn("fastcgi_pass unix:/run/php/firebat.sock;", conf)
             self.assertIn("location ~ \\.php { return 404; }", conf)
             self.assertIn("location ~ /\\. { deny all; }", conf)
