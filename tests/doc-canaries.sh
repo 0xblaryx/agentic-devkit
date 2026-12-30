@@ -283,9 +283,11 @@ assert_contains "$ROOT/plugins/core/conduct/runtime-configuration.md" 'Before op
 assert_contains "$ROOT/plugins/core/conduct/runtime-configuration.md" 'Prefer MCP `projects_status` and `project_start` when available'
 assert_contains "$ROOT/plugins/core/conduct/browser-qa-rules.md" 'Resolve the registered checkout through the manager before probing the origin'
 assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Resolve the local runtime under §2.2 before browser navigation'
-assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'newest available Codex Luna'
+assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" "Inherit the active harness's or worker CLI's configured default model and effort"
 assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'model-routing.md'
-assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Missing cells trigger another Luna/Haiku execution wave'
+assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Missing cells trigger another execution wave'
+assert_not_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Luna'
+assert_not_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Haiku'
 assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Multi-agent fan-out is allowed'
 assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'top-level agent runs Codex browser-client lanes sequentially'
 assert_contains "$ROOT/plugins/core/skills/browser/SKILL.md" 'Complete runtime, surface, revision, fixture and login preflight once before the first lane'
