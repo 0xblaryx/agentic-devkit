@@ -76,7 +76,7 @@ def _call(projects, name, arguments, config_path=None):
     if name == "project_keep_alive":
         return core.keep_alive(project)
     if name == "project_stop":
-        return core.stop(project, generation=arguments.get("generation"))
+        return core.stop(project, generation=arguments.get("generation"), nonblocking=(config_path is not None))
     if name == "project_logs":
         return core.logs(project, arguments["service"])
     if name == "worktree_flags":
@@ -86,7 +86,7 @@ def _call(projects, name, arguments, config_path=None):
             raise core.ProjectError("Worktree required")
         return core.remove_worktree(project, core.find_project(projects, project["parent_id"]), arguments.get("confirmation"))
     if name == "project_select_profile":
-        return core.select_profile(project, arguments["profile"])
+        return core.select_profile(project, arguments["profile"], nonblocking=(config_path is not None))
     raise core.ProjectError(f"Unknown tool: {name}")
 
 

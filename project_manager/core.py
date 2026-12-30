@@ -185,6 +185,7 @@ def load_config(path=CONFIG_PATH):
     projects.extend(_discover_worktrees(projects))
     ids = set()
     ports = set()
+    state_keys = {}
     for project in projects:
         if not isinstance(project, dict) or not isinstance(project.get("root"), str) or not project["root"]:
             raise ProjectError("Every project needs a root directory")
@@ -209,6 +210,12 @@ def load_config(path=CONFIG_PATH):
             _validate_service(identifier, service, root, guard, service_ids, project_ports, ports)
         if not unassigned_worktree and "modes" in project:
             _validate_modes(identifier, project["modes"], root, guard, ports, project_ports)
+        for service in _all_services(project):
+            key = f"{identifier}-{service['id']}"
+            owner = state_keys.get(key)
+            if owner is not None and owner != identifier:
+                raise ProjectError(f"State filename collision between {owner} and {identifier}/{service['id']}")
+            state_keys[key] = identifier
         ports.update(project_ports)
         if not isinstance(project.get("external", []), list):
             raise ProjectError(f"Invalid external checks for {identifier}")
@@ -1817,6 +1824,7 @@ def start(project, timeout=60, mode=None, rebuild=False, expected_generation=Non
             with _try_locked({"id": ".startup"}) as startup_free:
                 if not startup_free:
                     raise ProjectError("Another guarded project build or start is in progress; retry shortly or inspect projects_status")
+                return _start(project, timeout, mode=mode, rebuild=rebuild, expected_generation=expected_generation, op_id=op_id)
     with _startup_lock(project):
         return _start(project, timeout, mode=mode, rebuild=rebuild, expected_generation=expected_generation, op_id=op_id)
 
@@ -2014,10 +2022,13 @@ def _stop_locked(project):
         raise ProjectError(f"{project['id']} failed to stop scopes: {', '.join(failed_scopes)}")
 
 
-def stop(project, generation=None):
+def stop(project, generation=None, nonblocking=False):
     if project.get("parent_id") and project.get("slot") is None:
         return status(project)
-    with _locked(project):
+    lock_cm = _try_locked(project) if nonblocking else _locked(project)
+    with lock_cm as acquired:
+        if nonblocking and not acquired:
+            raise ProjectError(f"{project['id']} has an active build or operation in progress; retry shortly or inspect projects_status")
         if generation is not None:
             _, active_gen = _active_mode_and_generation(project)
             if active_gen is not None and active_gen != generation:
@@ -2074,7 +2085,20 @@ def _atomic_write(path, data):
             os.unlink(temp)
 
 
-def select_profile(project, name):
+def select_profile(project, name, nonblocking=False):
+    if nonblocking:
+        if project.get("_guard"):
+            with _try_locked({"id": ".startup"}) as startup_free:
+                if not startup_free:
+                    raise ProjectError("Another guarded project build or start is in progress; retry shortly or inspect projects_status")
+                with _try_locked(project) as proj_free:
+                    if not proj_free:
+                        raise ProjectError(f"{project['id']} has an active build or operation in progress; retry shortly or inspect projects_status")
+                return _select_profile(project, name)
+        with _try_locked(project) as proj_free:
+            if not proj_free:
+                raise ProjectError(f"{project['id']} has an active build or operation in progress; retry shortly or inspect projects_status")
+        return _select_profile(project, name)
     with _startup_lock(project):
         return _select_profile(project, name)
 

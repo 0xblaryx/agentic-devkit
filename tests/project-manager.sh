@@ -1027,6 +1027,26 @@ class ProjectManagerTest(unittest.TestCase):
                 core.select_profile(proj, "Beta")
             self.assertEqual(core.selected_profile(proj), "Alpha")
             self.assertEqual(core.status(proj)["state"], "running")
+
+            # Non-blocking MCP stop and profile switch fail fast while project lock is held (M2)
+            with core._locked(proj):
+                with self.assertRaisesRegex(core.ProjectError, "active build or operation in progress"):
+                    mcp._call(projects, "project_stop", {"project": "reg"}, config_path=cfg_path)
+                with self.assertRaisesRegex(core.ProjectError, "active build or operation in progress"):
+                    mcp._call(projects, "project_select_profile", {"project": "reg", "profile": "Beta"}, config_path=cfg_path)
+
+            # Ambiguous state filename collision between distinct projects rejected at load_config (M9)
+            bad_cfg = {
+                "version": 1,
+                "projects": [
+                    {"id": "foo-bar", "root": str(repo), "services": [{"id": "web", "argv": ["true"]}]},
+                    {"id": "foo", "root": str(repo), "services": [{"id": "bar-web", "argv": ["true"]}]},
+                ],
+            }
+            bad_path = self.root / "collision.json"
+            bad_path.write_text(json.dumps(bad_cfg))
+            with self.assertRaisesRegex(core.ProjectError, "State filename collision"):
+                core.load_config(bad_path)
         finally:
             core.stop(proj)
 
