@@ -45,7 +45,7 @@ To manage Git worktrees, add a `worktrees` template to the parent project in the
 }
 ```
 
-For multiple repositories, wrap templates in a list. A frontend source can use `id: web`, `name: Фронт`, and `root: ~/www/vetsy`; an API source can use `id: api`, `name: API`, and `root: ~/www/api.vetsy`. Give each entry its own `port_base`, `slot_size`, `services`, and `links` as in the template above.
+For multiple repositories, wrap templates in a list. A frontend source can use `id: web`, `name: Фронт`, and `root: ~/www/my-app`; an API source can use `id: api`, `name: API`, and `root: ~/www/my-app-api`. Give each entry its own `port_base`, `slot_size`, `services`, and `links` as in the template above.
 
 `port_base` begins a project-specific range. A slot has `slot_size` ports, addressed as `{port0}`, `{port1}`, and so on in commands, environment values, checks, and links. By default the range has room for up to ten ports: ten one-port slots or five two-port slots. All discovered worktrees appear in the list even when there are more worktrees than slots; stopped worktrees give up their slot when another needs it. Slots are assigned on first start, kept across restarts, and recycled from stopped worktrees when needed. Configure distinct ranges for projects and keep them clear of base project ports. Worktrees run in their own checkout and use that checkout's dependencies and `.env`; prepare those files before starting. Use commands that accept a port override rather than a script that hardcodes the base project's port.
 
