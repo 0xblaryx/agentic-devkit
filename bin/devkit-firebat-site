@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 NGINX = "/usr/sbin/nginx"
+PHP = "/usr/bin/php"
 PHP_SOCK = "/run/php/firebat.sock"
 COMPOSER = "/usr/local/bin/composer"
 PNPM = "/usr/local/bin/pnpm"
@@ -43,8 +44,10 @@ def render_nginx_conf(runtime_dir: Path, port: int, server_name: str, public_dir
                       *, php_sock: str = PHP_SOCK) -> str:
     if not (1024 <= port <= 65535):
         raise RuntimeError(f"Port out of range: {port}")
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", server_name):
+    tokens = server_name.split()
+    if not tokens or not all(re.fullmatch(r"(?:\*\.)?[A-Za-z0-9._-]+", token) for token in tokens):
         raise RuntimeError(f"Invalid server_name: {server_name}")
+    normalized_name = " ".join(tokens)
     for sub in ("body", "fastcgi", "proxy", "uwsgi", "scgi"):
         (runtime_dir / sub).mkdir(parents=True, exist_ok=True, mode=0o700)
     pub = str(public_dir).replace('"', '\\"')
@@ -65,7 +68,8 @@ http {{
  scgi_temp_path "{rd}/scgi";
  server {{
   listen 127.0.0.1:{port};
-  server_name {server_name};
+  server_name {normalized_name};
+  client_max_body_size 64m;
   root "{pub}";
   index index.php;
   location / {{ try_files $uri $uri/ /index.php?$query_string; }}
@@ -87,29 +91,45 @@ def cmd_serve(port: int, server_name: str, cwd: Path, state_base: Path) -> None:
     os.execv(NGINX, [NGINX, "-c", str(conf_path), "-g", "daemon off;"])
 
 
-def cmd_prepare(cwd: Path) -> None:
+def select_vite_build_script(data: dict, explicit: str | None = None) -> str | None:
+    scripts = data.get("scripts") if isinstance(data, dict) else {}
+    if not isinstance(scripts, dict):
+        return None
+    if explicit:
+        return explicit if explicit in scripts else None
+    deps = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})} if isinstance(data, dict) else {}
+    uses_vite = "vite" in deps or any("vite" in str(v) for v in scripts.values())
+    if not uses_vite:
+        return None
+    backend = scripts.get("build:backend")
+    if isinstance(backend, str) and "vite" in backend and "vite" not in str(scripts.get("build", "")):
+        return "build:backend"
+    return "build" if "build" in scripts else None
+
+
+def cmd_prepare(cwd: Path, *, build_script: str | None = None, skip_vite: bool = False) -> None:
     root = cwd.resolve(strict=True)
     for rel in ("storage/framework/cache", "storage/framework/sessions", "storage/framework/views",
                 "storage/logs", "bootstrap/cache"):
         (root / rel).mkdir(parents=True, exist_ok=True)
     if (root / "composer.json").is_file() and not (root / "vendor/autoload.php").is_file():
         subprocess.run([COMPOSER, "install", "--no-interaction", "--prefer-dist"], cwd=root, check=True, timeout=300)
+    if (root / "bootstrap/cache/config.php").exists() and (root / "artisan").is_file():
+        subprocess.run([PHP, "artisan", "config:clear"], cwd=root, check=True, timeout=60)
     pkg = root / "package.json"
-    if pkg.is_file() and not (root / "public/build/manifest.json").is_file():
+    if pkg.is_file() and not skip_vite and not (root / "public/build/manifest.json").is_file():
         try:
             data = json.loads(pkg.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
-        scripts = data.get("scripts") if isinstance(data, dict) else {}
-        deps = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})} if isinstance(data, dict) else {}
-        uses_vite = "vite" in deps or any("vite" in str(v) for v in (scripts or {}).values())
-        if uses_vite and isinstance(scripts, dict) and "build" in scripts:
+        chosen = select_vite_build_script(data, explicit=build_script)
+        if chosen:
             use_pnpm = (root / "pnpm-lock.yaml").is_file()
             tool = PNPM if use_pnpm else NPM
             if not (root / "node_modules").exists():
                 install = [tool, "install", "--frozen-lockfile"] if use_pnpm else [tool, "ci"]
                 subprocess.run(install, cwd=root, check=True, timeout=300)
-            subprocess.run([tool, "run", "build"], cwd=root, check=True, timeout=300)
+            subprocess.run([tool, "run", chosen], cwd=root, check=True, timeout=300)
 
 
 def main(argv=None) -> int:
@@ -118,7 +138,9 @@ def main(argv=None) -> int:
     serve = sub.add_parser("serve")
     serve.add_argument("port", type=int)
     serve.add_argument("--server-name", default="_")
-    sub.add_parser("prepare")
+    prep = sub.add_parser("prepare")
+    prep.add_argument("--build-script", default=None)
+    prep.add_argument("--skip-vite", action="store_true")
     args = parser.parse_args(argv)
     cwd = Path.cwd()
     state_base = Path.home() / ".config/devkit-sites"
@@ -126,7 +148,7 @@ def main(argv=None) -> int:
         if args.cmd == "serve":
             cmd_serve(args.port, args.server_name, cwd, state_base)
         else:
-            cmd_prepare(cwd)
+            cmd_prepare(cwd, build_script=args.build_script, skip_vite=args.skip_vite)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"devkit-firebat-site: {exc}", file=sys.stderr)
         return 1

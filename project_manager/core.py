@@ -264,6 +264,16 @@ def _worktree_settings(project, settings):
         or ".." in Path(env_source).parts
     ):
         raise ProjectError(f"Invalid worktree env source for {project['id']}")
+    env_overrides = settings.get("env_overrides")
+    if env_overrides is not None and (
+        not isinstance(env_overrides, dict)
+        or not all(
+            isinstance(key, str) and ENV_KEY.fullmatch(key)
+            and isinstance(value, str) and "\n" not in value and "\r" not in value
+            for key, value in env_overrides.items()
+        )
+    ):
+        raise ProjectError(f"Invalid worktree env overrides for {project['id']}")
     shared_paths = settings.get("shared_paths", [])
     if not isinstance(shared_paths, list) or any(
         not isinstance(path, str)
@@ -440,6 +450,18 @@ def _prepare_worktree(project):
         if not raw_target.exists() and not raw_target.is_symlink():
             raw_target.parent.mkdir(parents=True, exist_ok=True)
             _atomic_copy_file(source, raw_target)
+
+    env_overrides = project.get("env_overrides")
+    if env_overrides:
+        if raw_target.is_symlink():
+            raise ProjectError(f"Worktree environment file must be private for {project['id']}: {raw_target}")
+        raw_target.parent.mkdir(parents=True, exist_ok=True)
+        if not raw_target.exists():
+            fd = os.open(raw_target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+        values = _env_values(raw_target)
+        if any(values.get(key) != value for key, value in env_overrides.items()):
+            _write_env(raw_target, raw_target.read_bytes(), env_overrides)
 
     for relative in settings.get("shared_paths", []):
         if composer_project and Path(relative) == Path("vendor"):

@@ -658,6 +658,59 @@ class ProjectManagerTest(unittest.TestCase):
         self.assertEqual(responses[-2]["id"], 0)
         self.assertEqual(responses[-1]["id"], 3)
 
+    def test_worktree_env_overrides_render_ports_and_preserve_secrets(self):
+        repo = self.root / "repo"
+        wt = self.root / "repo-wt"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.test"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        (repo / "README.md").write_text("ok\n")
+        subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "feat", str(wt)], check=True)
+        (repo / ".env").write_text("APP_URL=http://api.app.test\nCORS_ALLOWED_ORIGINS=http://app.test\nSECRET=keep\n")
+        base = self.free_port()
+        while base > 65000:
+            base = self.free_port()
+        cfg = {
+            "version": 1,
+            "projects": [{
+                "id": "app", "name": "App", "root": str(repo),
+                "services": [{"id": "web", "argv": [sys.executable, "-m", "http.server", str(self.port), "--bind", "127.0.0.1"],
+                              "ports": [self.port], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": self.port}]}],
+                "worktrees": {
+                    "port_base": base, "slot_size": 2, "slots": 2,
+                    "env_source": ".env",
+                    "env_overrides": {
+                        "APP_URL": "http://api.app-wt{port0}.test",
+                        "CORS_ALLOWED_ORIGINS": "http://app-wt{port0}.test,http://127.0.0.1:{port1}",
+                    },
+                    "services": [
+                        {"id": "web", "argv": [sys.executable, "-m", "http.server", "{port0}", "--bind", "127.0.0.1"],
+                         "ports": ["{port0}"], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": "{port0}"}]},
+                        {"id": "api", "argv": [sys.executable, "-m", "http.server", "{port1}", "--bind", "127.0.0.1"],
+                         "ports": ["{port1}"], "checks": [{"type": "tcp", "host": "127.0.0.1", "port": "{port1}"}]},
+                    ],
+                },
+            }],
+        }
+        cfg_path = self.root / "wt-projects.json"
+        cfg_path.write_text(json.dumps(cfg))
+        projects = core.load_config(cfg_path)
+        child = next(p for p in projects if p.get("parent_id") == "app")
+        try:
+            started = core.start(child, timeout=5)
+            self.assertEqual(started["state"], "running")
+            env_text = (wt / ".env").read_text()
+            self.assertIn(f"APP_URL=http://api.app-wt{base}.test\n", env_text)
+            self.assertIn(f"CORS_ALLOWED_ORIGINS=http://app-wt{base}.test,http://127.0.0.1:{base + 1}\n", env_text)
+            self.assertIn("SECRET=keep\n", env_text)
+            # Parent .env stays untouched
+            self.assertIn("APP_URL=http://api.app.test\n", (repo / ".env").read_text())
+        finally:
+            core.stop(child)
+
 
 unittest.main(verbosity=2)
 PY
