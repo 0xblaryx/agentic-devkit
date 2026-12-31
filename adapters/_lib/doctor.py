@@ -8,14 +8,25 @@ Verifies:
 """
 
 import argparse
+import ast
 import json
 import os
 import plistlib
 import re
 import shlex
 import sys
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from project_manager import config as pm_config  # noqa: E402
 
 
 def canonical_projects_config(home, env):
@@ -67,35 +78,153 @@ def _extract_gate_config(command):
     return None
 
 
+def _strip_toml_comment(line):
+    quote = None
+    escaped = False
+    for index, ch in enumerate(line):
+        if quote:
+            if quote == '"' and escaped:
+                escaped = False
+            elif quote == '"' and ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "#":
+            return line[:index]
+    return line
+
+
+def _parse_toml_string(raw):
+    raw = raw.strip()
+    if raw.startswith('"') and raw.endswith('"'):
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, str) else None
+        except ValueError:
+            return None
+    if raw.startswith("'") and raw.endswith("'") and len(raw) >= 2:
+        return raw[1:-1]
+    return None
+
+
+def _parse_codex_toml_fallback(text):
+    """Minimal Python 3.9/3.10 fallback extracting devkit-projects MCP & PreToolUse hooks."""
+    mcp_entry = {}
+    mcp_env = {}
+    pre_tool_hooks = []
+    section = None
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        stripped = _strip_toml_comment(lines[index]).strip()
+        index += 1
+        if not stripped:
+            continue
+        if stripped.startswith("[[") and stripped.endswith("]]"):
+            header = stripped[2:-2].strip()
+            if header == "hooks.PreToolUse.hooks":
+                section = "pre_hook"
+                pre_tool_hooks.append({})
+            else:
+                section = None
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            header = stripped[1:-1].strip()
+            normalized = header.replace('"', "").replace("'", "")
+            if normalized == "mcp_servers.devkit-projects":
+                section = "mcp"
+            elif normalized == "mcp_servers.devkit-projects.env":
+                section = "mcp_env"
+            else:
+                section = None
+            continue
+        if section is None or "=" not in stripped:
+            continue
+        key, raw_val = stripped.split("=", 1)
+        key = key.strip().strip('"').strip("'")
+        raw_val = raw_val.strip()
+        if raw_val.startswith("["):
+            buf = raw_val
+            while buf.count("[") > buf.count("]") and index < len(lines):
+                buf += " " + _strip_toml_comment(lines[index]).strip()
+                index += 1
+            try:
+                parsed = ast.literal_eval(buf)
+            except (SyntaxError, ValueError):
+                parsed = None
+            if section == "mcp" and key == "args" and isinstance(parsed, list):
+                mcp_entry["args"] = [str(item) for item in parsed]
+            continue
+        str_val = _parse_toml_string(raw_val)
+        if str_val is None:
+            continue
+        if section == "mcp" and key == "command":
+            mcp_entry["command"] = str_val
+        elif section == "mcp_env":
+            mcp_env[key] = str_val
+        elif section == "pre_hook" and pre_tool_hooks and key == "command":
+            pre_tool_hooks[-1]["command"] = str_val
+
+    result = {}
+    if mcp_entry or mcp_env:
+        if mcp_env:
+            mcp_entry["env"] = mcp_env
+        result["mcp_servers"] = {"devkit-projects": mcp_entry}
+    if pre_tool_hooks:
+        result["hooks"] = {"PreToolUse": [{"hooks": pre_tool_hooks}]}
+    return result
+
+
+def _load_codex_toml(path):
+    try:
+        text = path.read_text()
+    except OSError:
+        return {}
+    if tomllib is not None:
+        try:
+            return tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            return {}
+    return _parse_codex_toml_fallback(text)
+
+
 def _projects_summary(path):
     p = Path(path)
     if not p.exists():
         return {"exists": False, "valid": False, "count": 0, "ids": []}
     try:
-        data = json.loads(p.read_text())
-        if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
-            return {"exists": True, "valid": False, "count": 0, "ids": []}
-        ids = [item.get("id") or item.get("name") or "?" for item in data["projects"] if isinstance(item, dict)]
+        projects = pm_config.load_config(p)
+        ids = [proj["id"] for proj in projects if not proj.get("parent_id")]
         return {"exists": True, "valid": True, "count": len(ids), "ids": ids}
-    except (OSError, ValueError):
-        return {"exists": True, "valid": False, "count": 0, "ids": []}
+    except (pm_config.ProjectError, OSError, ValueError) as exc:
+        ids = []
+        try:
+            raw = json.loads(p.read_text())
+            if isinstance(raw, dict) and isinstance(raw.get("projects"), list):
+                ids = [item.get("id") or item.get("name") or "?" for item in raw["projects"] if isinstance(item, dict)]
+        except (OSError, ValueError):
+            pass
+        return {"exists": True, "valid": False, "count": len(ids), "ids": ids, "error": str(exc)}
 
 
 def _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, cursor_dir, qwen_dir):
     consumers = []
 
     # 1. macOS LaunchAgent UI (com.agentic-devkit.projects-ui.plist)
+    # launchd does NOT inherit interactive shell exports (e.g. shell-only XDG_CONFIG_HOME
+    # or DEVKIT_PROJECTS_CONFIG); resolve using ONLY the plist's own EnvironmentVariables + HOME.
     plist_path = home / "Library/LaunchAgents/com.agentic-devkit.projects-ui.plist"
     if plist_path.is_file():
         try:
             plist = plistlib.loads(plist_path.read_bytes())
             prog_args = [str(a) for a in plist.get("ProgramArguments", [])]
-            plist_env = dict(env)
-            for k, v in (plist.get("EnvironmentVariables") or {}).items():
-                plist_env[str(k)] = str(v)
+            plist_env = {str(k): str(v) for k, v in (plist.get("EnvironmentVariables") or {}).items()}
+            plist_home = Path(plist_env["HOME"]).expanduser() if plist_env.get("HOME") else home
             explicit_cfg = _extract_flag(prog_args, "--config")
             bin_arg = next((a for a in prog_args if a.endswith("devkit-projects")), str(devkit_home))
-            cfg = Path(explicit_cfg).expanduser() if explicit_cfg else resolve_default_projects_config(bin_arg, home, plist_env)
+            cfg = Path(explicit_cfg).expanduser() if explicit_cfg else resolve_default_projects_config(bin_arg, plist_home, plist_env)
             consumers.append({"name": "launchd:projects-ui", "source": str(plist_path), "path": str(cfg), "realpath": _realpath(cfg)})
         except (OSError, ValueError, plistlib.InvalidFileException):
             consumers.append({"name": "launchd:projects-ui", "source": str(plist_path), "path": None, "realpath": None, "error": "unreadable plist"})
@@ -132,10 +261,7 @@ def _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, c
     # Codex MCP + dev-server-gate in config.toml
     codex_cfg_path = codex_dir / "config.toml"
     if codex_cfg_path.is_file():
-        try:
-            codex_data = tomllib.loads(codex_cfg_path.read_text())
-        except (OSError, tomllib.TOMLDecodeError):
-            codex_data = {}
+        codex_data = _load_codex_toml(codex_cfg_path)
         mcp_servers = codex_data.get("mcp_servers")
         if isinstance(mcp_servers, dict) and isinstance(mcp_servers.get("devkit-projects"), dict):
             entry = mcp_servers["devkit-projects"]
@@ -280,16 +406,24 @@ def run_doctor(devkit_home, self_root, profile="full", env=None):
     issues = []
     warnings = []
 
-    # --- 1. projects.json split-brain check ---
+    # --- 1. projects.json split-brain & validity check ---
     canonical_cfg = canonical_projects_config(home, env)
     candidate_files = []
+    summary_cache = {}
+
+    def _cached_summary(rp):
+        if rp not in summary_cache:
+            summary_cache[rp] = _projects_summary(rp)
+        return summary_cache[rp]
+
     for label, p in [
         ("canonical", canonical_cfg),
         ("global_clone", devkit_home / "projects.json"),
         ("self_clone", self_root / "projects.json"),
     ]:
         if p.exists() or p.is_symlink():
-            candidate_files.append({"label": label, "path": str(p), "realpath": _realpath(p), "summary": _projects_summary(p)})
+            rp = _realpath(p)
+            candidate_files.append({"label": label, "path": str(p), "realpath": rp, "summary": _cached_summary(rp)})
 
     distinct_files = {}
     for item in candidate_files:
@@ -306,7 +440,26 @@ def run_doctor(devkit_home, self_root, profile="full", env=None):
             "remediation": f"Consolidate into {canonical_cfg} and remove stale clone-local projects.json copies.",
         })
 
+    invalid_reported = set()
+    for rp, items in sorted(distinct_files.items()):
+        summary = items[0]["summary"]
+        if summary["exists"] and not summary["valid"]:
+            invalid_reported.add(rp)
+            detail = f" ({summary['error']})" if summary.get("error") else ""
+            issues.append({
+                "check": "projects_json_invalid",
+                "message": f"Invalid projects.json at {rp}{detail}",
+            })
+
     consumers = _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, cursor_dir, qwen_dir)
+    for consumer in consumers:
+        if not consumer.get("error"):
+            consumer["summary"] = _cached_summary(consumer["realpath"])
+
+    has_active_registry = any(item["summary"]["exists"] for item in candidate_files) or any(
+        (c.get("summary") or {}).get("exists") for c in consumers
+    )
+
     consumer_realpaths = {}
     for consumer in consumers:
         if consumer.get("error"):
@@ -316,36 +469,47 @@ def run_doctor(devkit_home, self_root, profile="full", env=None):
             })
             continue
         rp = consumer["realpath"]
-        summary = _projects_summary(rp)
-        consumer["summary"] = summary
-        if not summary["exists"] and (consumer["name"].endswith(":mcp") or consumer["name"] == "launchd:projects-ui"):
-            issues.append({
-                "check": "projects_json_missing",
-                "message": f"{consumer['name']} resolves to missing projects.json: {rp}",
-            })
-        if summary["exists"] and not summary["valid"]:
+        summary = consumer["summary"]
+        is_hook = consumer["name"].endswith(":dev-server-gate")
+        if not summary["exists"]:
+            if consumer["name"].endswith(":mcp") or consumer["name"] == "launchd:projects-ui":
+                issues.append({
+                    "check": "projects_json_missing",
+                    "message": f"{consumer['name']} resolves to missing projects.json: {rp}",
+                })
+            elif is_hook and has_active_registry:
+                issues.append({
+                    "check": "projects_json_missing",
+                    "message": f"{consumer['name']} points to stale/missing projects.json: {rp}",
+                    "remediation": "Run bin/devkit-install so dev-server-gate hooks pin the active registry.",
+                })
+        elif not summary["valid"] and rp not in invalid_reported:
+            detail = f" ({summary['error']})" if summary.get("error") else ""
             issues.append({
                 "check": "projects_json_invalid",
-                "message": f"{consumer['name']} resolves to invalid projects.json: {rp}",
+                "message": f"{consumer['name']} resolves to invalid projects.json: {rp}{detail}",
             })
-        if summary["exists"]:
+        if summary["exists"] or (is_hook and has_active_registry):
             consumer_realpaths.setdefault(rp, []).append(consumer)
 
     if len(consumer_realpaths) > 1:
         all_ids = set()
         for rp in consumer_realpaths:
-            all_ids.update(_projects_summary(rp)["ids"])
+            all_ids.update(_cached_summary(rp)["ids"])
         parts = []
         for rp, group in sorted(consumer_realpaths.items()):
-            summary = _projects_summary(rp)
-            missing = sorted(all_ids - set(summary["ids"]))
+            summary = _cached_summary(rp)
             names = ", ".join(c["name"] for c in group)
-            suffix = f"; missing: {', '.join(missing)}" if missing else ""
-            parts.append(f"[{names}] -> {rp} ({summary['count']} projects{suffix})")
+            if not summary["exists"]:
+                parts.append(f"[{names}] -> {rp} (missing)")
+            else:
+                missing = sorted(all_ids - set(summary["ids"]))
+                suffix = f"; missing: {', '.join(missing)}" if missing else ""
+                parts.append(f"[{names}] -> {rp} ({summary['count']} projects{suffix})")
         issues.append({
             "check": "projects_json_split_brain",
             "message": "Consumers read different projects.json files: " + " vs ".join(parts),
-            "remediation": f"Move the authoritative registry to {canonical_cfg}, remove clone-local copies, and drop hardcoded --config overrides in LaunchAgent/MCP configs.",
+            "remediation": f"Move the authoritative registry to {canonical_cfg}, remove clone-local copies, drop hardcoded --config overrides, and rerun bin/devkit-install.",
         })
 
     # --- 2. Core skills, policy, hooks, and subagents parity ---
