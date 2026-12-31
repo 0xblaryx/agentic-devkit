@@ -28,8 +28,10 @@ that deliberately by triggering it.
 An explicit trigger outranks every "not worth it" heuristic in this file. If the user asked, run it.
 
 The peer run can fail after the gate passes — missing binary, `Not logged in`, refused sandbox escalation, timeout,
-empty output. In every such case: retry at most once, then state `Cross-check: skipped — <reason>` in one line, deliver
-your native answer in full, and stop. Never widen the peer's permissions to make it run.
+empty output. On an **initial Round 1** failure: retry at most once, then state `Cross-check: skipped — <reason>` in
+one line, deliver your native answer in full, and stop. On a **Round 2 rebuttal** failure, follow
+`plugins/core/conduct/cross-agent-review.md#bounded-rebuttal-on-unresolved-material-disputes` (preserve Round 1
+findings; never widen permissions).
 
 ## Procedure
 
@@ -46,43 +48,49 @@ answer and diagnostics in separate scratchpad files. Launch it in the background
 that output out of your context; otherwise finish your own answer first, then launch it. The decision follows output
 isolation, not the caller or peer's brand.
 
-Use the local CLI entry for the launch, final-answer capture and any version-specific flag checks. Ground your own
-pass in real evidence before reading the peer's work.
+Use the local CLI entry's resumable launch form (`peer-cli.md`, e.g. `--json` for Codex or `--session-id` for Claude)
+and capture `peer_id` on Round 1 so any remaining material dispute can run a same-thread rebuttal. Ground your own pass
+in real evidence before reading the peer's work.
 
 ### 3. Verify both sides against primary evidence
 
-Neither answer is authoritative. For every claim the two runs disagree on, and every peer claim you are about to adopt,
-check the actual file, line, command output, or doc. Discard whatever is unevidenced, out of scope, or wrong on
-inspection — including your own.
+Neither answer is authoritative; judge every retained claim from **both** sides (including native-only claims and any
+new rebuttal evidence) by primary evidence, materiality, and proportionality under
+`plugins/core/conduct/cross-agent-review.md` §3 and `plugins/core/conduct/review-findings-format.md#materiality-test`
+(keeping a real defect when rejecting an oversized remedy).
 
-### 4. Merge
+### 4. Merge (with bounded rebuttal on material contradictions)
 
 | Relation | Action |
 |---|---|
-| Both agree, evidence checks out | Highest confidence. State it plainly. |
-| Peer found something you missed, verified | Adopt. Tag `(via <peer>)`. |
-| You found something the peer missed | Keep as-is. |
-| Direct contradiction | Resolve by evidence, not by vote. If the evidence is genuinely ambiguous, present both readings and name what would settle it. |
-| Peer claim fails verification | Discard silently unless it exposes a real ambiguity in the task. |
+| Both agree, evidence checks out | Highest confidence (corroborated). State it plainly. |
+| Peer found something you missed, verified and material | Adopt. Tag `(via <peer>)`. |
+| You found something the peer missed, verified and material | Keep as-is. |
+| Material contradiction remaining after verification | Run the single same-ID, same-boundary challenge per `cross-agent-review.md#bounded-rebuttal-on-unresolved-material-disputes`. Resolve by evidence, not by vote; if still genuinely ambiguous or safe resume is unavailable, present both readings and name what would settle it. |
+| Claim from either side fails verification or materiality | Reject or mark `immaterial` with a one-line reason; never silently expand scope to satisfy an unevidenced or disproportionate suggestion. |
 
 The deliverable is one merged answer, not two reports side by side.
 
 ### 5. Implement — only when the task was a change
 
-The peer never edits. When the merged answer changes code, implement it in this session under `devkit-coder`, then run
-the verification the change warrants per `plugins/core/conduct/verification-loop.md`. A solution altered by the merge is
-unverified until it is re-run; adopting a peer's proposal is not evidence that it works.
+The peer never edits. When the merged answer changes code, implement it in this session under `devkit-coder`, fixing
+the root mechanism rather than stacking per-example patches, then run the verification the change warrants per
+`plugins/core/conduct/verification-loop.md`. A solution altered by the merge is unverified until it is re-run; adopting
+a peer's proposal is not evidence that it works.
 
 ### 6. Report
 
-Answer first. Then one line of provenance: what the peer added, what was discarded, and any unresolved contradiction —
-e.g. `Cross-check (codex): 1 point merged, 2 discarded as unevidenced; no contradictions.`
+Answer first. Then one line of provenance: peer identity (tagging `same-family` when applicable), what the peer added,
+what was rejected/immaterial, and any rebuttal outcome or unresolved contradiction — e.g.
+`Cross-check (codex): 1 point merged, 1 rejected, 1 immaterial; 1 rebuttal converged (no contradictions).`
 
 ## Hard rules
 
 - **No recursion.** The peer prompt never names this skill and never asks for a cross-check. A peer that delegates back
   forks infinitely and burns the budget.
-- **One peer pass per task.** Not one per sub-question, not one per iteration of a fix.
+- **At most one initial blind pass plus one bounded rebuttal.** Never run a peer pass per sub-question or per fix
+  iteration; run the single same-ID rebuttal per `cross-agent-review.md#bounded-rebuttal-on-unresolved-material-disputes`
+  only when Round 1 leaves an unresolved material contradiction.
 - **The peer never writes to the repo.** Preserve its enforced write boundary on every launch and resume under
   `plugins/core/conduct/cross-agent-review.md` → "Write boundary and invocation". Tool policies and OS sandboxes are
   different mechanisms; name the one actually used. Read-only prompt wording alone is insufficient.

@@ -17,10 +17,31 @@ Pair uses Umputun's `two-agent-mailbox-chat` transport. Its maintained implement
 receiver hooks. Nothing is typed into the peer's composer.
 
 **The value is disagreement.** An agent alone accepts its own reasoning. A second agent with its own context attacks
-it first. What should come out is a located disagreement or a checked fact.
+it first. What should come out is a located disagreement, a simpler design, or a checked fact — never one agent
+silently echoing or blindly obeying the other.
 
-When the peer authored the changes under review, complete your own review before sending findings to the peer for
-rebuttal. Do not ask the author to review its own changes in parallel.
+## Independent stance & challenge
+
+Applies to every pair mode — open questions, design explorations, and reviews (preserving single-pass read-only review
+in `review-findings-format.md#review-only-mode--default` when no repair or debate follow-up is authorized):
+
+- **Freeze your own position before sending Round 1 on open questions and design explorations.** Whenever reply
+  isolation is unavailable (incoming mailbox messages inject directly into your turn), write your concise 3–5 bullet
+  stance in scratch or turn notes *before* calling `mailbox-chat.py say`. Send the raw problem, constraints, and
+  explicit non-goals rather than anchoring Round 1 on a finished draft. Compare both independent takes explicitly and
+  never adopt the peer's answer post-hoc as "both of us agree."
+- **Review independently before rebuttal; never miscredit peer findings.** When the peer authored the changes under
+  review, complete your own review before sending findings to the peer for rebuttal; do not ask the author to review
+  its own changes in parallel. When you are the writer handing off your own diff for peer review, skip a separate
+  pre-review pass and credit findings you first learned from the peer to the peer (do not relabel them as independent
+  corroboration after verifying them).
+- **State explicit non-goals in briefs.** Name what is deliberately out of scope so the peer does not chase
+  out-of-scope ghosts or re-open settled trade-offs.
+- **Challenge unresolved material conflicts instead of folding or deciding privately.** Both sides independently verify
+  the premise and return a grounded objection or checked agreement (no performative agreement). Verify every peer
+  claim against primary evidence using the `corroborate`, `adopt`, `reject`, and `immaterial` dispositions in
+  `plugins/core/conduct/cross-agent-review.md` §3. When a material contradiction remains after verification, send one
+  focused challenge with counter-evidence or a simpler counter-proposal before settling or escalating to the user.
 
 Route publishing-owner discussions and messages beginning `Delivery coordination from ...` through
 `plugins/core/skills/git/references/coordination.md`. That workflow retains its dedicated `peer-chat.py --coordination`
@@ -92,7 +113,16 @@ ask the user which pane remains the writer.
 When pair is used for code review and an authorized repair workflow (pair itself never grants repair authority), the
 sole writer is the single adjudicator and enforces `plugins/core/conduct/review-findings-format.md#review-completion-gate`
 plus `plugins/core/conduct/surgical-changes.md#upfront-sketch--divergence-check` (tracking original estimates and
-round-over-round counts instead of treating peer messages as an expanding spec).
+round-over-round counts instead of treating peer messages as an expanding spec):
+
+- **Follow the ordered pass decision before editing or rebutting.** Do not blanket-apply all peer items. When zero
+  Blocking findings and no unresolved material dispute remain, record settled non-blocking dispositions and stop
+  without demanding another round. Trigger a bounded challenge only on unresolved material disputes.
+- **Fix mechanisms, not examples.** If your pushback fails verification, concede factually in one line and fix the
+  underlying mechanism (sweeping for the same construct) rather than stacking one literal counterexample guard per
+  round.
+- **Stop stalemates instead of burning rounds.** If an unresolved material objection repeats across consecutive rounds
+  with no new code evidence and no edits are warranted, stop the loop and present both positions to the user.
 
 ## Supported peers and limits
 
