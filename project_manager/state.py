@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from . import config, resources
 
 
-STATE_PATH = Path(os.environ.get("DEVKIT_PROJECTS_STATE_DIR") or (Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "agentic-devkit/projects")).expanduser()
+STATE_PATH = config._safe_expanduser(os.environ.get("DEVKIT_PROJECTS_STATE_DIR") or (config._safe_expanduser(os.environ.get("XDG_STATE_HOME", "~/.local/state")) / "agentic-devkit/projects"))
 
 
 class _NoRedirect(HTTPRedirectHandler):

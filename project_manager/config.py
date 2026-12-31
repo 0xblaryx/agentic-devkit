@@ -28,16 +28,24 @@ class ProjectError(Exception):
     pass
 
 
+def _safe_expanduser(path):
+    p = Path(path)
+    try:
+        return p.expanduser()
+    except RuntimeError:
+        return p
+
+
 def canonical_config_path():
     xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+    base = _safe_expanduser(xdg) if xdg else (Path.home() / ".config")
     return base / "agentic-devkit" / "projects.json"
 
 
 def resolve_config_path(devkit_root=None):
     explicit = os.environ.get("DEVKIT_PROJECTS_CONFIG")
     if explicit:
-        return Path(explicit).expanduser()
+        return _safe_expanduser(explicit)
     canonical = canonical_config_path()
     if canonical.exists() or canonical.is_symlink():
         return canonical
@@ -221,7 +229,7 @@ def find_project(projects, identifier):
 def load_config(path=None):
     from .worktrees import _discover_worktrees
 
-    path = resolve_config_path() if path is None else Path(path).expanduser()
+    path = resolve_config_path() if path is None else _safe_expanduser(path)
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError) as error:
@@ -252,7 +260,7 @@ def load_config(path=None):
             raise ProjectError(f"Invalid idle timeout for {identifier}, minimum 30 minutes")
         if guard:
             project["_guard"] = guard
-        root = Path(project.get("root", "")).expanduser()
+        root = _safe_expanduser(project.get("root", ""))
         if not root.is_dir():
             raise ProjectError(f"Missing project directory for {identifier}: {root}")
         project["root"] = str(root.resolve())

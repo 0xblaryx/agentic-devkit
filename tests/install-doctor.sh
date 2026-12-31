@@ -338,30 +338,73 @@ assert any(
 ), data["issues"]
 PY
 
-# Malformed inputs: unknown ~user (expanduser RuntimeError), non-string project IDs, and secret in error text
+# Malformed inputs:
+# (a) DEVKIT_PROJECTS_CONFIG with unknown ~user must not crash at import time
+unknown_env_out="$TMP_DIR/doctor-unknown-env.json"
+set +e
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
+  DEVKIT_PROJECTS_CONFIG="~no_such_user_devkit_test/projects.json" \
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$unknown_env_out"
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || fail "doctor crashed on unknown ~user DEVKIT_PROJECTS_CONFIG (rc=$rc)"
+python3 - "$unknown_env_out" <<'PY' || fail "unknown ~user DEVKIT_PROJECTS_CONFIG JSON assertion failed"
+import json, sys
+data = json.loads(open(sys.argv[1]).read())
+assert "issues" in data, data
+PY
+
+# (b) Valid project ID with unknown ~user root must not crash load_config/doctor
 cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<'JSON'
 {
   "version": 1,
   "projects": [
-    {"id": ["not-a-string"], "name": 42, "root": "~no_such_user_devkit_test/repo", "services": [{"id": "web", "argv": ["true"]}]}
+    {"id": "valid_id", "root": "~no_such_user_devkit_test/repo", "services": [{"id": "web", "argv": ["true"]}]}
   ]
 }
 JSON
-malformed_out="$TMP_DIR/doctor-malformed.json"
+malformed_root_out="$TMP_DIR/doctor-malformed-root.json"
 set +e
 HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
-  bash "$ROOT/bin/devkit-install" --doctor --json > "$malformed_out"
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$malformed_root_out"
 rc=$?
 set -e
-[ "$rc" -eq 1 ] || fail "expected clean exit 1 (not crash) on malformed ~user/non-string IDs, got $rc"
-python3 - "$malformed_out" <<'PY' || fail "malformed input crash-safety assertion failed"
+[ "$rc" -eq 1 ] || fail "expected clean exit 1 on valid_id with unknown ~user root, got $rc"
+python3 - "$malformed_root_out" <<'PY' || fail "unknown ~user root assertion failed"
 import json, sys
 data = json.loads(open(sys.argv[1]).read())
 assert data["ok"] is False
 assert any(i["check"] == "projects_json_invalid" for i in data["issues"]), data["issues"]
 PY
 
-# Credential redaction in validation error output (e.g. invalid health check URL with basic auth / token)
+# (c) Non-string project IDs during multi-consumer split-brain must not crash set()/sorted()
+cat > "$SHADOW_HOME/.claude.json" <<JSON
+{"mcpServers":{"devkit-projects":{"command":"$GLOBAL_CLONE/bin/devkit-projects","args":["mcp"]}}}
+JSON
+cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<JSON
+{
+  "version": 1,
+  "projects": [
+    {"id": ["not-a-string"], "name": 42, "root": "$APP_ROOT", "services": [{"id": "web", "argv": ["true"]}]}
+  ]
+}
+JSON
+malformed_id_out="$TMP_DIR/doctor-malformed-id.json"
+set +e
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$malformed_id_out"
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "expected clean exit 1 on non-string project IDs, got $rc"
+python3 - "$malformed_id_out" <<'PY' || fail "non-string project ID crash-safety assertion failed"
+import json, sys
+data = json.loads(open(sys.argv[1]).read())
+assert data["ok"] is False
+assert any(i["check"] == "projects_json_invalid" for i in data["issues"]), data["issues"]
+assert any(i["check"] == "projects_json_split_brain" for i in data["issues"]), data["issues"]
+PY
+
+# (d) Credential redaction in BOTH validation errors (check URL) and fallback string IDs
 cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<JSON
 {
   "version": 1,
@@ -386,11 +429,34 @@ HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLO
   bash "$ROOT/bin/devkit-install" --doctor --json > "$redact_out"
 rc=$?
 set -e
-[ "$rc" -eq 1 ] || fail "expected exit 1 on missing root with credentials, got $rc"
-python3 - "$redact_out" <<'PY' || fail "credential redaction assertion failed"
+[ "$rc" -eq 1 ] || fail "expected exit 1 on invalid check with credentials, got $rc"
+python3 - "$redact_out" <<'PY' || fail "validation error credential redaction assertion failed"
 import json, sys
 raw = open(sys.argv[1]).read()
 assert "super-secret-pass" not in raw, raw
+assert "[redacted]" in raw, raw
+data = json.loads(raw)
+assert any(i["check"] == "projects_json_invalid" for i in data["issues"]), data["issues"]
+PY
+
+cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<JSON
+{
+  "version": 1,
+  "projects": [
+    {"id": "https://admin:id-secret-pass@db.local/app", "root": "$APP_ROOT", "services": [{"id": "web", "argv": ["true"]}]}
+  ]
+}
+JSON
+set +e
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$redact_out"
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "expected exit 1 on invalid ID with credentials, got $rc"
+python3 - "$redact_out" <<'PY' || fail "fallback ID credential redaction assertion failed"
+import json, sys
+raw = open(sys.argv[1]).read()
+assert "id-secret-pass" not in raw, raw
 assert "[redacted]" in raw, raw
 data = json.loads(raw)
 assert any(i["check"] == "projects_json_invalid" for i in data["issues"]), data["issues"]

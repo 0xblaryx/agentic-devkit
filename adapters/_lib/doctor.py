@@ -295,7 +295,7 @@ def _projects_summary(path):
                     pid = item.get("id")
                     if not isinstance(pid, str) or not pid:
                         pid = item.get("name")
-                    ids.append(pid if isinstance(pid, str) and pid else "?")
+                    ids.append(pm_config.redact(pid) if isinstance(pid, str) and pid else "?")
         except (OSError, ValueError):
             pass
         return {"exists": True, "valid": False, "count": len(ids), "ids": ids, "error": pm_config.redact(str(exc))}
