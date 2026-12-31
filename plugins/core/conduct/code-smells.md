@@ -49,6 +49,10 @@ Check that changed code matches the surrounding code:
    production code solely to force a deterministic test schedule for an unlikely race.
 10. **Duplicate resolution & inferred policy** — re-resolving an ID/lookup the caller already owns (redundant fallback
     walks or index rebuilds) or generalizing an explicit link into heuristic recency/intent flags in a data-passing task.
+11. **Unrequested backward compatibility** — fallback reads, dual-key lookups, compatibility aliases, legacy branches, or
+    deprecated re-exports kept during a rename or refactor when all callers and configs can be updated cleanly. Retain
+    compatibility only when explicitly requested or required by a concrete consumer that cannot be migrated atomically
+    (`surgical-changes.md#no-unrequested-backward-compatibility`).
 
 ## Pass-1 alternative comparison
 

@@ -48,6 +48,15 @@ When your edit removes the last call to a function, the last import of a symbol,
 
 Limit orphan cleanup to items created by your change. Flag pre-existing orphans to the user as out of scope.
 
+## No unrequested backward compatibility
+
+Default to a clean cutover. When renaming or replacing keys, config/env names, symbols, routes, schemas, or internal contracts you control, update every caller, config, test, and doc in the same change and delete all old names and paths.
+
+- Do not add fallback reads, dual-key lookups, compatibility aliases, deprecated re-exports, legacy branches, or translation shims "just in case".
+- When you update the deployment config and live target atomically (no concurrent old instances or uncoupled rollback reading the same config), replace the old names there too rather than carrying a fallback in code.
+- Keep a backward-compatibility path only when the user explicitly requests it or when a concrete consumer cannot be migrated atomically (for example: external API clients, already-shipped mobile/desktop binaries, persisted in-flight jobs/events/data, or a rolling, staged, blue-green, or uncoupled-rollback deployment).
+- For every compatibility path kept without an explicit user request, state the non-atomic consumer, the concrete failure without the shim, and the removal condition in your summary or plan. Never retain legacy code silently or by default.
+
 ## How to surface findings without acting on them
 
 When you notice unrelated issues during a task — dead code, bad names, missing tests, subtle bugs — list them in the chat summary and let the user decide whether to open a follow-up task.

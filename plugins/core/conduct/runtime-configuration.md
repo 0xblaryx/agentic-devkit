@@ -8,7 +8,7 @@ Load this document for configuration, dependency, bootstrap, CLI, or task-runner
 - Parse booleans, numbers, durations, URLs, and optional values explicitly. Reject missing secrets and invalid critical settings before accepting work; provide defaults only for safe non-secret settings.
 - Separate business settings from transport/runtime settings and browser/native-public settings from server secrets. Document required keys and safe examples in `.env.example`; ignore real environment files.
 - Preserve environment precedence and build-time versus runtime evaluation. Verify the actual value source for Node, Next public bundles, Expo bundles, Electron main/preload, and release packaging separately.
-- Document changed config keys, validation, defaults, reload/restart behavior, and migration from old keys. Validate before replacing a live config; keep rollback instructions when changing deployment behavior.
+- Document changed config keys, validation, defaults, reload/restart behavior, and one-shot migration of existing configs. When renaming keys you control, update code and configs together and delete the old keys instead of adding dual-key fallbacks, unless explicitly requested or required by a concrete consumer or rollout/rollback path that cannot migrate code and config atomically (`surgical-changes.md#no-unrequested-backward-compatibility`). Validate before replacing a live config; keep rollback instructions when changing deployment behavior.
 
 ## Dependencies
 

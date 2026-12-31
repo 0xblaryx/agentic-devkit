@@ -15,9 +15,12 @@ Routine edits do not require loading this skill first. Follow these invariants d
 
 1. **Ground first.** Read the named target, sibling code, relevant tests, and active schema/contract before editing.
    Fetch current third-party library docs when uncertain (`plugins/core/conduct/library-docs.md`).
-2. **Preserve boundaries.** Keep diffs surgical, match surrounding conventions, never hardcode secrets, ask before
-   adding dependencies, and check [parallel-sessions.md](../../conduct/parallel-sessions.md#continue-an-existing-branch)
-   before branch edits. Follow project comment preferences (`code-comments.md`, avoiding change-narration comments).
+2. **Preserve boundaries.** Keep diffs surgical, cut over cleanly on renames/refactors without unrequested
+   backward-compatibility fallbacks or legacy shims
+   ([surgical-changes.md](../../conduct/surgical-changes.md#no-unrequested-backward-compatibility)), match surrounding
+   conventions, never hardcode secrets, ask before adding dependencies, and check
+   [parallel-sessions.md](../../conduct/parallel-sessions.md#continue-an-existing-branch) before branch edits. Follow
+   project comment preferences (`code-comments.md`, avoiding change-narration comments).
    For non-trivial edits and repair rounds, freeze the short pre-edit sketch and run the divergence check in
    [surgical-changes.md](../../conduct/surgical-changes.md#upfront-sketch--divergence-check)
    (`"$DEVKIT_HOME/bin/devkit-diff-budget"`).

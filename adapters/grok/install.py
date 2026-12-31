@@ -80,7 +80,7 @@ def install(root, grok_home, server_command):
     section = f"""{start}
 ## devkit in Grok
 
-Activate matching devkit skills by reading their `SKILL.md` (read its SKILL.md or use Grok's native skill tool); treat Claude `Skill(...)` references as activating the equivalent skill in Grok, never launching Claude. For routine edits, apply the project's resolved stack conduct and core edit discipline directly; read `{root}/plugins/core/skills/coder/SKILL.md` only when an explicit workflow or edge case requires it.
+Activate matching devkit skills by reading their `SKILL.md` (read its SKILL.md or use Grok's native skill tool); treat Claude `Skill(...)` references as activating the equivalent skill in Grok, never launching Claude. For routine edits, apply the project's resolved stack conduct and core edit discipline directly (cut over cleanly on renames/refactors without backward-compatibility fallbacks, aliases, or legacy shims unless explicitly requested or required by a concrete consumer that cannot be migrated atomically; see `{root}/plugins/core/conduct/surgical-changes.md#no-unrequested-backward-compatibility`); read `{root}/plugins/core/skills/coder/SKILL.md` only when an explicit workflow or edge case requires it.
 Follow devkit routing and authorization gates for devkit workflows; bundled Grok skills may supplement capabilities devkit lacks but must not start a parallel implementation/review pipeline or switch AI providers.
 When a new prompt steers ongoing work, keep previous requested work pending unless cancelled or replaced: Record open items and resume them after handling the new instruction, and confirm every open item has a result or blocker before closing.
 

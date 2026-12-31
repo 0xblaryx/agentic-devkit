@@ -36,5 +36,5 @@ Include only blocks owned by the feature; resolve risks from expected responsibi
 ## Handoff
 
 - Map acceptance criteria to implementation steps and required verification surfaces; name the existing commands and necessary fixtures/accounts/devices without embedding credentials.
-- Specify rollout order, backward compatibility, changed configuration/docs, recovery/rollback, metrics and failure ownership when delivery changes runtime or data behavior.
+- Specify rollout order, backward compatibility (only when explicitly requested or when a concrete consumer cannot be migrated atomically per `surgical-changes.md#no-unrequested-backward-compatibility`), changed configuration/docs, recovery/rollback, metrics and failure ownership when delivery changes runtime or data behavior.
 - Keep architectural decisions and operational contracts in external project docs when requested/needed; follow [code-comments.md](./code-comments.md) for source code. Record unresolved decisions explicitly and apply [readiness-gate.md](./readiness-gate.md).
