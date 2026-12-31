@@ -268,7 +268,15 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).absolute()
 config = os.environ.get("DEVKIT_PROJECTS_CONFIG")
-selected = Path(config).expanduser().resolve() if config else (root / "projects.json").resolve()
+if config:
+    selected = Path(config).expanduser().resolve()
+else:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    canonical = (Path(xdg).expanduser() if xdg else (Path.home() / ".config")) / "agentic-devkit" / "projects.json"
+    if canonical.exists() or canonical.is_symlink():
+        selected = canonical.resolve()
+    else:
+        selected = (root / "projects.json").resolve()
 command = ["sh", str(root / "plugins/core/hooks/dev-server-gate.sh"), "--config", str(selected)]
 
 

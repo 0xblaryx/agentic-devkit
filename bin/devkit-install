@@ -11,6 +11,8 @@
 #   devkit-install --grok       Install Grok hooks and generate its Claude-compatible project stack.
 #   devkit-install --agy        Also run the per-project Antigravity (agy) adapter for CWD.
 #   devkit-install --qwen       Install Qwen Code rule/hooks and run the per-project Qwen adapter for CWD.
+#   devkit-install --doctor     Read-only parity check across Claude/Codex/Antigravity/Cursor/Qwen and projects.json.
+#   devkit-install --doctor --json  Same parity check with machine-readable JSON output.
 #   devkit-install --project=DIR Target project for --cursor/--codex/--claude/--grok/--agy/--qwen (default: CWD).
 #
 # Global layout:
@@ -44,6 +46,8 @@ RUN_CLAUDE=0
 RUN_GROK=0
 RUN_AGY=0
 RUN_QWEN=0
+RUN_DOCTOR=0
+DOCTOR_JSON=0
 PROFILE="${DEVKIT_PROFILE:-full}"
 PROJECT="$(pwd)"
 for arg in "$@"; do
@@ -54,6 +58,8 @@ for arg in "$@"; do
     --grok)      RUN_GROK=1 ;;
     --agy)       RUN_AGY=1 ;;
     --qwen)      RUN_QWEN=1 ;;
+    --doctor)    RUN_DOCTOR=1 ;;
+    --json)      DOCTOR_JSON=1 ;;
     --profile=*) PROFILE="${arg#--profile=}" ;;
     --project=*) PROJECT="${arg#--project=}" ;;
     -h|--help)
@@ -67,6 +73,25 @@ case "$PROFILE" in
   full|narrow) ;;
   *) echo "ERROR: invalid --profile '$PROFILE' (expected full or narrow)" >&2; exit 1 ;;
 esac
+
+if [ "$RUN_DOCTOR" -eq 1 ]; then
+  if [ "$SELF_ROOT" = "$TARGET" ]; then
+    DOCTOR_HOME="$SELF_ROOT"
+  elif [ -d "$TARGET" ]; then
+    DOCTOR_HOME="$TARGET"
+  else
+    DOCTOR_HOME="$SELF_ROOT"
+  fi
+  doctor_args=(--devkit-home "$DOCTOR_HOME" --self-root "$SELF_ROOT" --profile "$PROFILE")
+  if [ "$DOCTOR_JSON" -eq 1 ]; then
+    doctor_args+=(--json)
+  fi
+  exec python3 "$SELF_ROOT/adapters/_lib/doctor.py" "${doctor_args[@]}"
+fi
+if [ "$DOCTOR_JSON" -eq 1 ]; then
+  echo "ERROR: --json is only valid with --doctor" >&2
+  exit 1
+fi
 
 # --- Resolve / bootstrap the global clone ---
 if [ "$SELF_ROOT" = "$TARGET" ]; then
@@ -1144,6 +1169,19 @@ fi
 if [ "$RUN_QWEN" -eq 1 ]; then
   echo ""
   DEVKIT_PROFILE="$PROFILE" DEVKIT_PROJECT_ROOT="$PROJECT" bash "$DEVKIT_HOME/adapters/qwen/generate"
+fi
+
+if [ -z "${DEVKIT_PROJECTS_CONFIG:-}" ]; then
+  canonical_projects_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/agentic-devkit/projects.json"
+  if [ ! -e "$canonical_projects_cfg" ] && [ ! -L "$canonical_projects_cfg" ] \
+    && [ -e "$SELF_ROOT/projects.json" ] && [ -e "$DEVKIT_HOME/projects.json" ]; then
+    self_cfg_real="$(cd "$(dirname "$SELF_ROOT/projects.json")" && pwd -P)/$(basename "$SELF_ROOT/projects.json")"
+    home_cfg_real="$(cd "$(dirname "$DEVKIT_HOME/projects.json")" && pwd -P)/$(basename "$DEVKIT_HOME/projects.json")"
+    if [ "$self_cfg_real" != "$home_cfg_real" ]; then
+      echo "    WARNING: competing projects.json files detected ($SELF_ROOT/projects.json vs $DEVKIT_HOME/projects.json)."
+      echo "             Consolidate into $canonical_projects_cfg and run 'devkit-install --doctor'."
+    fi
+  fi
 fi
 
 echo ""

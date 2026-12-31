@@ -205,5 +205,20 @@ class DevServerGateTest(unittest.TestCase):
         fake = shlex.join(['echo', previous])
         self.assertNotIn('--require-config', self.installed_arguments(self.config, previous_commands=[fake]))
 
+    def test_canonical_xdg_registry_wins_over_clone_local_default(self):
+        clone = Path(self.tmp.name) / 'kit'
+        clone.mkdir()
+        (clone / 'projects.json').write_text(json.dumps({'canonical_dev_servers': False}))
+        xdg = Path(self.tmp.name) / 'xdg-config'
+        canonical = xdg / 'agentic-devkit' / 'projects.json'
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text(json.dumps({'canonical_dev_servers': True}))
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(xdg)}, clear=False):
+            os.environ.pop('DEVKIT_PROJECTS_CONFIG', None)
+            arguments = self.installed_arguments(clone_path=clone)
+            self.assertEqual(arguments[arguments.index('--config') + 1], str(canonical.resolve()))
+            self.assertIn('--require-config', arguments)
+            self.assertIsNotNone(gate.check_payload({'command': 'pnpm dev'}, platform='darwin'))
+
 unittest.main(verbosity=2)
 PY

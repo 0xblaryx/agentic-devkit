@@ -25,6 +25,7 @@ SCRIPTS=(
   diff-budget.sh
   doc-canaries.sh
   estimate-skill.sh
+  install-doctor.sh
   jev-skill.sh
   jev-feedback.sh
   learn-skill.sh

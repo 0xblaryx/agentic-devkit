@@ -160,6 +160,14 @@ def launches_server(command, depth=0):
     return False
 
 
+def _default_config_path():
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    canonical = (Path(xdg).expanduser() if xdg else (Path.home() / ".config")) / "agentic-devkit" / "projects.json"
+    if canonical.exists() or canonical.is_symlink():
+        return canonical
+    return DEFAULT_CONFIG
+
+
 def check_payload(payload, config_path=None, platform=None, required_config=False):
     if (platform or sys.platform) != "darwin" or not isinstance(payload, dict):
         return None
@@ -176,7 +184,7 @@ def check_payload(payload, config_path=None, platform=None, required_config=Fals
         return None
     selected = config_path or os.environ.get("DEVKIT_PROJECTS_CONFIG")
     try:
-        config = json.loads(Path(selected or DEFAULT_CONFIG).expanduser().read_text())
+        config = json.loads(Path(selected or _default_config_path()).expanduser().read_text())
         enabled = config.get("canonical_dev_servers", False)
         if type(enabled) is not bool:
             raise ValueError("canonical_dev_servers must be boolean")
