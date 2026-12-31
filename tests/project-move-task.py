@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_manager import core, move, session_context, transfer, watchers
+from project_manager import core, move, session_context, state, transfer, watchers
 
 
 action = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin/devkit-move-task"))["main"]
@@ -17,7 +17,7 @@ class ActionTests(unittest.TestCase):
         self.calls = []
         self.events = []
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.enterContext(patch.object(core, "STATE_PATH", self.tmp))
+        self.enterContext(patch.object(state, "STATE_PATH", self.tmp))
         self.jobs = self.enterContext(patch("project_manager.watchers.inventory", return_value=[]))
         self.enterContext(patch("project_manager.watchers.benchmark_pid", return_value=None, create=True))
         self.enterContext(patch("project_manager.watchers.mailbox_busy", return_value=False))
@@ -1203,7 +1203,7 @@ class MoveHelperTests(unittest.TestCase):
 
     def test_ordered_locks_block_second_session_on_same_canonical_root(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(core, "STATE_PATH", Path(tmp)), \
+            with patch.object(state, "STATE_PATH", Path(tmp)), \
                     patch("project_manager.handoff._git", return_value="/repo"):
                 with move.journal("session-a", "pane-1", "/repo/sub1"):
                     with self.assertRaises(core.ProjectError):

@@ -9,7 +9,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import core
+from . import state
 
 
 HOME = Path.home() / "Library/Application Support/Herd"
@@ -55,9 +55,9 @@ def configure(root, name, tenants):
     settings = {"APP_URL": "http://" + host, "SESSION_DOMAIN": "." + domain}
     if tenants:
         settings.update(CENTRAL_DOMAIN=host, BASE_DOMAIN=domain, APP_DEBUG="false", DEBUGBAR_ENABLED="false")
-    values = core._env_values(path)
+    values = state._env_values(path)
     if any(values.get(key) != value for key, value in settings.items()):
-        core._write_env(path, path.read_bytes(), settings)
+        state._write_env(path, path.read_bytes(), settings)
 
 
 def main():

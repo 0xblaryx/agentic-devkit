@@ -8,14 +8,16 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from . import checkpoint, core, follow, handoff, payload
+from . import checkpoint, core, follow, handoff, payload, state
 
 
 BOOT = """
 import os, shutil, sys, tempfile
 from pathlib import Path
 os.umask(0o077)
-_cfg = Path.home()/'.local/share/agentic-devkit/projects.json'
+_xdg = os.environ.get('XDG_CONFIG_HOME')
+_canon = (Path(_xdg).expanduser() if _xdg else Path.home()/'.config')/'agentic-devkit/projects.json'
+_cfg = _canon if (_canon.exists() or _canon.is_symlink()) else Path.home()/'.local/share/agentic-devkit/projects.json'
 os.environ.setdefault('DEVKIT_PROJECTS_CONFIG', str(_cfg))
 with tempfile.TemporaryDirectory() as tmp:
     archive = Path(tmp)/'request.zip'
@@ -27,7 +29,11 @@ with tempfile.TemporaryDirectory() as tmp:
 """
 COMMAND = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "dev-blaryx",
            "python3 -I -c " + shlex.quote(BOOT)]
-MODULES = ("__init__", "resources", "core", "handoff", "payload", "destination", "transfer", "follow", "checkpoint")
+MODULES = (
+    "__init__", "resources", "config", "state", "builds", "worktrees",
+    "services", "idle", "runtime", "core", "handoff", "payload",
+    "destination", "transfer", "follow", "checkpoint",
+)
 
 
 def firebat_projects(projects):
@@ -112,7 +118,7 @@ def _source_hash(snapshot, benchmark):
 
 def verify_source(path, handoff_id):
     key = hashlib.sha256(handoff_id.encode()).hexdigest()
-    saved = json.loads((core.STATE_PATH / ("preview-" + key + ".json")).read_text())
+    saved = json.loads((state.STATE_PATH / ("preview-" + key + ".json")).read_text())
     root = Path(saved["root"])
     if (Path(handoff._git(path, "rev-parse", "--show-toplevel")).resolve() != root
             or handoff._origin(root) != saved["origin"]
@@ -139,8 +145,8 @@ def run(path, handoff_id=None, summary_file=None, watches=(), allow_template_his
     branch = handoff._git(root, "symbolic-ref", "--short", "HEAD", optional=True)
     if not origin or not branch:
         raise core.ProjectError("A named branch and a canonical origin are required")
-    with core._locked({"id": ".preview-" + key}), tempfile.TemporaryDirectory() as tmp:
-        receipt = core.STATE_PATH / ("preview-" + key + ".json")
+    with state._locked({"id": ".preview-" + key}), tempfile.TemporaryDirectory() as tmp:
+        receipt = state.STATE_PATH / ("preview-" + key + ".json")
         if applying:
             if not receipt.is_file():
                 raise core.ProjectError("Missing preview for this ID")

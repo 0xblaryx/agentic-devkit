@@ -19,15 +19,15 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 from unittest.mock import patch
 
-from project_manager import core, mcp
+from project_manager import config, core, mcp, state, worktrees
 
 
 class ProjectManagerTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.previous_state = core.STATE_PATH
-        core.STATE_PATH = self.root / "state"
+        self.previous_state = state.STATE_PATH
+        state.STATE_PATH = self.root / "state"
         self.port = self.free_port()
         (self.root / ".env").write_text("APP_NAME=Platforma\nTENANCY_ENABLED=true\nSECRET=keep\n")
         config = {
@@ -47,7 +47,7 @@ class ProjectManagerTest(unittest.TestCase):
 
     def tearDown(self):
         core.stop(self.project)
-        core.STATE_PATH = self.previous_state
+        state.STATE_PATH = self.previous_state
         self.temp.cleanup()
 
     @staticmethod
@@ -74,10 +74,10 @@ class ProjectManagerTest(unittest.TestCase):
         process = subprocess.Popen([sys.executable, "-m", "http.server", str(self.port), "--bind", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             deadline = time.monotonic() + 5
-            while not core._port_busy(self.port) and time.monotonic() < deadline:
+            while not state._port_busy(self.port) and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.assertEqual(core.status(self.project)["state"], "conflict")
-            owner = next(item for item in core._port_listeners(self.port) if item["pid"] == process.pid)
+            owner = next(item for item in state._port_listeners(self.port) if item["pid"] == process.pid)
             self.assertTrue(owner["stoppable"])
             with self.assertRaisesRegex(core.ProjectError, "Port owner changed"):
                 core.release_port(self.project, self.port, process.pid, "wrong birth")
@@ -85,7 +85,7 @@ class ProjectManagerTest(unittest.TestCase):
             self.assertEqual(core.release_port(self.project, self.port, process.pid, owner["birth"])["state"], "stopped")
             process.wait(timeout=5)
             self.assertEqual(core.start(self.project, timeout=5)["state"], "running")
-            managed = next(item for item in core._port_listeners(self.port) if item["pid"] == core.status(self.project)["services"][0]["pid"])
+            managed = next(item for item in state._port_listeners(self.port) if item["pid"] == core.status(self.project)["services"][0]["pid"])
             self.assertEqual(managed["reason"], "managed")
             with self.assertRaisesRegex(core.ProjectError, "cannot be stopped"):
                 core.release_port(self.project, self.port, managed["pid"], managed["birth"])
@@ -99,7 +99,7 @@ class ProjectManagerTest(unittest.TestCase):
         self.assertEqual(core.select_profile(self.project, "Kochfit")["profile"], "Kochfit")
         self.assertIn("SECRET=keep", (self.root / ".env").read_text())
         self.assertEqual(core.select_profile(self.project, "Platforma")["profile"], "Platforma")
-        log = core.STATE_PATH / "sample-web.log"
+        log = state.STATE_PATH / "sample-web.log"
         log.write_text('TOKEN=private\nSENTRY_AUTH_TOKEN=hidden\nBearer bearer-value\nAuthorization: Bearer auth-secret\n{"token": "json-secret"}\nDATABASE_URL=postgres://user:db-secret@host/db\n')
         output = core.logs(self.project, "web")
         for secret in ("private", "hidden", "bearer-value", "auth-secret", "json-secret", "db-secret"):
@@ -124,7 +124,7 @@ class ProjectManagerTest(unittest.TestCase):
                 result = mcp._call(projects, "project_select_profile", {"project": "sample", "profile": school})
                 self.assertEqual(result["profile"], school)
                 self.assertEqual(result["links"], project["profiles"][school]["links"])
-                self.assertEqual(core._env_values(self.root / ".env")["APP_NAME"], "Platforma")
+                self.assertEqual(state._env_values(self.root / ".env")["APP_NAME"], "Platforma")
         for profile in ("Platforma", "Kochfit"):
             result = core.select_profile(projects[0], profile)
             self.assertEqual(result["profile"], profile)
@@ -172,15 +172,15 @@ class ProjectManagerTest(unittest.TestCase):
         thread.start()
         try:
             check = {"type": "http", "url": f"http://127.0.0.1:{server.server_port}/health"}
-            self.assertTrue(core._check(check))
+            self.assertTrue(state._check(check))
             Handler.code = 404
-            self.assertFalse(core._check(check))
+            self.assertFalse(state._check(check))
             check["allow_statuses"] = [404]
-            core._validate_check(check)
-            self.assertTrue(core._check(check))
+            config._validate_check(check)
+            self.assertTrue(state._check(check))
             check["allow_statuses"] = ["404"]
             with self.assertRaises(core.ProjectError):
-                core._validate_check(check)
+                config._validate_check(check)
         finally:
             server.shutdown()
             server.server_close()
@@ -189,7 +189,7 @@ class ProjectManagerTest(unittest.TestCase):
     def test_external_check_retries_and_names_persistent_failure(self):
         core.start(self.project, timeout=5)
         self.project["external"] = [{"id": "Mock Herd", "type": "http", "url": "http://example.invalid"}]
-        original_check = core._check
+        original_check = state._check
         attempts = 0
 
         def transient(check):
@@ -199,14 +199,14 @@ class ProjectManagerTest(unittest.TestCase):
                 return attempts > 1
             return original_check(check)
 
-        with patch.object(core, "_check", side_effect=transient):
+        with patch.object(state, "_check", side_effect=transient):
             self.assertEqual(core.start(self.project, timeout=2)["state"], "running")
         self.assertGreaterEqual(attempts, 2)
 
         def unavailable(check):
             return False if check["type"] == "http" else original_check(check)
 
-        with patch.object(core, "_check", side_effect=unavailable):
+        with patch.object(state, "_check", side_effect=unavailable):
             with self.assertRaisesRegex(core.ProjectError, "Mock Herd"):
                 core.start(self.project, timeout=0.6)
 
@@ -386,7 +386,7 @@ class ProjectManagerTest(unittest.TestCase):
             with self.assertRaisesRegex(core.ProjectError, "broken symlink|inside the checkout|inside the project"):
                 core.start(loop_child, timeout=1)
             with self.assertRaisesRegex(core.ProjectError, "broken symlink|inside the project"):
-                core._profile_file(loop_child)
+                state._profile_file(loop_child)
         finally:
             os.chmod(unreadable_wt / ".env", 0o600)
             for child in [p for p in projects if p.get("parent_id") == "symlink-parent"]:
@@ -421,7 +421,7 @@ class ProjectManagerTest(unittest.TestCase):
                 core.start(child, timeout=1)
             traversal_child = dict(child, profile_env_file="../secret.env")
             with self.assertRaisesRegex(core.ProjectError, "inside the checkout|inside the project"):
-                core._worktree_env_paths(traversal_child)
+                worktrees._worktree_env_paths(traversal_child)
         finally:
             core.stop(child)
 
@@ -448,7 +448,7 @@ class ProjectManagerTest(unittest.TestCase):
         child = next(project for project in projects if project.get("parent_id") == "setup-parent")
         with self.assertRaisesRegex(core.ProjectError, "Worktree setup failed"):
             core.start(child, timeout=1)
-        entry = core._worktree_registry()[child["_worktree_registry_key"]][child["root"]]
+        entry = worktrees._worktree_registry()[child["_worktree_registry_key"]][child["root"]]
         self.assertNotIn("pending_until", entry)
 
     def test_worktrees_from_two_repositories_share_one_project_card(self):
@@ -830,7 +830,7 @@ class ProjectManagerTest(unittest.TestCase):
             self.assertEqual(prev["state"], "running")
             self.assertEqual(prev["mode"], "preview")
             self.assertEqual(build_count.read_text(), "1")
-            self.assertIsNone(core._owned(proj, proj["services"][0]))
+            self.assertIsNone(state._owned(proj, proj["services"][0]))
             self.assertIn("[redacted]", core.logs(proj, "build"))
             self.assertNotIn("build-secret-val", core.logs(proj, "build"))
             prev_gen = prev["generation"]
@@ -872,7 +872,7 @@ class ProjectManagerTest(unittest.TestCase):
             fail_flag.write_text("fail")
             with self.assertRaisesRegex(core.ProjectError, "Build step 'compile' failed"):
                 core.start(proj, timeout=5, mode="preview", rebuild=True)
-            self.assertFalse(core._stamp_path(proj, "preview").exists())
+            self.assertFalse(state._stamp_path(proj, "preview").exists())
             fail_flag.unlink()
 
             # Async MCP cold start returns building immediately and finishes via CLI worker (M1)
@@ -938,7 +938,7 @@ class ProjectManagerTest(unittest.TestCase):
             # Removal guard must block deletion while preview-only service runs (B3)
             with self.assertRaisesRegex(core.ProjectError, "Stop this worktree"):
                 core.remove_worktree(child, parent, confirmation="feat-preview")
-            self.assertTrue(core._worktree_slot_running("wtm", Path(child["root"]), child["_worktree_template"]))
+            self.assertTrue(worktrees._worktree_slot_running("wtm", Path(child["root"]), child["_worktree_template"]))
         finally:
             core.stop(child)
 
@@ -1029,7 +1029,7 @@ class ProjectManagerTest(unittest.TestCase):
             self.assertEqual(core.status(proj)["state"], "running")
 
             # Non-blocking MCP stop and profile switch fail fast while project lock is held (M2)
-            with core._locked(proj):
+            with state._locked(proj):
                 with self.assertRaisesRegex(core.ProjectError, "active build or operation in progress"):
                     mcp._call(projects, "project_stop", {"project": "reg"}, config_path=cfg_path)
                 with self.assertRaisesRegex(core.ProjectError, "active build or operation in progress"):
@@ -1049,6 +1049,60 @@ class ProjectManagerTest(unittest.TestCase):
                 core.load_config(bad_path)
         finally:
             core.stop(proj)
+
+    def test_canonical_config_resolution_prevents_clone_split_brain(self):
+        fake_clone = self.root / "clone"
+        fake_clone.mkdir()
+        clone_cfg = fake_clone / "projects.json"
+        clone_cfg.write_text(json.dumps({
+            "version": 1,
+            "projects": [{"id": "clone_only", "root": str(self.root), "services": [{"id": "web", "argv": ["true"]}]}],
+        }))
+        xdg = self.root / "xdg-config"
+        canonical = xdg / "agentic-devkit" / "projects.json"
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text(json.dumps({
+            "version": 1,
+            "projects": [
+                {"id": "clone_only", "root": str(self.root), "services": [{"id": "web", "argv": ["true"]}]},
+                {"id": "waxim", "root": str(self.root), "services": [{"id": "web", "argv": ["true"]}]},
+            ],
+        }))
+        explicit = self.root / "explicit.json"
+        explicit.write_text(json.dumps({
+            "version": 1,
+            "projects": [{"id": "explicit_only", "root": str(self.root), "services": [{"id": "web", "argv": ["true"]}]}],
+        }))
+
+        # 1. Without canonical file, falls back to clone-root projects.json
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "empty-xdg")}, clear=False):
+            os.environ.pop("DEVKIT_PROJECTS_CONFIG", None)
+            self.assertEqual(core.resolve_config_path(fake_clone), clone_cfg)
+
+        # 2. With canonical XDG config present, canonical wins over clone-root projects.json
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)}, clear=False):
+            os.environ.pop("DEVKIT_PROJECTS_CONFIG", None)
+            self.assertEqual(core.resolve_config_path(fake_clone), canonical)
+            loaded = core.load_config()
+            self.assertEqual([p["id"] for p in loaded], ["clone_only", "waxim"])
+
+        # 3. Explicit DEVKIT_PROJECTS_CONFIG overrides canonical
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg), "DEVKIT_PROJECTS_CONFIG": str(explicit)}, clear=False):
+            self.assertEqual(core.resolve_config_path(fake_clone), explicit)
+            loaded = core.load_config()
+            self.assertEqual([p["id"] for p in loaded], ["explicit_only"])
+
+        # 4. CLI and MCP both default to canonical config without --config
+        cli_env = dict(os.environ, XDG_CONFIG_HOME=str(xdg), DEVKIT_PROJECTS_STATE_DIR=str(self.root / "state"))
+        cli_env.pop("DEVKIT_PROJECTS_CONFIG", None)
+        cli = Path(core.__file__).resolve().parent.parent / "bin/devkit-projects"
+        out = subprocess.check_output([sys.executable, str(cli), "status"], env=cli_env, text=True)
+        self.assertEqual([p["id"] for p in json.loads(out)], ["clone_only", "waxim"])
+
+        mcp_req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "projects_status", "arguments": {}}}) + "\n"
+        mcp_out = subprocess.check_output([sys.executable, str(cli), "mcp"], input=mcp_req, env=cli_env, text=True)
+        mcp_projects = json.loads(json.loads(mcp_out)["result"]["content"][0]["text"])
+        self.assertEqual([p["id"] for p in mcp_projects], ["clone_only", "waxim"])
 
 
 unittest.main(verbosity=2)

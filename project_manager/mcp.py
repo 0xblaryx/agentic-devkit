@@ -90,7 +90,7 @@ def _call(projects, name, arguments, config_path=None):
     raise core.ProjectError(f"Unknown tool: {name}")
 
 
-def serve(config_path):
+def serve(config_path=None):
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -127,8 +127,9 @@ def serve(config_path):
                 if not isinstance(params, dict):
                     raise ValueError("Invalid params: expected object")
                 try:
-                    projects = core.load_config(config_path)
-                    value = _call(projects, params["name"], params.get("arguments", {}), config_path=config_path)
+                    effective_config = core.resolve_config_path() if config_path is None else config_path
+                    projects = core.load_config(effective_config)
+                    value = _call(projects, params["name"], params.get("arguments", {}), config_path=effective_config)
                     result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
                 except (core.ProjectError, KeyError, OSError, subprocess.TimeoutExpired) as error:
                     result = {"content": [{"type": "text", "text": str(error)}], "isError": True}

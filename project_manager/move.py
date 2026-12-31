@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from . import core, handoff, session_context, watchers
+from . import core, handoff, session_context, state as pm_state, watchers
 
 
 PROVIDER_NAMES = {
@@ -87,7 +87,7 @@ def find_existing_journals(folder, *, session, pane, canonical_root):
 @contextlib.contextmanager
 def journal(source, pane, path=None):
     """Acquire ordered separate session + canonical-root locks and yield active journal state."""
-    folder = core.STATE_PATH / "moves"
+    folder = pm_state.STATE_PATH / "moves"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     canonical_root = None
     if path is not None:

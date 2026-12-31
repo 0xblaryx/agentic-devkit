@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_manager import core, mcp
+from project_manager import core, mcp, state
 
 
 class ResourceTests(unittest.TestCase):
@@ -13,9 +13,9 @@ class ResourceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        state = patch.object(core, "STATE_PATH", root / "state")
-        state.start()
-        self.addCleanup(state.stop)
+        state_patch = patch.object(state, "STATE_PATH", root / "state")
+        state_patch.start()
+        self.addCleanup(state_patch.stop)
         self.path = root / "projects.json"
         self.data = {"version": 1, "resource_guard": {"unit": "devbot.service", "reserve_mib": 1024},
                      "projects": [{"root": str(root), "id": "example", "services": [
@@ -36,7 +36,7 @@ class ResourceTests(unittest.TestCase):
                 with self.subTest(key=key), patch.dict(self.sample, {key: value}):
                     with self.assertRaisesRegex(core.ProjectError, "deferred"):
                         core.start(projects[0])
-                    self.assertFalse(core._state_file(projects[0], projects[0]["services"][0]).exists())
+                    self.assertFalse(state._state_file(projects[0], projects[0]["services"][0]).exists())
 
     def test_reuse(self):
         project = self.load()[0]
@@ -50,18 +50,18 @@ class ResourceTests(unittest.TestCase):
 
     def test_pending_reservations(self):
         projects = self.load()
-        core.STATE_PATH.mkdir()
-        (core.STATE_PATH / "other-web.json").write_text(json.dumps({"pid": 111, "birth": "now", "startup_mib": 600}))
-        with patch("project_manager.resources.snapshot", return_value=self.sample), patch.object(core, "_birth", return_value="now"), patch("project_manager.resources.scope_anon", return_value=200):
+        state.STATE_PATH.mkdir()
+        (state.STATE_PATH / "other-web.json").write_text(json.dumps({"pid": 111, "birth": "now", "startup_mib": 600}))
+        with patch("project_manager.resources.snapshot", return_value=self.sample), patch.object(state, "_birth", return_value="now"), patch("project_manager.resources.scope_anon", return_value=200):
             report = core.resource_report(projects)
             self.assertEqual(report["sample"]["reserved_mib"], 400)
             self.assertFalse(report["projects"]["example"]["allowed"])
 
     def test_capacity_retains_reservation_on_scope_anon_error(self):
         projects = self.load()
-        core.STATE_PATH.mkdir()
-        (core.STATE_PATH / "other-web.json").write_text(json.dumps({"pid": 111, "birth": "now", "startup_mib": 600}))
-        with patch("project_manager.resources.snapshot", return_value=self.sample), patch.object(core, "_birth", return_value="now"), patch("project_manager.resources.scope_anon", side_effect=OSError("gone")):
+        state.STATE_PATH.mkdir()
+        (state.STATE_PATH / "other-web.json").write_text(json.dumps({"pid": 111, "birth": "now", "startup_mib": 600}))
+        with patch("project_manager.resources.snapshot", return_value=self.sample), patch.object(state, "_birth", return_value="now"), patch("project_manager.resources.scope_anon", side_effect=OSError("gone")):
             report = core.resource_report(projects)
             self.assertEqual(report["sample"]["reserved_mib"], 600)
             self.assertFalse(report["projects"]["example"]["allowed"])
@@ -102,7 +102,7 @@ class ResourceTests(unittest.TestCase):
         project = self.load()[0]
         with patch("project_manager.resources.snapshot", return_value=self.sample), patch("project_manager.resources.wrap", side_effect=lambda argv, **_: argv), patch("project_manager.resources.scope_active", return_value=False):
             core.start(project)
-        state_file = core._state_file(project, project["services"][0])
+        state_file = state._state_file(project, project["services"][0])
         self.assertTrue(json.loads(state_file.read_text())["scope"].endswith(".scope"))
         with patch("project_manager.resources.stop_scope", return_value=False), patch("project_manager.resources.scope_active", return_value=True):
             with self.assertRaisesRegex(core.ProjectError, "failed to stop scopes"):
@@ -122,11 +122,11 @@ class ResourceTests(unittest.TestCase):
 
     def test_orphaned_scope_never_signals_stale_pid(self):
         project = self.load()[0]
-        core.STATE_PATH.mkdir(parents=True, exist_ok=True)
-        sf = core._state_file(project, project["services"][0])
+        state.STATE_PATH.mkdir(parents=True, exist_ok=True)
+        sf = state._state_file(project, project["services"][0])
         sf.write_text(json.dumps({"project": "example", "service": "web", "mode": "dev", "generation": "g1",
                                   "pid": 999999, "birth": "old-birth", "scope": "devkit-example-web-dead00.scope"}))
-        with patch.object(core, "_birth", return_value="reused-birth"), \
+        with patch.object(state, "_birth", return_value="reused-birth"), \
              patch("project_manager.resources.scope_active", return_value=True), \
              patch("project_manager.resources.stop_scope", return_value=True) as stop_scope, \
              patch("os.killpg") as killpg:
@@ -145,12 +145,12 @@ class ResourceTests(unittest.TestCase):
             }
         }
         projects = self.load()
-        core.STATE_PATH.mkdir(parents=True, exist_ok=True)
-        sf = core._state_file(projects[0], projects[0]["services"][0])
+        state.STATE_PATH.mkdir(parents=True, exist_ok=True)
+        sf = state._state_file(projects[0], projects[0]["services"][0])
         sf.write_text(json.dumps({"project": "example", "service": "web", "mode": "dev", "generation": "g1",
                                   "pid": 111, "birth": "now", "startup_mib": 2048}))
         with patch("project_manager.resources.snapshot", return_value=dict(self.sample, available_mib=1200)), \
-             patch.object(core, "_birth", return_value="now"), \
+             patch.object(state, "_birth", return_value="now"), \
              patch("os.getpgid", return_value=111), \
              patch("project_manager.resources.scope_anon", return_value=1800):
             report = core.resource_report(projects)
@@ -164,10 +164,10 @@ class ResourceTests(unittest.TestCase):
 
         def contender():
             attempted.set()
-            with core._startup_lock(dict(project, id="second")):
+            with state._startup_lock(dict(project, id="second")):
                 acquired.set()
 
-        with core._startup_lock(project):
+        with state._startup_lock(project):
             thread = threading.Thread(target=contender)
             thread.start()
             self.assertTrue(attempted.wait(1))

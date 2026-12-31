@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from project_manager import core, destination, handoff
+from project_manager import core, destination, handoff, state
 
 
 fixtures = importlib.import_module("project-handoff")
@@ -74,8 +74,8 @@ class DestinationTests(unittest.TestCase):
         (self.base / "checkpoint-1").write_bytes(b"wrong")
         with self.assertRaisesRegex(core.ProjectError, "checksum"):
             self.receive()
-        self.assertFalse(list(core.STATE_PATH.rglob("checkpoint")))
-        self.assertFalse(list(core.STATE_PATH.rglob("request")))
+        self.assertFalse(list(state.STATE_PATH.rglob("checkpoint")))
+        self.assertFalse(list(state.STATE_PATH.rglob("request")))
         for index in (0, 1):
             (self.base / f"checkpoint-{index}").write_bytes(data)
         result = self.receive()
@@ -116,7 +116,7 @@ class DestinationTests(unittest.TestCase):
         with patch.object(Path, "hardlink_to", fail), self.assertRaisesRegex(OSError, "publication failed"):
             self.receive()
         for name in ("request", "follow.py", "runs.json", "manifest.json", "HANDOFF.md", "checkout"):
-            self.assertFalse(list(core.STATE_PATH.rglob(name)))
+            self.assertFalse(list(state.STATE_PATH.rglob(name)))
         self.assertFalse(list((self.base / ".worktrees").rglob(".git")) if (self.base / ".worktrees").exists() else [])
         self.assertTrue(self.receive()["created"])
 

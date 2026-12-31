@@ -12,7 +12,7 @@ from project_manager import core, handoff
 
 def main():
     parser = argparse.ArgumentParser(description="Manage local development projects")
-    parser.add_argument("--config", type=Path, default=core.CONFIG_PATH)
+    parser.add_argument("--config", type=Path, default=None)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status").add_argument("project", nargs="?")
     match = commands.add_parser("match").add_mutually_exclusive_group(required=True)

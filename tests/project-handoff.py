@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from project_manager import core, mcp
+from project_manager import core, mcp, services, state
 
 
 def git(root, *args):
@@ -19,9 +19,9 @@ class HandoffTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
-        state = patch.object(core, "STATE_PATH", self.base / "private state")
-        state.start()
-        self.addCleanup(state.stop)
+        state_patch = patch.object(state, "STATE_PATH", self.base / "private state")
+        state_patch.start()
+        self.addCleanup(state_patch.stop)
         self.repo = self.base / "local checkout"
         self.remote = self.base / "remote.git"
         git(self.base, "init", "--bare", "-b", "develop", self.remote)
@@ -54,7 +54,7 @@ class HandoffTests(unittest.TestCase):
         self.template["links"] = {"Site": "http://example.test:{port0}"}
         projects = self.load()
         original = self.config.read_bytes()
-        with patch.object(core, "_spawn") as spawn, patch.object(core, "_check", return_value=True) as check:
+        with patch.object(services, "_spawn") as spawn, patch.object(state, "_check", return_value=True) as check:
             match = mcp._call(projects, "project_match", {"path": str(self.repo)})
             created = mcp._call(projects, "worktree_create", dict(project=match["project"], origin=match["origin"],
                                                                   branch="task", handoff_id="herd"))

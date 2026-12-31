@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import core
+from . import core, state, worktrees
 
 
 def _git(root, *args, optional=False, timeout=10):
@@ -239,7 +239,7 @@ def _checkout(project, request, folder, key, path, *, expected_base=None):
         if expected_base and (base, head) != expected_base:
             raise core.ProjectError("Remote base changed, preview again")
         repo_key = hashlib.sha256(root.encode()).hexdigest()
-        with core._locked({"id": ".create-" + repo_key}):
+        with state._locked({"id": ".create-" + repo_key}):
             branch = _destination_branch(root, request["branch"], key)
             record = dict(request=request, base_branch=base, head=head, branch=branch, checkout=str(path))
             parent_dir = Path(root).resolve().parent
@@ -264,19 +264,19 @@ def _checkout(project, request, folder, key, path, *, expected_base=None):
                 raise
         created = True
     if project.get("_worktree_sources"):
-        child = next((c for c in core._discover_worktrees([dict(project)]) if c["root"] == str(path)
+        child = next((c for c in worktrees._discover_worktrees([dict(project)]) if c["root"] == str(path)
                       and c["_worktree_source_root"] == root), None)
     else:
-        child = next((dict(record, services=[], id=core._worktree_id(project["id"], path))
-                      for record in core._worktree_records(Path(root)) if record["path"] == path), None)
+        child = next((dict(record, services=[], id=worktrees._worktree_id(project["id"], path))
+                      for record in worktrees._worktree_records(Path(root)) if record["path"] == path), None)
     if (not child or child["branch"] != branch or child["detached"] or _git(path, "rev-parse", "HEAD") != head):
         raise core.ProjectError("Destination no longer matches handoff")
-    if core._project_is_busy(child):
+    if state._project_is_busy(child):
         raise core.ProjectError("Destination worktree is running")
     if _git(path, "status", "--porcelain", "--ignored=matching", "--untracked-files=normal", timeout=30):
         raise core.ProjectError("Destination contains local changes")
     return dict(id=child["id"], project=project["id"], source=request["source"], root=str(path),
-                branch=branch, head=head, base_branch=base, created=created, profile=core.selected_profile(child))
+                branch=branch, head=head, base_branch=base, created=created, profile=state.selected_profile(child))
 
 
 def _validate_branch(root, branch):
@@ -299,9 +299,9 @@ def _locked_destination(project, *, branch, handoff_id, source=None, origin=None
     if not identity or (origin is not None and identity != _identity(origin)):
         raise core.ProjectError("Missing or mismatched Git origin")
     key = hashlib.sha256(handoff_id.encode()).hexdigest()
-    folder = core.STATE_PATH.resolve() / "handoffs" / key
+    folder = state.STATE_PATH.resolve() / "handoffs" / key
     request = dict(project=project["id"], source=selected["id"], root=root, origin=identity, branch=branch)
-    with core._locked({"id": ".handoff-" + key}):
+    with state._locked({"id": ".handoff-" + key}):
         if folder.parent.is_symlink() or folder.is_symlink():
             raise core.ProjectError("Unsafe handoff path")
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -318,7 +318,7 @@ def _locked_destination(project, *, branch, handoff_id, source=None, origin=None
             path = _expected_checkout_path(root, project["id"], branch, key)
         if path.is_symlink():
             raise core.ProjectError("Unsafe handoff path")
-        with core._locked({"id": core._worktree_id(project["id"], path)}):
+        with state._locked({"id": worktrees._worktree_id(project["id"], path)}):
             yield request, folder, key, path
 
 
@@ -407,7 +407,7 @@ def _monitor_active(folder):
 
 @contextlib.contextmanager
 def _try_handoff_lock(key):
-    folder = core.STATE_PATH.resolve() / "locks"
+    folder = state.STATE_PATH.resolve() / "locks"
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = folder / (".handoff-" + key + ".lock")
     with path.open("a") as handle:
@@ -427,7 +427,7 @@ def prune(projects, *, project_id=None, ids=(), force=False):
 
     Leaves Git branches intact and serializes with start() via handoff -> worktree-slots -> child lock order.
     """
-    base = core.STATE_PATH.resolve() / "handoffs"
+    base = state.STATE_PATH.resolve() / "handoffs"
     if not base.is_dir():
         return dict(mode="delete" if ids else "preview", candidates=[], removed=[], skipped=[])
 
@@ -502,24 +502,24 @@ def prune(projects, *, project_id=None, ids=(), force=False):
                                     reason="live process cwd inside checkout or private handoff dir"))
                 continue
 
-            child_id = core._worktree_id(proj_name, checkout)
-            with core._locked({"id": "worktree-slots"}):
-                with core._locked({"id": child_id}):
+            child_id = worktrees._worktree_id(proj_name, checkout)
+            with state._locked({"id": "worktree-slots"}):
+                with state._locked({"id": child_id}):
                     parent_proj = by_id.get(proj_name)
                     child_proj = next((p for p in projects if p.get("id") == child_id), None)
-                    registry = core._worktree_registry()
+                    registry = worktrees._worktree_registry()
                     reg_key = child_proj.get("_worktree_registry_key") if child_proj else None
                     slot_entry = registry.get(reg_key, {}).get(str(checkout), {}) if reg_key else {}
                     if slot_entry.get("pending_until", 0) > time.time():
                         skipped.append(dict(id=handoff_id, key=key[:12], project=proj_name, root=str(checkout),
                                             reason="worktree start pending"))
                         continue
-                    if child_proj and core._project_is_busy(child_proj):
+                    if child_proj and state._project_is_busy(child_proj):
                         skipped.append(dict(id=handoff_id, key=key[:12], project=proj_name, root=str(checkout),
                                             reason="worktree services are running"))
                         continue
 
-                    registered = any(r["path"] == checkout for r in core._worktree_records(Path(source_root))) if Path(source_root).is_dir() else False
+                    registered = any(r["path"] == checkout for r in worktrees._worktree_records(Path(source_root))) if Path(source_root).is_dir() else False
                     if checkout.exists() and not registered:
                         skipped.append(dict(id=handoff_id, key=key[:12], project=proj_name, root=str(checkout),
                                             reason="checkout not registered as git worktree of source"))
@@ -572,7 +572,7 @@ def prune(projects, *, project_id=None, ids=(), force=False):
 
                     if reg_key and str(checkout) in registry.get(reg_key, {}):
                         del registry[reg_key][str(checkout)]
-                        core._write_worktree_registry(registry)
+                        worktrees._write_worktree_registry(registry)
 
                     shutil.rmtree(folder)
                     removed.append(entry)
