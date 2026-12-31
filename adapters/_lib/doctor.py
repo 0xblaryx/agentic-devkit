@@ -29,30 +29,39 @@ if str(REPO_ROOT) not in sys.path:
 from project_manager import config as pm_config  # noqa: E402
 
 
+def _safe_expanduser(path):
+    p = Path(path)
+    try:
+        return p.expanduser()
+    except RuntimeError:
+        return p
+
+
 def canonical_projects_config(home, env):
     xdg = env.get("XDG_CONFIG_HOME")
-    base = Path(xdg).expanduser() if xdg else (home / ".config")
+    base = _safe_expanduser(xdg) if xdg else (home / ".config")
     return base / "agentic-devkit" / "projects.json"
 
 
 def resolve_default_projects_config(binary_or_root, home, env):
     explicit = env.get("DEVKIT_PROJECTS_CONFIG")
     if explicit:
-        return Path(explicit).expanduser()
+        return _safe_expanduser(explicit)
     canonical = canonical_projects_config(home, env)
     if canonical.exists() or canonical.is_symlink():
         return canonical
-    root = Path(binary_or_root).expanduser()
+    root = _safe_expanduser(binary_or_root)
     if root.name == "devkit-projects" and root.parent.name == "bin":
         root = root.parent.parent
     return root / "projects.json"
 
 
 def _realpath(path):
+    expanded = _safe_expanduser(path)
     try:
-        return str(Path(path).expanduser().resolve())
-    except OSError:
-        return str(Path(path).expanduser())
+        return str(expanded.resolve())
+    except (OSError, RuntimeError):
+        return str(expanded)
 
 
 def _extract_flag(args, flag):
@@ -109,6 +118,75 @@ def _parse_toml_string(raw):
     return None
 
 
+def _brace_delta(text):
+    delta = 0
+    quote = None
+    escaped = False
+    for ch in text:
+        if quote:
+            if quote == '"' and escaped:
+                escaped = False
+            elif quote == '"' and ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+    return delta
+
+
+def _parse_toml_inline_table(raw):
+    raw = raw.strip()
+    if not (raw.startswith("{") and raw.endswith("}")):
+        return {}
+    body = raw[1:-1]
+    entries = []
+    buf = []
+    quote = None
+    escaped = False
+    depth = 0
+    for ch in body:
+        if quote:
+            buf.append(ch)
+            if quote == '"' and escaped:
+                escaped = False
+            elif quote == '"' and ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+            buf.append(ch)
+        elif ch in "{[":
+            depth += 1
+            buf.append(ch)
+        elif ch in "}]":
+            depth -= 1
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            entries.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        entries.append(tail)
+    table = {}
+    for entry in entries:
+        if "=" not in entry:
+            continue
+        k, v = entry.split("=", 1)
+        key = k.strip().strip('"').strip("'")
+        val = _parse_toml_string(v)
+        if key and val is not None:
+            table[key] = val
+    return table
+
+
 def _parse_codex_toml_fallback(text):
     """Minimal Python 3.9/3.10 fallback extracting devkit-projects MCP & PreToolUse hooks."""
     mcp_entry = {}
@@ -157,6 +235,14 @@ def _parse_codex_toml_fallback(text):
             if section == "mcp" and key == "args" and isinstance(parsed, list):
                 mcp_entry["args"] = [str(item) for item in parsed]
             continue
+        if raw_val.startswith("{"):
+            buf = raw_val
+            while _brace_delta(buf) > 0 and index < len(lines):
+                buf += " " + _strip_toml_comment(lines[index]).strip()
+                index += 1
+            if section == "mcp" and key == "env":
+                mcp_env.update(_parse_toml_inline_table(buf))
+            continue
         str_val = _parse_toml_string(raw_val)
         if str_val is None:
             continue
@@ -191,22 +277,28 @@ def _load_codex_toml(path):
 
 
 def _projects_summary(path):
-    p = Path(path)
+    p = _safe_expanduser(path)
     if not p.exists():
         return {"exists": False, "valid": False, "count": 0, "ids": []}
     try:
         projects = pm_config.load_config(p)
         ids = [proj["id"] for proj in projects if not proj.get("parent_id")]
         return {"exists": True, "valid": True, "count": len(ids), "ids": ids}
-    except (pm_config.ProjectError, OSError, ValueError) as exc:
+    except (pm_config.ProjectError, OSError, ValueError, RuntimeError) as exc:
         ids = []
         try:
             raw = json.loads(p.read_text())
             if isinstance(raw, dict) and isinstance(raw.get("projects"), list):
-                ids = [item.get("id") or item.get("name") or "?" for item in raw["projects"] if isinstance(item, dict)]
+                for item in raw["projects"]:
+                    if not isinstance(item, dict):
+                        continue
+                    pid = item.get("id")
+                    if not isinstance(pid, str) or not pid:
+                        pid = item.get("name")
+                    ids.append(pid if isinstance(pid, str) and pid else "?")
         except (OSError, ValueError):
             pass
-        return {"exists": True, "valid": False, "count": len(ids), "ids": ids, "error": str(exc)}
+        return {"exists": True, "valid": False, "count": len(ids), "ids": ids, "error": pm_config.redact(str(exc))}
 
 
 def _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, cursor_dir, qwen_dir):
@@ -221,12 +313,12 @@ def _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, c
             plist = plistlib.loads(plist_path.read_bytes())
             prog_args = [str(a) for a in plist.get("ProgramArguments", [])]
             plist_env = {str(k): str(v) for k, v in (plist.get("EnvironmentVariables") or {}).items()}
-            plist_home = Path(plist_env["HOME"]).expanduser() if plist_env.get("HOME") else home
+            plist_home = _safe_expanduser(plist_env["HOME"]) if plist_env.get("HOME") else home
             explicit_cfg = _extract_flag(prog_args, "--config")
             bin_arg = next((a for a in prog_args if a.endswith("devkit-projects")), str(devkit_home))
-            cfg = Path(explicit_cfg).expanduser() if explicit_cfg else resolve_default_projects_config(bin_arg, plist_home, plist_env)
+            cfg = _safe_expanduser(explicit_cfg) if explicit_cfg else resolve_default_projects_config(bin_arg, plist_home, plist_env)
             consumers.append({"name": "launchd:projects-ui", "source": str(plist_path), "path": str(cfg), "realpath": _realpath(cfg)})
-        except (OSError, ValueError, plistlib.InvalidFileException):
+        except (OSError, ValueError, RuntimeError, plistlib.InvalidFileException):
             consumers.append({"name": "launchd:projects-ui", "source": str(plist_path), "path": None, "realpath": None, "error": "unreadable plist"})
 
     # 2. MCP server registrations
@@ -249,7 +341,7 @@ def _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, c
         for k, v in (entry.get("env") or {}).items():
             merged_env[str(k)] = str(v)
         explicit_cfg = _extract_flag(args, "--config")
-        cfg = Path(explicit_cfg).expanduser() if explicit_cfg else resolve_default_projects_config(cmd or devkit_home, home, merged_env)
+        cfg = _safe_expanduser(explicit_cfg) if explicit_cfg else resolve_default_projects_config(cmd or devkit_home, home, merged_env)
         consumers.append({"name": label, "source": str(file_path), "path": str(cfg), "realpath": _realpath(cfg)})
 
     _inspect_json_mcp("claude:mcp", home / ".claude.json")
@@ -271,7 +363,7 @@ def _discover_project_consumers(home, devkit_home, env, claude_dir, codex_dir, c
             for k, v in (entry.get("env") or {}).items():
                 merged_env[str(k)] = str(v)
             explicit_cfg = _extract_flag(args, "--config")
-            cfg = Path(explicit_cfg).expanduser() if explicit_cfg else resolve_default_projects_config(cmd or devkit_home, home, merged_env)
+            cfg = _safe_expanduser(explicit_cfg) if explicit_cfg else resolve_default_projects_config(cmd or devkit_home, home, merged_env)
             consumers.append({"name": "codex:mcp", "source": str(codex_cfg_path), "path": str(cfg), "realpath": _realpath(cfg)})
         for group in (codex_data.get("hooks") or {}).get("PreToolUse") or []:
             if not isinstance(group, dict):
@@ -392,16 +484,16 @@ def _scan_third_party_skills(skills_dir, devkit_home_real, devkit_slugs, devkit_
 
 def run_doctor(devkit_home, self_root, profile="full", env=None):
     env = dict(os.environ if env is None else env)
-    home = Path(env.get("HOME") or Path.home()).expanduser()
-    devkit_home = Path(devkit_home).expanduser()
+    home = _safe_expanduser(env.get("HOME") or Path.home())
+    devkit_home = _safe_expanduser(devkit_home)
     devkit_home_real = _realpath(devkit_home)
-    self_root = Path(self_root).expanduser()
+    self_root = _safe_expanduser(self_root)
     claude_dir = home / ".claude"
-    codex_dir = Path(env.get("CODEX_HOME") or (home / ".codex")).expanduser()
-    cursor_dir = Path(env.get("CURSOR_HOME") or (home / ".cursor")).expanduser()
-    agy_dir = Path(env.get("AGY_HOME") or (home / ".agents")).expanduser()
-    agy_cfg_dir = Path(env.get("AGY_CONFIG_HOME") or (home / ".gemini/config")).expanduser()
-    qwen_dir = Path(env.get("QWEN_HOME") or (home / ".qwen")).expanduser()
+    codex_dir = _safe_expanduser(env.get("CODEX_HOME") or (home / ".codex"))
+    cursor_dir = _safe_expanduser(env.get("CURSOR_HOME") or (home / ".cursor"))
+    agy_dir = _safe_expanduser(env.get("AGY_HOME") or (home / ".agents"))
+    agy_cfg_dir = _safe_expanduser(env.get("AGY_CONFIG_HOME") or (home / ".gemini/config"))
+    qwen_dir = _safe_expanduser(env.get("QWEN_HOME") or (home / ".qwen"))
 
     issues = []
     warnings = []
@@ -511,6 +603,24 @@ def run_doctor(devkit_home, self_root, profile="full", env=None):
             "message": "Consumers read different projects.json files: " + " vs ".join(parts),
             "remediation": f"Move the authoritative registry to {canonical_cfg}, remove clone-local copies, drop hardcoded --config overrides, and rerun bin/devkit-install.",
         })
+
+    effective_cfg = resolve_default_projects_config(devkit_home, home, env)
+    effective_rp = _realpath(effective_cfg)
+    if _cached_summary(effective_rp)["exists"] and effective_rp not in consumer_realpaths:
+        stale_hooks = [
+            c for c in consumers
+            if not c.get("error") and c["name"].endswith(":dev-server-gate") and c["realpath"] != effective_rp
+        ]
+        if stale_hooks:
+            by_rp = {}
+            for c in stale_hooks:
+                by_rp.setdefault(c["realpath"], []).append(c["name"])
+            stale_desc = ", ".join(f"[{', '.join(names)}] -> {rp}" for rp, names in sorted(by_rp.items()))
+            issues.append({
+                "check": "projects_json_split_brain",
+                "message": f"Dev-server gate hook(s) read a shadowed registry instead of {effective_rp}: {stale_desc}",
+                "remediation": "Run bin/devkit-install so dev-server-gate hooks pin the active registry.",
+            })
 
     # --- 2. Core skills, policy, hooks, and subagents parity ---
     expected_skills = _expected_core_skills(devkit_home, profile)

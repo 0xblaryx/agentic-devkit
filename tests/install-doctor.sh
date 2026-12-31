@@ -240,7 +240,7 @@ PY
 
 mv "$TMP_DIR/canon-backup.json" "$CANON_CFG"
 
-# 2e. Significant #4 regression: Python 3.9 fallback TOML parser + /usr/bin/python3 execution
+# 2e. Significant #4 + Blocking #2 regression: Python 3.9 fallback TOML parser (including inline env table) + /usr/bin/python3
 python3 - "$ROOT" "$HOME_DIR/.codex/config.toml" <<'PY' || fail "TOML fallback parser assertion failed"
 import importlib.util, sys
 from pathlib import Path
@@ -258,9 +258,7 @@ args = [
   "/tmp/custom-projects.json",
   "mcp",
 ]
-
-[mcp_servers.devkit-projects.env]
-DEVKIT_PROJECTS_CONFIG = "/tmp/env-projects.json"
+env = { DEVKIT_PROJECTS_CONFIG = "/tmp/inline-projects.json", EXTRA = "a, b" }
 
 [[hooks.PreToolUse]]
 matcher = "Bash"
@@ -272,8 +270,20 @@ command = "sh '/tmp/devkit/plugins/core/hooks/dev-server-gate.sh' --config /tmp/
 parsed = doctor._parse_codex_toml_fallback(sample)
 assert parsed["mcp_servers"]["devkit-projects"]["command"] == "/tmp/devkit/bin/devkit-projects", parsed
 assert parsed["mcp_servers"]["devkit-projects"]["args"] == ["--config", "/tmp/custom-projects.json", "mcp"], parsed
-assert parsed["mcp_servers"]["devkit-projects"]["env"]["DEVKIT_PROJECTS_CONFIG"] == "/tmp/env-projects.json", parsed
+assert parsed["mcp_servers"]["devkit-projects"]["env"]["DEVKIT_PROJECTS_CONFIG"] == "/tmp/inline-projects.json", parsed
+assert parsed["mcp_servers"]["devkit-projects"]["env"]["EXTRA"] == "a, b", parsed
 assert "dev-server-gate.sh" in parsed["hooks"]["PreToolUse"][0]["hooks"][0]["command"], parsed
+
+# Subtable [mcp_servers.devkit-projects.env] also works
+subtable_sample = """
+[mcp_servers.devkit-projects]
+command = "/tmp/devkit/bin/devkit-projects"
+
+[mcp_servers.devkit-projects.env]
+DEVKIT_PROJECTS_CONFIG = "/tmp/subtable-projects.json"
+"""
+parsed_sub = doctor._parse_codex_toml_fallback(subtable_sample)
+assert parsed_sub["mcp_servers"]["devkit-projects"]["env"]["DEVKIT_PROJECTS_CONFIG"] == "/tmp/subtable-projects.json", parsed_sub
 
 # Also verify fallback matches real Codex config.toml written by devkit-install
 real_text = Path(sys.argv[2]).read_text()
@@ -296,6 +306,95 @@ assert any(c["name"] == "codex:mcp" for c in data["projects_consumers"]), data["
 assert any(c["name"] == "codex:dev-server-gate" for c in data["projects_consumers"]), data["projects_consumers"]
 PY
 fi
+
+# 2f. Blocking #1 (existing shadowed hook target) + Significant #3 (malformed ~user & non-string IDs) + Significant #4 (secret redaction)
+SHADOW_HOME="$TMP_DIR/shadow-home"
+mkdir -p "$SHADOW_HOME/.config/agentic-devkit"
+OLD_REG="$TMP_DIR/old-shadowed-projects.json"
+cat > "$OLD_REG" <<JSON
+{"version": 1, "projects": [{"id": "old_proj", "root": "$APP_ROOT", "services": [{"id": "web", "argv": ["true"]}]}]}
+JSON
+# Install hooks pinned to OLD_REG (no MCP/LaunchAgent configured)
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" DEVKIT_PROJECTS_CONFIG="$OLD_REG" \
+  bash "$ROOT/bin/devkit-install" >/dev/null
+# Now place a canonical XDG registry while OLD_REG STILL exists -> hooks read shadowed OLD_REG -> MUST FAIL
+cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<JSON
+{"version": 1, "projects": [{"id": "new_proj", "root": "$APP_ROOT", "services": [{"id": "web", "argv": ["true"]}]}]}
+JSON
+shadow_out="$TMP_DIR/doctor-shadow.json"
+set +e
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$shadow_out"
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "expected exit 1 when hooks read shadowed existing registry, got $rc"
+python3 - "$shadow_out" <<'PY' || fail "shadowed hook target assertion failed"
+import json, sys
+data = json.loads(open(sys.argv[1]).read())
+assert data["ok"] is False
+assert any(
+    i["check"] == "projects_json_split_brain" and "shadowed" in i["message"] and "dev-server-gate" in i["message"]
+    for i in data["issues"]
+), data["issues"]
+PY
+
+# Malformed inputs: unknown ~user (expanduser RuntimeError), non-string project IDs, and secret in error text
+cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<'JSON'
+{
+  "version": 1,
+  "projects": [
+    {"id": ["not-a-string"], "name": 42, "root": "~no_such_user_devkit_test/repo", "services": [{"id": "web", "argv": ["true"]}]}
+  ]
+}
+JSON
+malformed_out="$TMP_DIR/doctor-malformed.json"
+set +e
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$malformed_out"
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "expected clean exit 1 (not crash) on malformed ~user/non-string IDs, got $rc"
+python3 - "$malformed_out" <<'PY' || fail "malformed input crash-safety assertion failed"
+import json, sys
+data = json.loads(open(sys.argv[1]).read())
+assert data["ok"] is False
+assert any(i["check"] == "projects_json_invalid" for i in data["issues"]), data["issues"]
+PY
+
+# Credential redaction in validation error output (e.g. invalid health check URL with basic auth / token)
+cat > "$SHADOW_HOME/.config/agentic-devkit/projects.json" <<JSON
+{
+  "version": 1,
+  "projects": [
+    {
+      "id": "leakcheck",
+      "root": "$APP_ROOT",
+      "services": [
+        {
+          "id": "web",
+          "argv": ["true"],
+          "checks": [{"type": "http", "url": "https://admin:super-secret-pass@db.local/app", "allow_statuses": ["bad"]}]
+        }
+      ]
+    }
+  ]
+}
+JSON
+redact_out="$TMP_DIR/doctor-redact.json"
+set +e
+HOME="$SHADOW_HOME" XDG_CONFIG_HOME="$SHADOW_HOME/.config" DEVKIT_HOME_DIR="$GLOBAL_CLONE" \
+  bash "$ROOT/bin/devkit-install" --doctor --json > "$redact_out"
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "expected exit 1 on missing root with credentials, got $rc"
+python3 - "$redact_out" <<'PY' || fail "credential redaction assertion failed"
+import json, sys
+raw = open(sys.argv[1]).read()
+assert "super-secret-pass" not in raw, raw
+assert "[redacted]" in raw, raw
+data = json.loads(raw)
+assert any(i["check"] == "projects_json_invalid" for i in data["issues"]), data["issues"]
+PY
 
 # 3. Detect missing third-party skills (agterm, plannotator*) in ~/.codex/skills and ~/.qwen/skills
 for skill in agterm plannotator plannotator-review; do
