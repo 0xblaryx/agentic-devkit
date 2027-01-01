@@ -106,7 +106,8 @@ class StateTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        for name in ("AGTERM_SOCKET", "AGTERM_WINDOW_ID", "COPILOT_AGENT_SESSION_ID", "COPILOT_LOADER_PID"):
+        for name in ("AGTERM_SOCKET", "AGTERM_WINDOW_ID", "COPILOT_AGENT_SESSION_ID", "COPILOT_LOADER_PID",
+                     "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN"):
             os.environ.pop(name, None)
 
     def use(self, fake):
@@ -1583,7 +1584,133 @@ class AgyTest(StateTest):
                 self.fake.sent.clear()
                 result = mc.say("hello")
                 self.assertEqual(result["receiver"], "none")
+                self.assertIn("warning", result)
+                self.assertIn("agy endpoint not registered", result["warning"])
                 self.assertEqual(len(self.fake.sent), 1)
+
+    def _make_agy_conv_files(self, app_dir, conv):
+        tr = Path(app_dir) / "brain" / conv / ".system_generated" / "logs" / "transcript_full.jsonl"
+        tr.parent.mkdir(parents=True, exist_ok=True)
+        tr.write_text(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT"}) + "\n", encoding="utf-8")
+        return str(tr)
+
+    def _hold_presence_lock(self, app_dir, conv):
+        pdir = Path(app_dir) / "presence"
+        pdir.mkdir(parents=True, exist_ok=True)
+        lp = pdir / f"{conv}.lock"
+        lp.touch(exist_ok=True)
+        f = open(lp, "r+b")
+        mc.fcntl.flock(f, mc.fcntl.LOCK_EX | mc.fcntl.LOCK_NB)
+        return f
+
+    def test_same_pid_conversation_switch_via_presence_lock_and_subagent_rejection(self):
+        app_dir = os.path.join(self.tmp.name, "antigravity-cli")
+        tr1 = self._make_agy_conv_files(app_dir, "C1")
+        tr2 = self._make_agy_conv_files(app_dir, "C2")
+        tr_sub = self._make_agy_conv_files(app_dir, "SUB1")
+
+        lock1 = self._hold_presence_lock(app_dir, "C1")
+        self.addCleanup(lock1.close)
+        # C1 claims the pane and records its endpoint.
+        self.assertEqual(self.agy.hook({"hookEventName": "SessionStart", "conversationId": "C1", "transcriptPath": tr1},
+                                       os.getpid()), {})
+        self.agy.register("C1", ENDPOINT["address"], ENDPOINT["token"])
+        st1 = self.state()
+        st1["pending"] = {"ids": ["M-old"], "text": "old", "boundary": 1}
+        mc.write_json(self.agy.path, st1)
+        Path(self.agy.busy_path).touch()
+
+        # Subagent SUB1 (same PID, no presence lock) must NOT steal the pane or disturb C1.
+        self.assertEqual(self.agy.hook({"hookEventName": "SessionStart", "conversationId": "SUB1",
+                                        "transcriptPath": tr_sub}, os.getpid()), {})
+        self.assertEqual(self.agy.hook({"hookEventName": "PreInvocation", "conversationId": "SUB1",
+                                        "transcriptPath": tr_sub}, os.getpid()), {})
+        self.assertEqual(self.state()["conversation"], "C1")
+        self.assertEqual(self.state()["endpoint"], ENDPOINT)
+        self.assertTrue(self.agy.busy())
+
+        # Peer sends a message targeted to C1 before /clear.
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            r_old = mc.say("for C1 before clear")
+        self.assertEqual(r_old["receiver"], "agy")
+        self.assertEqual(r_old["agy"], {"doorbell": "busy"})
+
+        # Simulate /clear in the same agy PID: release C1.lock and acquire C2.lock.
+        mc.fcntl.flock(lock1, mc.fcntl.LOCK_UN)
+        lock1.close()
+        lock2 = self._hold_presence_lock(app_dir, "C2")
+        self.addCleanup(lock2.close)
+
+        # Before C2 fires any hook, C1 is no longer the active conversation:
+        # registration() must return None and peer say must NOT ring background C1.
+        self.fake.rang.clear()
+        self.assertIsNone(self.agy.registration())
+        self.assertEqual(mc.receiver(SID, RIGHT), "none")
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            r_mid = mc.say("sent between clear and first prompt")
+        self.assertEqual(r_mid["receiver"], "none")
+        self.assertEqual(self.fake.rang, [])
+        # Background C1 waking up must NOT inject or ack mail.
+        self.assertEqual(self.agy.hook({"hookEventName": "PreInvocation", "conversationId": "C1",
+                                        "transcriptPath": tr1}, os.getpid()), {})
+        self.assertEqual(len(self.fake.mailboxes[self.box]), 2)
+
+        # C2 fires PreInvocation under the same PID -> switches registration, keeps endpoint,
+        # drops C1's pending & busy mark, and drops the 2 stale messages addressed to C1 / none.
+        ans = self.agy.hook({"hookEventName": "PreInvocation", "conversationId": "C2",
+                             "transcriptPath": tr2}, os.getpid())
+        self.assertEqual(ans, {})
+        st2 = self.state()
+        self.assertEqual(st2["conversation"], "C2")
+        self.assertEqual(st2["transcript"], tr2)
+        self.assertEqual(st2["endpoint"], ENDPOINT)
+        self.assertNotIn("pending", st2)
+        self.assertEqual(self.fake.mailboxes[self.box], [])
+        self.assertIn("switched conversation C1 -> C2", Path(self.agy.log_path).read_text(encoding="utf-8"))
+
+        # C2 finishes its turn (Stop clears busy), then Codex replies -> rings C2 and C2 receives it.
+        self.agy.hook({"hookEventName": "Stop", "conversationId": "C2", "transcriptPath": tr2}, os.getpid())
+        self.fake.rang.clear()
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            r_new = mc.say("fresh reply for C2")
+        self.assertEqual(r_new["receiver"], "agy")
+        self.assertEqual(r_new["agy"], {"doorbell": "rang"})
+        self.assertEqual(self.fake.rang[0][0], ["agy", "agentapi", "send-message", "C2", mc.AGY_DOORBELL])
+        injected = self.agy.hook({"hookEventName": "PreInvocation", "conversationId": "C2",
+                                  "transcriptPath": tr2}, os.getpid())
+        self.assertIn("fresh reply for C2", injected["injectSteps"][0]["userMessage"])
+
+    def test_linux_proc_fd_presence_resolves_symlinked_dir_and_exact_pid_owner(self):
+        real_app = Path(self.tmp.name) / "real-app"
+        link_app = Path(self.tmp.name) / "link-app"
+        (real_app / "presence").mkdir(parents=True, exist_ok=True)
+        os.symlink(real_app, link_app)
+        tr1 = self._make_agy_conv_files(str(link_app), "C1")
+        tr2 = self._make_agy_conv_files(str(link_app), "C2")
+        tr_sub = self._make_agy_conv_files(str(link_app), "SUB1")
+        real_lock2 = os.path.join(os.path.realpath(str(real_app / "presence")), "C2.lock")
+
+        orig_readlink = os.readlink
+        orig_listdir = os.listdir
+
+        def fake_listdir(path):
+            if path == "/proc/22950/fd":
+                return ["0", "28"]
+            return orig_listdir(path)
+
+        def fake_readlink(path):
+            if path == "/proc/22950/fd/28":
+                return real_lock2
+            if path.startswith("/proc/22950/fd/"):
+                return "/dev/null"
+            return orig_readlink(path)
+
+        with mock.patch.object(mc.sys, "platform", "linux"), \
+                mock.patch("os.listdir", side_effect=fake_listdir), \
+                mock.patch("os.readlink", side_effect=fake_readlink):
+            self.assertFalse(mc.agy_is_active_conversation(22950, tr1, "C1"))
+            self.assertTrue(mc.agy_is_active_conversation(22950, tr2, "C2"))
+            self.assertFalse(mc.agy_is_active_conversation(22950, tr_sub, "SUB1"))
 
     def test_status_reports_agy_busy_and_wakeable(self):
         self.register()

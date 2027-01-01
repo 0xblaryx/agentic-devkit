@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.util
+import errno
 import fcntl
 import json
 import os
@@ -890,6 +891,98 @@ class Copilot:
             pass
 
 
+def agy_presence_dir(transcript: str) -> str | None:
+    """Return `<appDataDir>/presence` when `transcript` lies under `<appDataDir>/brain/<conv>/...`
+    and that presence directory exists; None otherwise."""
+    if not transcript:
+        return None
+    cur = os.path.dirname(os.path.abspath(transcript))
+    for _ in range(6):
+        parent, name = os.path.split(cur)
+        if name == "brain" and parent:
+            pdir = os.path.join(parent, "presence")
+            return pdir if os.path.isdir(pdir) else None
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def agy_presence_locked(transcript: str, conversation: str) -> bool | None:
+    """Whether agy currently holds the presence flock for `conversation`.
+
+    Returns None when presence tracking is unavailable (non-standard transcript path or no presence
+    dir), True when `presence/<conversation>.lock` is flock-locked, False when the presence dir
+    exists and the lock is absent or unlocked.
+    """
+    if not conversation or not AGY_ID.fullmatch(conversation):
+        return None
+    pdir = agy_presence_dir(transcript)
+    if pdir is None:
+        return None
+    lock_path = os.path.join(pdir, f"{conversation}.lock")
+    try:
+        fd = os.open(lock_path, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                return True
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        os.close(fd)
+
+
+def agy_pid_presence_conversation(pid: int, pdir: str) -> str | None:
+    """Return the single conversation ID whose `presence/<id>.lock` is held open by `pid`, if observable.
+
+    On Linux this reads `/proc/<pid>/fd` directly (no subprocess). Returns None when unavailable or
+    when multiple lock descriptors are observed simultaneously.
+    """
+    if not sys.platform.startswith("linux") or not isinstance(pid, int) or pid <= 1 or not pdir:
+        return None
+    prefix = os.path.realpath(pdir) + os.sep
+    fd_dir = f"/proc/{pid}/fd"
+    try:
+        entries = os.listdir(fd_dir)
+    except OSError:
+        return None
+    found: set[str] = set()
+    for entry in entries:
+        try:
+            target = os.readlink(os.path.join(fd_dir, entry))
+        except OSError:
+            continue
+        if target.startswith(prefix) and target.endswith(".lock"):
+            cid = target[len(prefix):-len(".lock")]
+            if AGY_ID.fullmatch(cid):
+                found.add(cid)
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def agy_is_active_conversation(pid: int, transcript: str, conversation: str) -> bool | None:
+    """Whether `conversation` is the active TUI conversation of `pid`, or None if unobservable."""
+    if not conversation or not AGY_ID.fullmatch(conversation):
+        return None
+    pdir = agy_presence_dir(transcript)
+    if pdir is None:
+        return None
+    pid_conv = agy_pid_presence_conversation(pid, pdir)
+    if pid_conv is not None:
+        return pid_conv == conversation
+    return agy_presence_locked(transcript, conversation)
+
+
 class Agy:
     """the agy receiver for one pane: one hook on agy's SessionStart, PreInvocation, PostToolUse,
     PostInvocation and Stop, never PreToolUse, where agy reads the hook's `{}` as a denial of the tool.
@@ -913,9 +1006,14 @@ class Agy:
         return st
 
     def registration(self) -> dict[str, Any] | None:
-        """the registration of a live agy in this pane; None when there is none or its agy exited."""
+        """the registration of a live agy in this pane; None when there is none, its agy exited,
+        or its TUI switched away from the registered conversation."""
         st = self.state()
-        return st if st is not None and pid_alive(st.get("pid")) else None
+        if st is None or not pid_alive(st.get("pid")):
+            return None
+        if agy_is_active_conversation(int(st["pid"]), str(st.get("transcript") or ""), str(st["conversation"])) is False:
+            return None
+        return st
 
     def busy(self) -> bool:
         return os.path.exists(self.busy_path)
@@ -970,22 +1068,39 @@ class Agy:
         return answer
 
     def claim(self, event: dict[str, Any], pid: int) -> dict[str, Any] | None:
-        """the registration this hook's agy owns, registering it when no live agy holds the pane.
+        """the registration this hook's agy owns, registering it when no live agy holds the pane,
+        or switching conversations when the same live agy moved its TUI presence lock to `conv`.
 
         Any event registers, since a resumed agy fires no SessionStart. A new process on the same
         conversation keeps the pending batch, so an injection agy already accepted is acked, not sent
-        again; the endpoint belonged to the old process.
+        again; the endpoint belonged to the old process. Switching conversations within the same live
+        process drops any old pending batch and keeps the live process's agentapi endpoint.
         """
         conv = event.get("conversationId")
         if not conv:
             return None
+        transcript = event.get("transcriptPath")
         st = self.state()
         if st is not None and pid_alive(st.get("pid")):
-            return st if st.get("pid") == pid and st.get("conversation") == conv else None
-        transcript = event.get("transcriptPath")
+            if st.get("pid") != pid:
+                return None
+            active = agy_is_active_conversation(pid, str(transcript or st.get("transcript") or ""), str(conv))
+            if st.get("conversation") == conv:
+                return None if active is False else st
+            if active is not True or not transcript:
+                return None
+            new: dict[str, Any] = {"session": self.sid, "conversation": conv, "transcript": transcript, "pid": pid}
+            if st.get("endpoint"):
+                new["endpoint"] = st["endpoint"]
+            write_json(self.path, new)
+            remove(self.busy_path)
+            self.log(f"switched conversation {st.get('conversation')} -> {conv}")
+            return new
         if not transcript:
             return None
-        new: dict[str, Any] = {"session": self.sid, "conversation": conv, "transcript": transcript, "pid": pid}
+        if agy_is_active_conversation(pid, str(transcript), str(conv)) is False:
+            return None
+        new = {"session": self.sid, "conversation": conv, "transcript": transcript, "pid": pid}
         if st is not None and st.get("conversation") == conv and st.get("pending"):
             new["pending"] = st["pending"]
         write_json(self.path, new)
@@ -1207,17 +1322,19 @@ def peer_state(sid: str, peer: str, result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def register_agy(sid: str, pane: str) -> None:
-    """refresh the doorbell endpoint when `say` runs inside agy; a send that cannot is still sent."""
+def register_agy(sid: str, pane: str) -> str | None:
+    """refresh the doorbell endpoint when `say` runs inside agy; return a warning when it cannot."""
     conversation = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")
     if not conversation:
-        return
+        return None
     agy = Agy(sid, pane)
     try:
         agy.register(conversation, os.environ.get("ANTIGRAVITY_LS_ADDRESS", ""),
                      os.environ.get("ANTIGRAVITY_CSRF_TOKEN", ""))
+        return None
     except (ChatError, OSError, ValueError) as e:
         agy.log(f"register skipped: {e}")
+        return f"agy endpoint not registered, replies may not reach this conversation: {e}"
 
 
 def _resolve_target_for(sid: str, pane: str, served: str) -> tuple[str, str]:
@@ -1254,12 +1371,14 @@ def say(text: str) -> dict[str, Any]:
     sid, pane = own_identity()
     message = compose(text)
     peer = other_pane(sid, pane)
-    register_agy(sid, pane)
+    agy_warning = register_agy(sid, pane)
     served = receiver(sid, peer)
     target_receiver, target_id = _resolve_target_for(sid, peer, served)
     # read first: a waiting Copilot takes the mail at once, and peerWaiting must still report that wait;
     # an agy peer reports its doorbell instead
     state = peer_state(sid, peer, {"receiver": served}) if served != "agy" else {"receiver": served}
+    if agy_warning:
+        state["warning"] = agy_warning
     # delivery to codex is the agterm event hook's job: codex queue fails inside a codex tool sandbox
     _send_with_target(sid, peer, message, target_receiver, target_id)
     if served == "agy":
