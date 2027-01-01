@@ -1713,6 +1713,220 @@ class AgyTest(StateTest):
         self.assertEqual(ans, {})
         self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
 
+    def test_codex_drops_message_sent_while_receiver_was_none(self):
+        # Peer calls say while no receiver is registered in RIGHT; later a brand-new Codex registers.
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            result = mc.say("orphaned summary from yesterday")
+        self.assertEqual(result["receiver"], "none")
+        self.assertEqual(len(self.fake.mailboxes[f"{SID}:{RIGHT}"]), 1)
+        mc.Courier(SID, RIGHT).register("T-new", os.getpid())
+        count = mc.Courier(SID, RIGHT).deliver("codex")
+        self.assertEqual(count, 0)
+        self.assertEqual(self.fake.queued, [])
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
+        self.assertEqual(mc.read_json(mc._targets_path(RIGHT)), {"entries": {}})
+
+    def test_agy_drops_message_sent_while_receiver_was_none_and_stop_does_not_ring(self):
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            result = mc.say("orphaned summary from yesterday")
+        self.assertEqual(result["receiver"], "none")
+        self.register(endpoint=ENDPOINT)
+        self.fake.rang.clear()
+        self.assertEqual(self.hook("Stop"), {})
+        self.assertEqual(self.fake.rang, [])
+        self.assertEqual(self.hook("PreInvocation"), {})
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
+        self.assertEqual(mc.read_json(mc._targets_path(RIGHT)), {"entries": {}})
+
+    def test_cross_harness_stale_target_is_dropped(self):
+        # Message addressed to a Codex thread must not leak into an agy taking over the same pane.
+        mc.Courier(SID, RIGHT).register("T-codex", os.getpid())
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            mc.say("for codex only")
+        mc.remove(mc.state_path(f"codex-{RIGHT}.json"))
+        self.register(endpoint=ENDPOINT)
+        self.assertEqual(self.hook("PreInvocation"), {})
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
+        # And a message addressed to an agy conversation must not leak into a Codex taking over that pane.
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            mc.say("for agy only")
+        mc.remove(self.agy.path)
+        mc.Courier(SID, RIGHT).register("T-codex-2", os.getpid())
+        self.assertEqual(mc.Courier(SID, RIGHT).deliver("codex"), 0)
+        self.assertEqual(self.fake.queued, [])
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{RIGHT}"], [])
+
+    def test_claude_waiter_drops_receiver_none_and_old_pid_messages(self):
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            result = mc.say("orphaned while no claude running")
+        self.assertEqual(result["receiver"], "none")
+        w = mc.Waiter(SID, LEFT)
+        err = io.StringIO()
+        alive_checks = iter([True, True, True, True, False])
+        with mock.patch.object(w, "alive", side_effect=lambda: next(alive_checks, False)), \
+                mock.patch("sys.stderr", err):
+            self.assertEqual(w.serve(), 0)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{LEFT}"], [])
+        # Now send to a live Claude pid, then simulate a successor Claude with a different pid.
+        old_pid = os.getpid()
+        self.listen_claude(LEFT, pid=old_pid)
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            result2 = mc.say("for old claude pid")
+        self.assertEqual(result2["receiver"], "claude")
+        w2 = mc.Waiter(SID, LEFT)
+        w2.parent = old_pid + 99999
+        err2 = io.StringIO()
+        alive_checks2 = iter([True, True, True, True, False])
+        with mock.patch.object(w2, "alive", side_effect=lambda: next(alive_checks2, False)), \
+                mock.patch("sys.stderr", err2):
+            self.assertEqual(w2.serve(), 0)
+        self.assertEqual(err2.getvalue(), "")
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{LEFT}"], [])
+
+    def test_copilot_drops_receiver_none_and_stale_conversation_mail_and_clears_target_on_prompt(self):
+        # Orphaned mail sent when receiver was none must not satisfy a later Copilot reply wait.
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            res = mc.say("orphaned before copilot")
+        self.assertEqual(res["receiver"], "none")
+        # Also send mail addressed to an older Copilot conversation C-old.
+        cp = mc.Copilot(SID, LEFT)
+        cp.await_reply("C-old", os.getpid(), 60)
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            res_old = mc.say("for old copilot")
+        self.assertEqual(res_old["receiver"], "copilot")
+        # New Copilot conversation C-new sends and enters stop(); both stale messages are dropped and
+        # the fresh reply for C-new is returned.
+        cp.await_reply("C-new", os.getpid(), 60)
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            res_new = mc.say("fresh reply for C-new")
+        self.assertEqual(res_new["receiver"], "copilot")
+        tr = os.path.join(self.tmp.name, "copilot.jsonl")
+        Path(tr).write_text(json.dumps({"type": "user.message"}) + "\n", encoding="utf-8")
+        reason = cp.stop({"sessionId": "C-new", "transcriptPath": tr})
+        self.assertIsNotNone(reason)
+        self.assertIn("fresh reply for C-new", reason)
+        self.assertNotIn("orphaned before copilot", reason)
+        self.assertNotIn("for old copilot", reason)
+        # Only the fresh message remains unacked until Copilot submits it via prompt().
+        self.assertEqual(len(self.fake.mailboxes[f"{SID}:{LEFT}"]), 1)
+        cp.prompt({"sessionId": "C-new", "prompt": reason})
+        self.assertEqual(self.fake.mailboxes[f"{SID}:{LEFT}"], [])
+        self.assertEqual(mc.read_json(mc._targets_path(LEFT)), {"entries": {}})
+
+    def test_send_captures_target_before_msg_send_across_clear_and_exit(self):
+        # Case 1: Codex switches thread from T1 to T2 during msg send -> target stays T1, never T2.
+        mc.Courier(SID, RIGHT).register("T1", os.getpid())
+        orig_run = self.fake
+
+        def switch_during_send(args, timeout=30, stdin=None, alive=None, env=None):
+            if args[1:3] == ["msg", "send"]:
+                mc.Courier(SID, RIGHT).register("T2", os.getpid())
+            return orig_run(args, timeout=timeout, stdin=stdin, alive=alive, env=env)
+
+        with mock.patch.object(mc, "run", side_effect=switch_during_send), \
+                mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            res = mc.say("addressed to T1")
+        self.assertEqual(res["receiver"], "codex")
+        entries = (mc.read_json(mc._targets_path(RIGHT)) or {}).get("entries") or {}
+        self.assertEqual(list(entries.values()), [{"receiver": "codex", "target": "T1"}])
+        # T2 must drop it as stale.
+        self.assertEqual(mc.Courier(SID, RIGHT).deliver("codex"), 0)
+        self.assertEqual(self.fake.queued, [])
+
+        # Case 2: Codex exits during send_to -> target stays T1 so resumed T1 still receives it.
+        mc.Courier(SID, RIGHT).register("T1", os.getpid())
+
+        def exit_during_send(args, timeout=30, stdin=None, alive=None, env=None):
+            if args[1:3] == ["msg", "send"]:
+                mc.Courier(SID, RIGHT).register("T1", dead_pid())
+            return orig_run(args, timeout=timeout, stdin=stdin, alive=alive, env=env)
+
+        with mock.patch.object(mc, "run", side_effect=exit_during_send):
+            res2 = mc.send_to(SID, RIGHT, "deploy green", label="delivery")
+        self.assertEqual(res2["receiver"], "codex")
+        # T1 resumes with a live pid and receives the delivery wakeup.
+        mc.Courier(SID, RIGHT).register("T1", os.getpid())
+        self.assertEqual(mc.Courier(SID, RIGHT).deliver("codex"), 1)
+        self.assertEqual(len(self.fake.queued), 1)
+        self.assertIn("deploy green", self.fake.queued[0])
+
+    def test_old_codex_drain_does_not_drop_new_thread_mail_after_clear(self):
+        # Simulate an older drain running for T1 while /clear registers T2 and a fresh message arrives for T2.
+        mc.Courier(SID, RIGHT).register("T1", os.getpid())
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+            mc.say("msg for T1")
+        courier = mc.Courier(SID, RIGHT)
+        reg_t1 = courier.registration()
+        # Before drain processes the next message, /clear switches registration to T2 and sends a message for T2.
+        orig_run = self.fake
+        switched = {"done": False}
+
+        def clear_after_first_queue(args, timeout=30, stdin=None, alive=None, env=None):
+            result = orig_run(args, timeout=timeout, stdin=stdin, alive=alive, env=env)
+            if os.path.basename(args[0]) == "codex" and not switched["done"]:
+                switched["done"] = True
+                mc.Courier(SID, RIGHT).register("T2", os.getpid())
+                with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": LEFT}):
+                    mc.say("fresh msg for T2")
+            return result
+
+        with mock.patch.object(mc, "run", side_effect=clear_after_first_queue):
+            delivered = courier.drain(reg_t1, "codex")
+        self.assertEqual(delivered, 1)
+        # T2's message must still be in the mailbox and delivered when T2 drains.
+        self.assertEqual(len(self.fake.mailboxes[f"{SID}:{RIGHT}"]), 1)
+        self.assertEqual(mc.Courier(SID, RIGHT).deliver("codex"), 1)
+        self.assertEqual(len(self.fake.queued), 2)
+        self.assertIn("fresh msg for T2", self.fake.queued[1])
+
+    def test_concurrent_target_updates_preserve_all_entries(self):
+        errors = []
+
+        def worker(idx):
+            try:
+                for j in range(15):
+                    mc.record_message_target(RIGHT, f"M-{idx}-{j}", "none", mc.NO_RECEIVER_TARGET)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        entries = (mc.read_json(mc._targets_path(RIGHT)) or {}).get("entries") or {}
+        self.assertEqual(len(entries), 60)
+
+    def test_claude_waiter_rechecks_busy_after_dropping_stale_in_mixed_batch(self):
+        # Put one stale receiver:none message and one fresh message in LEFT's mailbox.
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            mc.say("stale orphan")
+        self.listen_claude(LEFT, pid=os.getpid())
+        with mock.patch.dict(os.environ, {"AGTERM_PANE_ID": RIGHT}):
+            mc.say("fresh for claude")
+        w = mc.Waiter(SID, LEFT)
+        w.parent = os.getpid()
+        orig_ack = w.ack
+
+        def mark_busy_during_stale_ack(msgs):
+            ok = orig_ack(msgs)
+            w.mark_busy()
+            return ok
+
+        err = io.StringIO()
+        alive_checks = iter([True, True, True, False])
+        with mock.patch.object(w, "ack", side_effect=mark_busy_during_stale_ack), \
+                mock.patch.object(w, "alive", side_effect=lambda: next(alive_checks, False)), \
+                mock.patch.object(w, "pause"), \
+                mock.patch("sys.stderr", err):
+            self.assertEqual(w.serve(), 0)
+        # Stale message was acked, but fresh message was NOT written while Claude turned busy.
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(len(self.fake.mailboxes[f"{SID}:{LEFT}"]), 1)
+        self.assertIn("fresh for claude", self.fake.mailboxes[f"{SID}:{LEFT}"][0]["body"])
+
 
 class LinuxProcTest(unittest.TestCase):
     def test_linux_proc_argv_and_exe(self):

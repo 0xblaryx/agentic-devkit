@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 
 AGTERMCTL = os.environ.get("AGTERMCTL") or "agtermctl"
@@ -159,18 +160,32 @@ def append_log(path: str, msg: str) -> None:
         pass
 
 
-TARGET_HISTORY_LIMIT = 128
+TARGET_HISTORY_LIMIT = 1024
+NO_RECEIVER_TARGET = "__none__"
 
 
 def _targets_path(pane: str) -> str:
     return state_path(f"targets-{pane}.json")
 
 
-def record_message_target(pane: str, message_id: str, receiver_kind: str, target_id: str) -> None:
-    """Record which receiver conversation/thread a sent message was addressed to.
+def _targets_lock_path(pane: str) -> str:
+    return state_path(f"targets-{pane}.lock")
 
-    Prevents pre-/clear mail from leaking into a brand-new conversation in the same pane.
-    """
+
+@contextmanager
+def _targets_lock(pane: str):
+    if not pane:
+        yield
+        return
+    try:
+        with open(_targets_lock_path(pane), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+    except OSError:
+        yield
+
+
+def _record_message_target_unlocked(pane: str, message_id: str, receiver_kind: str, target_id: str) -> None:
     if not pane or not message_id or not receiver_kind or not target_id:
         return
     try:
@@ -188,41 +203,59 @@ def record_message_target(pane: str, message_id: str, receiver_kind: str, target
         pass
 
 
+def record_message_target(pane: str, message_id: str, receiver_kind: str, target_id: str) -> None:
+    """Record which receiver conversation/thread a sent message was addressed to.
+
+    Prevents pre-/clear, cross-harness, or receiver:none mail from leaking into a
+    different or brand-new conversation in the same pane.
+    """
+    if not pane or not message_id or not receiver_kind or not target_id:
+        return
+    with _targets_lock(pane):
+        _record_message_target_unlocked(pane, message_id, receiver_kind, target_id)
+
+
 def check_stale_target(pane: str, message_id: str, receiver_kind: str, active_id: str) -> str | None:
-    """Return the stale target id if message_id was addressed to a different active conversation/thread."""
+    """Return the stale target description if message_id was addressed to no receiver,
+    a different receiver kind, or a different active conversation/thread."""
     if not pane or not message_id or not receiver_kind or not active_id:
         return None
-    data = read_json(_targets_path(pane)) or {}
+    with _targets_lock(pane):
+        data = read_json(_targets_path(pane)) or {}
     entries = data.get("entries")
     if not isinstance(entries, dict):
         return None
     entry = entries.get(str(message_id))
     if not isinstance(entry, dict):
         return None
-    if entry.get("receiver") != receiver_kind:
-        return None
+    recorded_receiver = str(entry.get("receiver") or "")
     expected = str(entry.get("target") or "")
+    if recorded_receiver and recorded_receiver != receiver_kind:
+        if expected and expected != NO_RECEIVER_TARGET:
+            return f"{recorded_receiver}:{expected}"
+        return recorded_receiver
     return expected if expected and expected != str(active_id) else None
 
 
 def clear_message_targets(pane: str, message_ids: list[str]) -> None:
     if not pane or not message_ids:
         return
-    try:
-        path = _targets_path(pane)
-        data = read_json(path) or {}
-        entries = data.get("entries")
-        if not isinstance(entries, dict):
-            return
-        changed = False
-        for mid in message_ids:
-            if str(mid) in entries:
-                entries.pop(str(mid), None)
-                changed = True
-        if changed:
-            write_json(path, {"entries": entries})
-    except OSError:
-        pass
+    with _targets_lock(pane):
+        try:
+            path = _targets_path(pane)
+            data = read_json(path) or {}
+            entries = data.get("entries")
+            if not isinstance(entries, dict):
+                return
+            changed = False
+            for mid in message_ids:
+                if str(mid) in entries:
+                    entries.pop(str(mid), None)
+                    changed = True
+            if changed:
+                write_json(path, {"entries": entries})
+        except OSError:
+            pass
 
 
 def pid_alive(pid: Any) -> bool:
@@ -474,10 +507,32 @@ class Waiter:
             if self.busy():
                 self.pause(self.BUSY_POLL_SECONDS)
                 continue
+            stale_msgs: list[dict[str, Any]] = []
+            fresh_msgs: list[dict[str, Any]] = []
+            for m in messages:
+                mid = str(m["id"])
+                stale = check_stale_target(self.pane, mid, "claude", str(self.parent))
+                if stale is not None:
+                    stale_msgs.append(m)
+                    self.log(f"dropped stale message {mid} addressed to {stale} (active pid {self.parent})")
+                else:
+                    fresh_msgs.append(m)
+            if stale_msgs:
+                if self.ack(stale_msgs):
+                    clear_message_targets(self.pane, [str(m["id"]) for m in stale_msgs])
+                else:
+                    self.pause(self.RETRY_SECONDS)
+                messages = fresh_msgs
+                if not messages or not self.alive():
+                    continue
+                if self.busy():
+                    self.pause(self.BUSY_POLL_SECONDS)
+                    continue
             # write before the ack: a pipe Claude closed fails here and leaves the mail in the mailbox
             sys.stderr.write("\n\n".join(render(m) for m in messages) + "\n")
             sys.stderr.flush()
-            self.ack(messages)
+            if self.ack(messages):
+                clear_message_targets(self.pane, [str(m["id"]) for m in messages])
             # a Claude Code that exited during the ack must not leave its successor a busy mark
             if not self.alive():
                 break
@@ -486,7 +541,7 @@ class Waiter:
             return WAKE
         return 0
 
-    def ack(self, messages: list[dict[str, Any]]) -> None:
+    def ack(self, messages: list[dict[str, Any]]) -> bool:
         """acks mail already written to Claude; mail it fails to ack can arrive again, which beats losing it."""
         args = ctl_args("msg", "ack", "--as", self.identity(), *[m["id"] for m in messages])
         error: object = ""
@@ -499,9 +554,10 @@ class Waiter:
                 error = e
                 continue
             if res.returncode == 0:
-                return
+                return True
             error = (res.stderr or res.stdout).strip()
         self.log(f"error: msg ack failed {self.ACK_ATTEMPTS} times, waking Claude anyway: {error}")
+        return False
 
     def identity(self) -> str:
         return f"{self.sid}:{self.pane}"
@@ -600,13 +656,23 @@ class Courier:
             if not messages:
                 return delivered
             for m in messages:
+                if not pid_alive(reg.get("pid")):
+                    raise ChatError(f"the codex in pane {self.pane} exited after {delivered} delivered; "
+                                    "the rest stays in the mailbox")
+                latest = read_json(self.path)
+                if not latest or latest.get("session") != self.sid or str(latest.get("thread") or "") != thread:
+                    return delivered
                 mid = str(m["id"])
                 stale = check_stale_target(self.pane, mid, "codex", thread)
                 if stale is not None:
+                    # recheck thread before acking so a concurrent /clear's mail for the new thread is never dropped
+                    latest = read_json(self.path)
+                    if not latest or latest.get("session") != self.sid or str(latest.get("thread") or "") != thread:
+                        return delivered
                     agtermctl("msg", "ack", "--as", identity, m["id"])
                     clear_message_targets(self.pane, [mid])
                     append_log(state_path(f"codex-{self.pane}.log"),
-                               f"dropped stale message {mid} addressed to thread {stale} (active thread {thread})")
+                               f"dropped stale message {mid} addressed to {stale} (active thread {thread})")
                     continue
                 if mid in delivered_set:
                     agtermctl("msg", "ack", "--as", identity, m["id"])
@@ -615,9 +681,6 @@ class Courier:
                     delivered_list = [i for i in delivered_list if i != mid]
                     self._record_delivered(thread, delivered_list)
                     continue
-                if not pid_alive(reg.get("pid")):
-                    raise ChatError(f"the codex in pane {self.pane} exited after {delivered} delivered; "
-                                    "the rest stays in the mailbox")
                 res = run([codex, "queue", "--thread", thread, "--message", render(m)], timeout=60)
                 if res.returncode != 0:
                     detail = (res.stderr or res.stdout).strip()
@@ -745,7 +808,7 @@ class Copilot:
             return pid_alive(mark.get("pid")) and not (transcript is not None and transcript.aborted())
 
         try:
-            messages = self.read(left, alive)
+            messages = self.read(left, alive, copilot)
         except Gone:
             self.log("cancelled by the user" if pid_alive(mark.get("pid")) else "Copilot has exited")
             return None
@@ -760,7 +823,7 @@ class Copilot:
         write_json(self.pending_path, {"copilot": copilot, "ids": [m["id"] for m in messages], "reason": reason})
         return reason
 
-    def read(self, left: float, alive: Callable[[], bool]) -> list[dict[str, Any]]:
+    def read(self, left: float, alive: Callable[[], bool], copilot: str = "") -> list[dict[str, Any]]:
         """this pane's mail, waiting up to `left` seconds for it; raises Gone once `alive` turns false."""
         deadline = time.monotonic() + left
         while True:
@@ -771,12 +834,34 @@ class Copilot:
             # bounded by the time left, so a hung agtermctl cannot keep the hook past Copilot's timeoutSec
             res = run(ctl_args(*args), timeout=max(wait, 0) + 15, alive=alive)
             if res.returncode == 0:
-                messages = (json.loads(res.stdout).get("result") or {}).get("messages") or []
-                if messages or wait < 1:
+                payload = json.loads(res.stdout).get("result") or {}
+                messages = payload.get("messages") or []
+                dropped_and_more = False
+                if messages and copilot:
+                    stale_ids: list[str] = []
+                    fresh: list[dict[str, Any]] = []
+                    for m in messages:
+                        mid = str(m["id"])
+                        stale = check_stale_target(self.pane, mid, "copilot", copilot)
+                        if stale is not None:
+                            stale_ids.append(mid)
+                            self.log(f"dropped stale message {mid} addressed to {stale} (active {copilot})")
+                        else:
+                            fresh.append(m)
+                    if stale_ids:
+                        ack_res = run(ctl_args("msg", "ack", "--as", f"{self.sid}:{self.pane}", *stale_ids),
+                                      timeout=15, alive=alive)
+                        if ack_res.returncode == 0:
+                            clear_message_targets(self.pane, stale_ids)
+                            dropped_and_more = bool(payload.get("remaining"))
+                    messages = fresh
+                if messages:
                     return messages
+                if wait < 1 and not dropped_and_more:
+                    return []
             elif res.returncode != 124:
                 raise ChatError(f"msg read failed: {(res.stderr or res.stdout).strip()}")
-            if wait < 1:
+            elif wait < 1:
                 return []
 
     def prompt(self, event: dict[str, Any]) -> None:
@@ -793,7 +878,9 @@ class Copilot:
         # removed first: a failed ack only brings the mail again, while a pending block left behind would
         # stop the next turn end from waiting
         remove(self.pending_path)
-        agtermctl("msg", "ack", "--as", f"{self.sid}:{self.pane}", *[str(i) for i in pending.get("ids") or []])
+        ids = [str(i) for i in pending.get("ids") or []]
+        agtermctl("msg", "ack", "--as", f"{self.sid}:{self.pane}", *ids)
+        clear_message_targets(self.pane, ids)
 
     def log(self, msg: str) -> None:
         try:
@@ -1015,7 +1102,13 @@ class Agy:
         """whether mail waits beyond the pending batch, which is accepted already or goes again with the
         next mail; ringing for it alone could wake agy for ever."""
         result = agtermctl("msg", "read", "--json", "--as", f"{self.sid}:{self.pane}").get("result") or {}
-        ids = {m["id"] for m in result.get("messages") or []}
+        st = self.state() or {}
+        active_conv = str(st.get("conversation") or "")
+        ids = {
+            m["id"]
+            for m in result.get("messages") or []
+            if not active_conv or check_stale_target(self.pane, str(m["id"]), "agy", active_conv) is None
+        }
         # read after the mailbox, so a batch injected in between counts as pending
         pending = set(((self.state() or {}).get("pending") or {}).get("ids") or [])
         # a read shows the oldest page only, so with all of the batch on it, more means new mail
@@ -1127,27 +1220,48 @@ def register_agy(sid: str, pane: str) -> None:
         agy.log(f"register skipped: {e}")
 
 
+def _resolve_target_for(sid: str, pane: str, served: str) -> tuple[str, str]:
+    """Capture the target receiver and id for `served` before sending."""
+    if served == "codex":
+        reg = Courier(sid, pane).registration()
+        if reg and reg.get("thread"):
+            return "codex", str(reg["thread"])
+    elif served == "claude":
+        claude_pid = (read_json(Waiter(sid, pane).claude_path) or {}).get("pid")
+        if pid_alive(claude_pid):
+            return "claude", str(claude_pid)
+    elif served == "agy":
+        agy_reg = Agy(sid, pane).registration()
+        if agy_reg and agy_reg.get("conversation"):
+            return "agy", str(agy_reg["conversation"])
+    elif served == "copilot":
+        mark = Copilot(sid, pane).mark()
+        if mark and mark.get("copilot"):
+            return "copilot", str(mark["copilot"])
+    return "none", NO_RECEIVER_TARGET
+
+
+def _send_with_target(sid: str, pane: str, message: str, target_receiver: str, target_id: str) -> None:
+    """Send to the mailbox and publish its target metadata under the pane's target lock."""
+    with _targets_lock(pane):
+        sent_reply = agtermctl("msg", "send", "--stdin", "--to", f"{sid}:{pane}", "--json", stdin=message)
+        mid = str(((sent_reply or {}).get("result") or {}).get("messageID") or "") if isinstance(sent_reply, dict) else ""
+        if mid:
+            _record_message_target_unlocked(pane, mid, target_receiver, target_id)
+
+
 def say(text: str) -> dict[str, Any]:
     sid, pane = own_identity()
     message = compose(text)
     peer = other_pane(sid, pane)
     register_agy(sid, pane)
     served = receiver(sid, peer)
+    target_receiver, target_id = _resolve_target_for(sid, peer, served)
     # read first: a waiting Copilot takes the mail at once, and peerWaiting must still report that wait;
     # an agy peer reports its doorbell instead
     state = peer_state(sid, peer, {"receiver": served}) if served != "agy" else {"receiver": served}
     # delivery to codex is the agterm event hook's job: codex queue fails inside a codex tool sandbox
-    sent_reply = agtermctl("msg", "send", "--stdin", "--to", f"{sid}:{peer}", "--json", stdin=message)
-    mid = str(((sent_reply or {}).get("result") or {}).get("messageID") or "") if isinstance(sent_reply, dict) else ""
-    if mid:
-        if served == "codex":
-            reg = Courier(sid, peer).registration()
-            if reg and reg.get("thread"):
-                record_message_target(peer, mid, "codex", str(reg["thread"]))
-        elif served == "agy":
-            agy_reg = Agy(sid, peer).registration()
-            if agy_reg and agy_reg.get("conversation"):
-                record_message_target(peer, mid, "agy", str(agy_reg["conversation"]))
+    _send_with_target(sid, peer, message, target_receiver, target_id)
     if served == "agy":
         try:
             state["agy"] = Agy(sid, peer).doorbell()
@@ -1170,18 +1284,9 @@ def send_to(target_sid: str, target_pane: str, text: str, label: str = "delivery
         raise ChatError("both --session and --pane-id are required")
     message = compose_delivery(text) if label == "delivery" else compose(text)
     served = receiver(target_sid, target_pane)
+    target_receiver, target_id = _resolve_target_for(target_sid, target_pane, served)
     state = peer_state(target_sid, target_pane, {"receiver": served}) if served != "agy" else {"receiver": served}
-    sent_reply = agtermctl("msg", "send", "--stdin", "--to", f"{target_sid}:{target_pane}", "--json", stdin=message)
-    mid = str(((sent_reply or {}).get("result") or {}).get("messageID") or "") if isinstance(sent_reply, dict) else ""
-    if mid:
-        if served == "codex":
-            reg = Courier(target_sid, target_pane).registration()
-            if reg and reg.get("thread"):
-                record_message_target(target_pane, mid, "codex", str(reg["thread"]))
-        elif served == "agy":
-            agy_reg = Agy(target_sid, target_pane).registration()
-            if agy_reg and agy_reg.get("conversation"):
-                record_message_target(target_pane, mid, "agy", str(agy_reg["conversation"]))
+    _send_with_target(target_sid, target_pane, message, target_receiver, target_id)
     if served == "agy":
         try:
             state["agy"] = Agy(target_sid, target_pane).doorbell()
