@@ -130,8 +130,13 @@ class StateDirTest(unittest.TestCase):
                 "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.STATE_DIR)")
         out = subprocess.run([sys.executable, "-c", code, str(SPEC.origin)], capture_output=True, text=True,
                              env={**os.environ, "HOME": "/tmp/elsewhere", "TMPDIR": "/tmp/elsewhere"}, check=True)
-        self.assertEqual(out.stdout.strip(), os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library",
-                                                          "Application Support", "agterm-mailbox-chat"))
+        pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        want = (
+            os.path.join(pw_dir, "Library", "Application Support", "agterm-mailbox-chat")
+            if sys.platform == "darwin"
+            else os.path.join(pw_dir, ".local", "state", "agterm-mailbox-chat")
+        )
+        self.assertEqual(out.stdout.strip(), want)
 
 
 class ComposeTest(unittest.TestCase):
