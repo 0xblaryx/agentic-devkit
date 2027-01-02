@@ -586,6 +586,202 @@ class DeliveryCoordTests(unittest.TestCase):
         self.assertEqual(len(self.run_cli("resume", "--intent", rel_owner["intent_id"])["notifications"]), 0)
         self.assertEqual(len(self.run_cli("resume", "--intent", rel_peer["intent_id"])["notifications"]), 1)
 
+    def test_delivery_indicator_lifecycle_heartbeat_and_coexistence(self) -> None:
+        import importlib.util
+        import signal
+        import time
+
+        ind_path = SCRIPT.parent / "delivery_indicator.py"
+        spec = importlib.util.spec_from_file_location("test_delivery_indicator", str(ind_path))
+        assert spec and spec.loader
+        ind_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ind_mod)
+
+        tmp_root = Path(self.tmp.name)
+        ind_dir = tmp_root / "indicator-reg"
+        codex_dir = tmp_root / "codex-reg"
+        log_file = tmp_root / "fake-agtermctl.log"
+        fake_ctl = tmp_root / "fake-agtermctl"
+        fake_ctl.write_text(
+            f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log_file}'\nexit 0\n",
+            encoding="utf-8",
+        )
+        fake_ctl.chmod(0o755)
+
+        def read_calls() -> list[str]:
+            if not log_file.is_file():
+                return []
+            return [line for line in log_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+        base_env = {
+            **self.env,
+            "DEVKIT_DELIVERY_INDICATOR_DIR": str(ind_dir),
+            "DEVKIT_CODEX_ACTIVE_DIR": str(codex_dir),
+            "AGTERM_ENABLED": "1",
+            "AGTERM_SESSION_ID": "sess-ind-1",
+            "AGTERM_PANE_ID": "pane-ind-1",
+            "AGTERM_WINDOW_ID": "win-ind-1",
+            "AGTERM_SOCKET": "/tmp/fake.sock",
+            "AGTERMCTL": str(fake_ctl),
+        }
+
+        # 1. --once and missing AGTERM_ENABLED never touch agtermctl.
+        repo, sha1, _, _ = self._init_git_repo_with_commits(None)
+        sub = self.run_cli(
+            "submit", "--repo", repo, "--branch", "master", "--destination", "prod-ind",
+            "--required-sha", sha1, "--session", "sess-ind-1", "--pane-id", "pane-ind-1",
+        )
+        res_once = subprocess.run(
+            [
+                sys.executable, str(SCRIPT), "monitor",
+                "--resource", sub["resource_key"], "--repo", repo, "--branch", "master",
+                "--workflow", "CI", "--run-id", "777", "--generation", str(sub["generation"]),
+                "--session", "sess-ind-1", "--pane-id", "pane-ind-1", "--once", "--no-notify",
+                "--gh-runs-json", json.dumps([{"databaseId": 777, "workflowName": "CI", "headSha": sha1, "status": "in_progress"}]),
+            ],
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(res_once.stdout)["status"], "in_progress")
+        self.assertEqual(read_calls(), [])
+
+        # 2. Rejected ownership (not_owner / superseded_generation) never touches agtermctl.
+        res_rej = subprocess.run(
+            [
+                sys.executable, str(SCRIPT), "monitor",
+                "--resource", sub["resource_key"], "--repo", repo, "--branch", "master",
+                "--workflow", "CI", "--run-id", "777", "--generation", str(sub["generation"] + 99),
+                "--session", "sess-ind-1", "--pane-id", "pane-ind-1", "--no-notify",
+            ],
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(res_rej.stdout)["status"], "superseded_generation")
+        self.assertEqual(read_calls(), [])
+
+        # 3. Direct DeliveryIndicator heartbeat, animation kick, run update, multi-monitor aggregation & SIGKILL reap.
+        old_env = os.environ.copy()
+        try:
+            os.environ.update(base_env)
+            with ind_mod.DeliveryIndicator(
+                enabled=True,
+                requested_session="sess-ind-1",
+                resource="dest:prod-ind",
+                generation=1,
+                run_id="777",
+                branch="master",
+                workflow="CI",
+                pane_id="pane-ind-1",
+                heartbeat_interval=0.08,
+            ) as ind1:
+                self.assertTrue(ind_mod.has_delivery_monitors("sess-ind-1"))
+                self.assertTrue(ind_mod.has_delivery_monitors("sess-ind-1", pane_id="pane-ind-1"))
+                self.assertFalse(ind_mod.has_delivery_monitors("sess-ind-1", pane_id="pane-other"))
+                # Wait long enough for >= 3 heartbeats (animation kick fires on 3rd).
+                time.sleep(0.32)
+                ind1.update(run_id="888")
+                time.sleep(0.12)
+
+                # Second overlapping monitor (e.g. replacement generation or second resource) on same session.
+                with ind_mod.DeliveryIndicator(
+                    enabled=True,
+                    requested_session="sess-ind-1",
+                    resource="dest:staging-ind",
+                    generation=2,
+                    run_id="999",
+                    branch="develop",
+                    workflow="Deploy",
+                    pane_id="pane-ind-2",
+                    heartbeat_interval=0.08,
+                ):
+                    time.sleep(0.15)
+                    entries = ind_mod.live_delivery_entries("sess-ind-1")
+                    self.assertEqual(len(entries), 2)
+                # Exiting ind2 must keep ind1's session info (never --clear while ind1 is live).
+                self.assertTrue(ind_mod.has_delivery_monitors("sess-ind-1"))
+
+            calls = read_calls()
+            self.assertTrue(any("session info " in c and "#777" in c for c in calls), calls)
+            self.assertTrue(any("session info " in c and "#888" in c for c in calls), calls)
+            self.assertTrue(any("2 CI monitors:" in c for c in calls), calls)
+            self.assertTrue(any("session progress set 0" in c for c in calls), calls)
+            self.assertTrue(any("session progress indeterminate" in c and "--pane-id pane-ind-1" in c for c in calls), calls)
+            self.assertTrue(any("session info --clear" in c for c in calls), calls)
+            self.assertTrue(any("session progress clear" in c and "--pane-id pane-ind-1" in c for c in calls), calls)
+            self.assertFalse(ind_mod.has_delivery_monitors("sess-ind-1"))
+
+            # Crash/SIGKILL reaping: orphan .json with unlocked .lock is immediately ignored & cleaned up.
+            sdir = ind_mod.session_registry_dir("sess-ind-1")
+            sdir.mkdir(parents=True, exist_ok=True)
+            stale_json = sdir / "999999-deadbeef.json"
+            stale_lock = sdir / "999999-deadbeef.lock"
+            stale_lock.write_text("", encoding="utf-8")
+            stale_json.write_text(json.dumps({"pid": 999999, "token": "deadbeef", "started_at": time.time()}), encoding="utf-8")
+            self.assertFalse(ind_mod.has_delivery_monitors("sess-ind-1"))
+            self.assertFalse(stale_json.exists())
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
+
+        # 4. --daemon startup-ready handshake guarantees registration before parent exits + SIGTERM cleans up.
+        log_file.unlink(missing_ok=True)
+        daemon_res = subprocess.run(
+            [
+                sys.executable, str(SCRIPT), "monitor",
+                "--resource", sub["resource_key"], "--repo", repo, "--branch", "master",
+                "--workflow", "CI", "--run-id", "777", "--generation", str(sub["generation"]),
+                "--session", "sess-ind-1", "--pane-id", "pane-ind-1", "--interval", "20",
+                "--daemon", "--no-notify",
+                "--gh-runs-json", json.dumps([{"databaseId": 777, "workflowName": "CI", "headSha": sha1, "status": "in_progress"}]),
+            ],
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        daemon_out = json.loads(daemon_res.stdout)
+        self.assertTrue(daemon_out["started"])
+        dpid = int(daemon_out["pid"])
+        try:
+            # Immediately after parent returns, --has-watchers MUST already exit 0 (no startup race).
+            probe = subprocess.run(
+                [sys.executable, str(ind_path), "--has-watchers"],
+                env=base_env,
+                check=False,
+            )
+            self.assertEqual(probe.returncode, 0)
+            self.assertTrue(any("session info " in c and "#777" in c for c in read_calls()))
+        finally:
+            os.kill(dpid, signal.SIGTERM)
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(dpid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+
+        probe_after = subprocess.run(
+            [sys.executable, str(ind_path), "--has-watchers"],
+            env=base_env,
+            check=False,
+        )
+        self.assertEqual(probe_after.returncode, 1)
+        self.assertTrue(any("session info --clear" in c for c in read_calls()))
+        self.assertTrue(any("session progress clear" in c for c in read_calls()))
+
+        # 5. patch_status_wrapper patches stock Linux/Firebat wrapper idempotently.
+        wrapper = tmp_root / "agterm-agent-status.sh"
+        wrapper.write_text('#!/bin/bash\nstate=$1\nshift\necho "$state" "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o755)
+        bdir = tmp_root / "wrapper-bak"
+        self.assertTrue(ind_mod.patch_status_wrapper(wrapper, backup_dir=bdir).startswith("patched"))
+        self.assertTrue(ind_mod.patch_status_wrapper(wrapper, backup_dir=bdir).startswith("ok"))
+
 
 if __name__ == "__main__":
     unittest.main()

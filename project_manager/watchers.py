@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import pwd
@@ -19,6 +20,48 @@ ACTIVE_ROOT = Path(tempfile.gettempdir()) / "codex-notify-active"
 STATE_ROOT = Path(tempfile.gettempdir()) / "agterm-watchers"
 MAILBOX_STATE = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Application Support/agterm-mailbox-chat"
 WORKER = Path.home() / ".local/bin/codex-notify-on-exit"
+DELIVERY_INDICATOR = Path(__file__).resolve().parents[1] / "plugins/core/skills/git/scripts/delivery_indicator.py"
+_DELIVERY_MOD = None
+
+
+def _load_delivery_indicator():
+    global _DELIVERY_MOD
+    if _DELIVERY_MOD is not None:
+        return _DELIVERY_MOD
+    if not DELIVERY_INDICATOR.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("devkit_delivery_indicator", str(DELIVERY_INDICATOR))
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DELIVERY_MOD = mod
+        return mod
+    except Exception:
+        return None
+
+
+def _delivery_monitors(session, pane):
+    mod = _load_delivery_indicator()
+    if mod is None:
+        return []
+    try:
+        entries = mod.live_delivery_entries(session, pane_id=pane)
+    except Exception:
+        return []
+    out = []
+    for entry in entries:
+        pid = int(entry.get("pid", 0) or 0)
+        job = dict(pid=pid, lstart="", kind="delivery_monitor")
+        if entry.get("resource"):
+            job["resource"] = str(entry["resource"])
+        if entry.get("run_id"):
+            job["run"] = str(entry["run_id"])
+        if entry.get("generation") is not None:
+            job["generation"] = entry["generation"]
+        out.append(job)
+    return out
 GITHUB = re.compile(r"(?:/\S+/)?gh run watch ([1-9][0-9]*) -R "
                     r"([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*) --interval [1-9][0-9]* --exit-status")
 
@@ -200,7 +243,7 @@ def inventory(session, pane):
     if Path(table[leader][3]).name.lstrip("-") not in (*AGENTS, "zsh", "bash", "sh", "fish", "login"):
         local.add(leader)
     state = STATE_ROOT / session
-    jobs = [*_hooks(state, table), *_hooks(state / "panes" / pane, table)]
+    jobs = [*_hooks(state, table), *_hooks(state / "panes" / pane, table), *_delivery_monitors(session, pane)]
     covered = set()
     for path in (ACTIVE_ROOT / session).glob("*.json"):
         record = _read(path)
@@ -292,6 +335,9 @@ def stoppable_jobs(session, pane, *, protected_pids=()):
             protected.add(job["pid"])
             if job.get("child"):
                 protected.add(job["child"])
+            protected.update(_descendants(job["pid"], table))
+        elif job.get("kind") == "delivery_monitor" and job.get("pid"):
+            protected.add(job["pid"])
             protected.update(_descendants(job["pid"], table))
     results = []
     for pid in sorted(local):

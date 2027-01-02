@@ -418,7 +418,16 @@ def check_idle_gate(session_info, target_panes, *, path, pinned=None, allow_unve
         for job in jobs:
             if job.get("log") and Path(job["log"]).resolve().is_relative_to(Path(canonical_root)):
                 raise core.ProjectError("Watcher log inside checkout. Keep logs outside the repository.")
-            if job.get("kind") != "github":
+            if job.get("kind") == "delivery_monitor":
+                target_pid = job.get("target", job.get("pid"))
+                detail = job.get("resource") or job.get("run") or str(target_pid)
+                blockers.append(dict(
+                    pane=pid_token, kind="delivery_monitor",
+                    reason=f"delivery monitor ({detail})", stoppable=False,
+                    pid=target_pid, job=job,
+                    label=f"{kind}: delivery monitor ({detail})",
+                ))
+            elif job.get("kind") != "github":
                 target_pid = job.get("target", job.get("pid"))
                 blockers.append(dict(
                     pane=pid_token, kind=job.get("kind", "runner"),

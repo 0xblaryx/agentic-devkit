@@ -11,14 +11,25 @@ import json
 import os
 import pwd
 import re
+import select
+import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    from delivery_indicator import DeliveryIndicator
+except Exception:
+    DeliveryIndicator = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[5]
 MAILBOX_SCRIPT = ROOT / "plugins/core/skills/pair/scripts/mailbox-chat.py"
@@ -2254,6 +2265,20 @@ def monitor_step(
     }
 
 
+def _signal_ready_fd(ready_fd: int | None) -> int | None:
+    if ready_fd is None or ready_fd < 0:
+        return None
+    try:
+        os.write(ready_fd, b"ready\n")
+    except OSError:
+        pass
+    try:
+        os.close(ready_fd)
+    except OSError:
+        pass
+    return None
+
+
 def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
     interval = max(MIN_WATCH_INTERVAL, args.interval)
     session_id, _ = resolve_session_ids(args.session)
@@ -2279,11 +2304,51 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
             cmd.extend(["--generation", str(args.generation)])
         if args.deployed_sha:
             cmd.extend(["--deployed-sha", args.deployed_sha])
+        if args.no_notify:
+            cmd.append("--no-notify")
+        if args.assume_descendants:
+            cmd.append("--assume-descendants")
+        if args.gh_runs_json is not None:
+            cmd.extend(["--gh-runs-json", args.gh_runs_json])
+        if args.gh_run_json is not None:
+            cmd.extend(["--gh-run-json", args.gh_run_json])
+        if args.lease_ttl != DEFAULT_LEASE_TTL:
+            cmd.extend(["--lease-ttl", str(args.lease_ttl)])
         log_path = state_dir() / f"monitor-{hashlib.sha256(args.resource.encode()).hexdigest()[:16]}.log"
-        with open(log_path, "a", encoding="utf-8") as log:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        r_fd, w_fd = os.pipe()
+        cmd.extend(["--ready-fd", str(w_fd)])
+        try:
+            with open(log_path, "a", encoding="utf-8") as log:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    pass_fds=(w_fd,),
+                )
+        finally:
+            try:
+                os.close(w_fd)
+            except OSError:
+                pass
+        try:
+            ready, _, _ = select.select([r_fd], [], [], 3.0)
+            if ready:
+                try:
+                    os.read(r_fd, 64)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        finally:
+            try:
+                os.close(r_fd)
+            except OSError:
+                pass
         return {"started": True, "pid": proc.pid, "log": str(log_path), "resource_key": args.resource}
 
+    ready_fd: int | None = getattr(args, "ready_fd", None)
     conn = connect()
     try:
         res_row = conn.execute("SELECT * FROM resources WHERE resource_key = ?", (args.resource,)).fetchone()
@@ -2291,10 +2356,12 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
         if res_row is not None:
             live_gen = int(res_row["generation"])
             if expected_gen is not None and expected_gen != live_gen:
+                ready_fd = _signal_ready_fd(ready_fd)
                 return {"terminal": True, "status": "superseded_generation", "current_generation": live_gen}
             owner_pane = str(res_row["owner_pane_id"] or "").strip()
             pane_ok = not owner_pane or (bool(pane_id) and owner_pane.lower() == pane_id.lower())
             if res_row["owner_session"] and (res_row["owner_session"] != session_id or not pane_ok):
+                ready_fd = _signal_ready_fd(ready_fd)
                 return {
                     "terminal": True,
                     "status": "not_owner",
@@ -2310,39 +2377,90 @@ def cmd_monitor(args: argparse.Namespace) -> dict[str, Any]:
             try:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
+                ready_fd = _signal_ready_fd(ready_fd)
                 return {"status": "already_monitored", "resource_key": args.resource, "generation": expected_gen}
 
-            remote = args.remote or repo_remote(args.repo)
-            run_id = str(args.run_id)
-            deployed_sha = args.deployed_sha
-            deployed_scope = args.deployed_scope
-            while True:
-                step = monitor_step(
-                    conn,
-                    resource_key=args.resource,
-                    repo_path=args.repo,
-                    remote=remote,
+            shutdown_event = threading.Event()
+            prev_handlers: dict[int, Any] = {}
+            if not args.once and threading.current_thread() is threading.main_thread():
+                def _on_signal(_signum: int, _frame: Any) -> None:
+                    shutdown_event.set()
+
+                for sig in (signal.SIGTERM, signal.SIGINT):
+                    try:
+                        prev_handlers[sig] = signal.getsignal(sig)
+                        signal.signal(sig, _on_signal)
+                    except (OSError, ValueError):
+                        pass
+
+            indicator_cm: Any = (
+                DeliveryIndicator(
+                    enabled=not args.once,
+                    requested_session=args.session,
+                    resource=args.resource,
+                    generation=expected_gen,
+                    run_id=str(args.run_id),
                     branch=args.branch,
                     workflow=args.workflow,
-                    run_id=run_id,
-                    expected_generation=expected_gen,
-                    lease_ttl=args.lease_ttl,
-                    deployed_sha_override=deployed_sha,
-                    deployed_scope=deployed_scope,
-                    runs_json=args.gh_runs_json,
-                    run_json=args.gh_run_json,
-                    assume_descendants=args.assume_descendants,
-                    dispatch_notifications=not args.no_notify,
+                    pane_id=pane_id,
                 )
-                run_id = str(step.get("run_id") or run_id)
-                if step.get("clear_deployed_sha"):
-                    deployed_sha = ""
-                if step.get("clear_deployed_scope"):
-                    deployed_scope = ""
-                if args.once or step.get("terminal"):
-                    return step
-                time.sleep(interval)
+                if DeliveryIndicator is not None
+                else None
+            )
+
+            def _run_loop(indicator: Any) -> dict[str, Any]:
+                nonlocal ready_fd
+                ready_fd = _signal_ready_fd(ready_fd)
+                remote = args.remote or repo_remote(args.repo)
+                run_id = str(args.run_id)
+                deployed_sha = args.deployed_sha
+                deployed_scope = args.deployed_scope
+                while not shutdown_event.is_set():
+                    step = monitor_step(
+                        conn,
+                        resource_key=args.resource,
+                        repo_path=args.repo,
+                        remote=remote,
+                        branch=args.branch,
+                        workflow=args.workflow,
+                        run_id=run_id,
+                        expected_generation=expected_gen,
+                        lease_ttl=args.lease_ttl,
+                        deployed_sha_override=deployed_sha,
+                        deployed_scope=deployed_scope,
+                        runs_json=args.gh_runs_json,
+                        run_json=args.gh_run_json,
+                        assume_descendants=args.assume_descendants,
+                        dispatch_notifications=not args.no_notify,
+                    )
+                    new_run_id = str(step.get("run_id") or run_id)
+                    if new_run_id != run_id:
+                        run_id = new_run_id
+                        if indicator is not None:
+                            indicator.update(run_id=run_id)
+                    if step.get("clear_deployed_sha"):
+                        deployed_sha = ""
+                    if step.get("clear_deployed_scope"):
+                        deployed_scope = ""
+                    if args.once or step.get("terminal"):
+                        return step
+                    if shutdown_event.wait(interval):
+                        break
+                return {"terminal": True, "status": "interrupted", "run_id": str(run_id)}
+
+            try:
+                if indicator_cm is not None:
+                    with indicator_cm as indicator:
+                        return _run_loop(indicator)
+                return _run_loop(None)
+            finally:
+                for sig, prev in prev_handlers.items():
+                    try:
+                        signal.signal(sig, prev)
+                    except (OSError, ValueError):
+                        pass
     finally:
+        ready_fd = _signal_ready_fd(ready_fd)
         conn.close()
 
 
@@ -2553,6 +2671,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_mon.add_argument("--gh-runs-json", default=None)
     p_mon.add_argument("--gh-run-json", default=None)
     p_mon.add_argument("--assume-descendants", action="store_true")
+    p_mon.add_argument("--ready-fd", type=int, default=None, help=argparse.SUPPRESS)
 
     p_drn = sub.add_parser("drain-notifications")
     p_drn.add_argument("--resource", default="")

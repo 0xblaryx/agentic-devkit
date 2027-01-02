@@ -218,6 +218,41 @@ class WatcherTests(unittest.TestCase):
         item.write_text(json.dumps(dict(kind="watcher", expires_at=1)))
         self.assertFalse(self.jobs())
 
+    def test_delivery_monitor_discovered_and_protected(self):
+        import os
+
+        mod = watchers._load_delivery_indicator()
+        self.assertIsNotNone(mod)
+        self.file.unlink()
+        reg_dir = self.state / "delivery-active"
+        env = {
+            "DEVKIT_DELIVERY_INDICATOR_DIR": str(reg_dir),
+            "AGTERM_ENABLED": "1",
+            "AGTERM_SESSION_ID": "session",
+            "AGTERM_PANE_ID": "pane",
+            "AGTERMCTL": "/bin/true",
+        }
+        with patch.dict(os.environ, env):
+            with mod.DeliveryIndicator(
+                enabled=True,
+                requested_session="session",
+                resource="dest:production",
+                generation=5,
+                run_id="53289173307",
+                branch="master",
+                workflow="CI",
+                pane_id="pane",
+                heartbeat_interval=60.0,
+            ):
+                found = self.jobs()
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0]["kind"], "delivery_monitor")
+                self.assertEqual(found[0]["resource"], "dest:production")
+                self.assertEqual(found[0]["run"], "53289173307")
+                self.assertFalse(watchers.inventory("session", "other"))
+                self.assertFalse(watchers.cancel_github("session", "pane", found[0]))
+            self.assertFalse(self.jobs())
+
 
 class ProcessTableTests(unittest.TestCase):
     def test_zombie_processes_ignored_in_process_table(self):
